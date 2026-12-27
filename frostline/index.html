@@ -1,10 +1,21 @@
 <!doctype html>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><style>html,body{margin:0;background:#050b10;color:#c7f6ff}
+<title>FROSTLINE  /  Pengu 3D</title><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><style>html,body{margin:0;background:#050b10;color:#c7f6ff}
 pengu-root{display:grid;place-items:center;position:relative;width:100%;height:100dvh;
   overflow:hidden;font:600 15px system-ui;touch-action:none;user-select:none}
 pengu-root canvas{display:block;width:min(100%,177.77778dvh);height:auto;aspect-ratio:16/9;outline:0}
-#load{position:absolute;line-height:1.65;text-align:center;max-width:90%;white-space:pre-wrap}
+#load{position:absolute;display:grid;justify-items:center;gap:20px;line-height:1.65;
+  text-align:center;max-width:90%;white-space:pre-wrap;pointer-events:none}
+#load progress{appearance:none;display:block;width:56px;height:56px;border:0;border-radius:50%;
+  background:conic-gradient(#ff893c 0 12%,#23424d 12% 42%,#6beaff 86%,#ecffff);
+  mask-image:radial-gradient(farthest-side,transparent calc(100% - 5px),black calc(100% - 4px));
+  animation:pengu-spin 1s linear infinite}
+#load progress::-webkit-progress-bar{background:none}
+#load progress::-webkit-progress-value{background:none}
+#load progress::-moz-progress-bar{background:none}
+@keyframes pengu-spin{to{transform:rotate(1turn)}}
+@media(prefers-reduced-motion:reduce){#load progress{animation-duration:6s}}
+@media(forced-colors:active){#load progress{forced-color-adjust:none;background:conic-gradient(CanvasText 65%,Canvas 65%)}}
 #touch{position:absolute;inset:0;pointer-events:none}
 #touch button,#stick{color:white;border:1.3px solid #ddf9ff92;background:#0c20348c;backdrop-filter:blur(2px);
   border-radius:50%;width:13vmin;height:13vmin;font:700 3.5vmin system-ui;position:absolute;pointer-events:auto}
@@ -23,7 +34,7 @@ pengu-root canvas{display:block;width:min(100%,177.77778dvh);height:auto;aspect-
   #touch button:nth-of-type(4){top:38%}
 }
 </style>
-<pengu-root></pengu-root>
+<pengu-root><div id="load"><progress aria-labelledby="load-text"></progress><span id="load-text">F R O S T L I N E   /   Loading Sector 07…</span></div></pengu-root>
 
 <script type="module">
 // No compiler, VM or game loop runs here. Expose typed WebAssembly exports.
@@ -491,7 +502,7 @@ function mediaInput(canvas,pad,app,options){
 function mediaSurface(root,options){
   document.title=MEDIA.title;
   const canvas=document.createElement('canvas'),pad=document.createElement('div');
-  const status=document.createElement('div');
+  const status=root.querySelector(':scope > #load');
   canvas.id='arena';
   canvas.width=1280;
   canvas.height=720;
@@ -507,10 +518,9 @@ function mediaSurface(root,options){
     button.textContent=text;
     pad.append(button);
   }
-  status.id='load';
-  status.textContent=options.loading||MEDIA.title;
-  status.setAttribute('role','status');
-  root.replaceChildren(canvas,pad,status);
+  // Keep the initial loading indicator mounted while the pack is decoded.
+  if(status)root.prepend(canvas,pad);
+  else root.replaceChildren(canvas,pad);
   return {canvas,pad,status};
 }
 async function playPenguMedia(){
@@ -530,7 +540,7 @@ async function playPenguMedia(){
   if(shortcut){app.input(2,scanCode(shortcut),0);app.input(3,scanCode(shortcut),0);}
   if(qa)app.step(0,0,0);else app.advance(+matchMedia('(pointer: coarse)').matches);
   app.paint();
-  status.hidden=true;
+  status?.remove();
   roots[0].dataset.ready='true';
   if(qa){
     window.flight={
