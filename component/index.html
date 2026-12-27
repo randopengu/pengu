@@ -1,0 +1,210 @@
+<!doctype html>
+<meta charset="utf-8">
+<style>* { box-sizing: border-box }
+body {
+  margin: 0;
+  color: #e7f5ff;
+  background: radial-gradient(ellipse at 48% 40%,#163041,#08131e 65%);
+  font: 16px system-ui, sans-serif;
+}
+pengu-root {
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  background-image: linear-gradient(#77d4ff09 1px,transparent 1px),
+    linear-gradient(90deg,#77d4ff09 1px,transparent 1px);
+  background-size: 48px 48px;
+}
+main {
+  position: relative;
+  isolation: isolate;
+  width: min(90vw,490px);
+  padding: clamp(24px,6vw,48px);
+  background: #0c1f2cd9;
+  box-shadow: 0 32px 88px #0004;
+  border: 1px solid #6ea5be50;
+  border-top: 4px solid #9ee8ff;
+  overflow: hidden;
+}
+main::after {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  top: -32px;
+  right: -120px;
+  width: 350px;
+  aspect-ratio: 1;
+  background: repeating-radial-gradient(circle,#7bdaff33 0 1px,transparent 2px 30px);
+  mask-image: linear-gradient(90deg,transparent,#000);
+}
+header { color: #a0d9ee; font: 700 12px ui-monospace,monospace; letter-spacing: .19em }
+h1 { font: 720 clamp(64px,18vw,117px)/1 system-ui; margin: .35em 0 .05em; letter-spacing: -.06em; font-variant-numeric: tabular-nums }
+p { color: #c2d5df; margin: 12px 0 34px; font-weight: 500 }
+button { cursor: pointer; font: 650 1rem system-ui; border: 0; border-radius: 4px; padding: .93em 1.3em; background: #ff975b; color: #101820 }
+button + button { background: transparent; color: #c8dfec; margin-left: .32em }
+button:hover { filter: brightness(1.14); box-shadow: 0 0 0 1px #f0f9ff90 inset }
+button:focus-visible { outline: 3px solid white; outline-offset: 4px }
+button:active { transform: translateY(1px) }
+</style>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<pengu-root></pengu-root>
+
+<script type="module">
+// No compiler, VM or game loop runs here. Expose typed WebAssembly exports.
+export async function loadPenguModule(bytes, unused, options = {}) {
+  const imports = options.imports || {};
+  if (Object.keys(imports).some(name => name.startsWith('__pengu_'))) {
+    throw new TypeError('reserved Pengu runtime import');
+  }
+  const module = bytes instanceof WebAssembly.Module ? bytes : await WebAssembly.compile(bytes);
+  const dom = typeof createPenguDOM === 'function' ? createPenguDOM() : null;
+  const log = options.log ?? (value => console.log(value));
+  const io = {
+    __pengu_dispatch(id, src, width) {
+      if (pool) return pool.dispatch(raw, id, src, width);
+      if (new DataView(raw.memory.buffer).getUint32(src, true) > 65536)
+        throw new RangeError('parallel input exceeds limit 65536');
+      ++workerStats.batches;
+      return 0;
+    },
+    __console_log_int: log,
+    __console_log_bool: x => log(Boolean(x)),
+    __console_log_float: log,
+    __console_log_i64: x => log(String(x)),
+    __console_log_units(p) {
+      if (p === 0) return log('');
+      const words = new Uint32Array(raw.memory.buffer);
+      const at = p >>> 2, n = words[at];
+      if (p < 0 || p % 4 || at >= words.length || n > words.length - at - 1)
+        throw new RangeError('invalid Pengu string');
+      let text = '';
+      for (let i = 0; i < n; i += 2048) {
+        text += String.fromCharCode(...words.subarray(at + 1 + i, at + 1 + Math.min(n, i + 2048)));
+      }
+      log(text);
+    }
+  };
+  const instance = await WebAssembly.instantiate(module, {env: {...imports, ...io, ...dom?.imports}});
+  const raw = instance.exports;
+  options.bind?.(raw);
+  const dispatch = WebAssembly.Module.imports(module).some(item => item.name === '__pengu_dispatch');
+  const factory = options.createWorkers ?? (typeof createPenguWorkerPool === 'function' && createPenguWorkerPool);
+  const pool = dispatch && factory ? await factory(module, options) : null;
+  const workerStats = pool?.stats ?? {mode: dispatch ? 'local' : 'none', batches: 0, threadsStarted: 0};
+  try { raw.__pengu_start?.(); }
+  catch (cause) { pool?.close(); throw cause; }
+  finally { pool?.release(); }
+  const api = Object.create(null);
+  for (const [name, value] of Object.entries(raw)) {
+    if (typeof value !== 'function') {
+      api[name] = value;
+      continue;
+    }
+    api[name] = (...args) => {
+      try { return value(...args); }
+      catch (cause) {
+        if (cause instanceof WebAssembly.RuntimeError && raw.__pengu_fault?.value === 1) {
+          throw new RangeError('array index out of bounds', {cause});
+        }
+        throw cause;
+      } finally { pool?.release(); }
+    };
+  }
+  const runtime = {module, instance, workerStats, exports: api, memory: raw.memory};
+  runtime.dispose = () => pool?.close();
+  if (dom) runtime.reactive = dom.connect(api);
+  if (typeof parallelMapReduce === 'function') runtime.parallelMapReduce = parallelMapReduce;
+  return runtime;
+}
+
+// An independent Pengu state and event tree for every root on the page.
+function penguRoots(){
+    const targets=Array.from(document.querySelectorAll('pengu-root'));
+    if(!targets.length)throw Error('Expected <pengu-root></pengu-root>');
+    return targets;
+}
+function penguBytes(data){
+    const s=atob(data);
+    const a=new Uint8Array(s.length);
+    for(let i=0;i<s.length;i++)a[i]=s.charCodeAt(i);
+    return a;
+}
+function reportMountError(error){
+    const status=document.createElement('pre');
+    status.setAttribute('role','alert');
+    status.textContent=String(error);
+    (document.querySelector('pengu-root')||document.body).replaceChildren(status);
+    console.error(error);
+}
+
+const WASM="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";
+// Browser-only DOM primitives. The compiled render function supplies the tree.
+function createPenguDOM() {
+  let api, root, render;
+  const stack = [];
+  const current = () => stack[stack.length - 1];
+  function text(ptr) {
+    const view = new DataView(api.memory.buffer);
+    const size = view.getUint32(ptr, true);
+    if (size > 32768) throw new RangeError('invalid Pengu text');
+    const units = new Uint32Array(view.buffer,ptr+4,size);
+    let value = '';
+    for (let i=0; i<size; i+=2048) value += String.fromCharCode(...units.subarray(i,i+2048));
+    return value;
+  }
+  function refresh() {
+    const tree = root.ownerDocument.createDocumentFragment();
+    stack.length = 0;
+    stack.push(tree);
+    render();
+    if (stack.length !== 1) throw new Error('unbalanced render tree');
+    root.replaceChildren(tree);
+  }
+  const imports = {
+    PenguDOM_openElement(id) {
+      const tag = text(id);
+      if (/^(?:script|iframe|object|embed|link|base|meta)$/i.test(tag)) throw new Error('invalid DOM tag');
+      const el = root.ownerDocument.createElement(tag);
+      current().appendChild(el);
+      stack.push(el);
+    },
+    PenguDOM_attribute(key, value) {
+      const name = text(key), val = text(value);
+      if (/^on|^srcdoc$/i.test(name) || /^\s*javascript:/i.test(val)) throw new Error('invalid attribute');
+      current().setAttribute(name,val);
+    },
+    PenguDOM_listen(event, entry) {
+      const fn = api[text(entry)];
+      if (typeof fn !== 'function') throw new Error('unknown event binding');
+      current().addEventListener(text(event), () => { fn(); refresh(); });
+    },
+    PenguDOM_text(ptr) { current().appendChild(root.ownerDocument.createTextNode(text(ptr))); },
+    PenguDOM_closeElement() { stack.pop(); }
+  };
+  return {imports, connect(exports) {
+    api = exports;
+    return {createInstance(component, element) {
+      root = element;
+      render = api[component + '_render'];
+      if (typeof render !== 'function') throw new Error('unknown view ' + component);
+      refresh();
+      return {refresh, destroy() {element.replaceChildren();}};
+    }};
+  }};
+}
+
+async function mountPengu(){
+    const wasm=await WebAssembly.compile(penguBytes(WASM));
+    for(const element of penguRoots()){
+        const app=await loadPenguModule(wasm);
+        const views=Object.keys(app.exports).filter(name=>name.endsWith('_render'));
+        const name=element.getAttribute('component')||views[0]?.slice(0,-7);
+        if(!name)throw Error('Expected a PGX component with a render block');
+        app.reactive.createInstance(name,element);
+        element.dataset.ready='true';
+    }
+}
+mountPengu().catch(reportMountError);
+
+
+</script>

@@ -1,0 +1,105 @@
+WEBVTT
+
+00:00:00.100 --> 00:00:03.630
+[Instrumental music begins]
+Wind moves the character’s hair.
+
+00:00:03.850 --> 00:00:07.670
+Frostline was written in Pengu,
+a language that compiles itself.
+
+00:00:08.160 --> 00:00:11.340
+[Gunfire]
+The game runs on the P3D engine.
+
+00:00:11.580 --> 00:00:15.790
+The slider compares the same view
+with four rendering effects switched on.
+
+00:00:16.050 --> 00:00:18.290
+Both views use the same player inputs.
+
+00:00:18.870 --> 00:00:23.480
+[Plasma fire and explosions]
+The player takes on the Warden.
+
+00:00:24.220 --> 00:00:27.330
+The browser and Node run the same
+WebAssembly file.
+
+00:00:27.460 --> 00:00:30.390
+The VM and LLVM JIT share
+one bytecode image.
+
+00:00:30.580 --> 00:00:33.860
+All four runs agree on every game state
+across 2,184 ticks.
+
+00:00:34.050 --> 00:00:37.310
+The compiler itself is a Pengu program.
+
+00:00:37.680 --> 00:00:40.470
+Pengu Lab runs offline in a browser.
+
+00:00:40.630 --> 00:00:43.670
+Changing 18 to 24 changes the sum
+from 42 to 48.
+
+00:00:43.880 --> 00:00:46.620
+Rebuild the compiler from its own source.
+
+00:00:46.760 --> 00:00:49.880
+Every byte matches. The rebuilt compiler
+runs the edited program.
+
+00:00:50.150 --> 00:00:53.430
+One HTML element hosts
+a Pengu component.
+
+00:00:53.530 --> 00:00:57.770
+Clicking the button updates the score.
+The SDK handles browser events.
+
+00:00:58.190 --> 00:01:01.250
+Node assigns two batches of integers
+to four worker threads.
+
+00:01:01.430 --> 00:01:04.769
+The workers overlap.
+The result is 198,347,187.
+
+00:01:05.060 --> 00:01:07.420
+A prepared statement binds a name
+and a score in SQLite.
+
+00:01:07.550 --> 00:01:09.890
+VM, LLVM and Node return the same row.
+
+00:01:10.160 --> 00:01:13.280
+AIOS runs Qwen3.5-4B locally on the CPU.
+
+00:01:13.440 --> 00:01:16.830
+The model answers a geography question
+with “Paris, Rome, Tokyo.”
+
+00:01:16.960 --> 00:01:19.830
+All five output token IDs match
+on macOS and Linux.
+
+00:01:20.070 --> 00:01:23.580
+[Gunfire resumes]
+Three local rivals guard the way out.
+
+00:01:23.740 --> 00:01:27.140
+A launch pad sends the player
+toward the upper bridge.
+
+00:01:27.270 --> 00:01:30.780
+The second jump leads to the roof.
+
+00:01:30.950 --> 00:01:32.150
+Sector clear.
+
+00:01:32.360 --> 00:01:35.830
+github.com/randopengu/pengu
+[Music fades]

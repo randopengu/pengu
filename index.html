@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Pengu — Play Frostline and try the compiler</title>
+  <meta name="description" content="Play a 3D shooter, repeat a one-tick compiler test and rebuild the Pengu compiler in your browser.">
+  <meta property="og:title" content="Pengu — A self-hosted programming language">
+  <meta property="og:description" content="Run the compiler and the game it builds. Both run in your browser.">
+  <meta property="og:image" content="https://randopengu.github.io/pengu/portrait.jpg">
+  <meta property="og:url" content="https://randopengu.github.io/pengu/">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="canonical" href="https://randopengu.github.io/pengu/">
+  <link rel="icon" href="pengu.svg">
+  <link rel="preload" href="portrait.jpg" as="image" fetchpriority="high">
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="page.js"></script>
+</head>
+<body>
+<header>
+  <a class="home" href="./" aria-label="Pengu home"><img src="pengu.svg" alt="" width="47" height="47"></a>
+  <nav aria-label="Main">
+    <a href="#replay">One-tick test</a>
+    <a href="https://github.com/randopengu/pengu/blob/main/docs/SYNTAX.md">Language</a>
+    <a href="https://github.com/randopengu/pengu">GitHub <span aria-hidden="true">↗</span></a>
+  </nav>
+</header>
+<main>
+  <section class="hero" aria-labelledby="title">
+    <div>
+      <h1 id="title">Pengu</h1>
+      <p>Pengu is an experimental programming language. Its compiler runs in your browser and can compile its own source code.</p>
+      <div class="links">
+        <a class="button" href="lab/">Try Pengu Lab</a>
+        <a class="button light" href="frostline/">Play Frostline</a>
+      </div>
+    </div>
+    <figure>
+      <div class="movie">
+        <video controls playsinline width="1920" height="1080" preload="none" poster="portrait.jpg" aria-label="The Pengu demo, 96 seconds">
+          <source src="pengu.mp4" type="video/mp4">
+          <track kind="captions" label="English" src="pengu.en.vtt" srclang="en">
+          <a href="pengu.mp4">Download the demo</a>
+        </video>
+        <button id="watch" hidden><span class="play" aria-hidden="true">▶</span> Watch the demo <span class="duration">1:36</span></button>
+      </div>
+    </figure>
+  </section>
+
+  <section id="replay" class="pair">
+    <div>
+      <h2>A one-tick test</h2>
+      <p>We wrote a 3D shooter to test Pengu. In our recording the player just makes it to the exit. What if you press <kbd>W</kbd> one tick later?</p>
+      <p>Your browser can run both recordings and compare the results with all 2,184 ticks from Node, the Pengu VM and the LLVM JIT.</p>
+      <button class="button" id="run" hidden>Run both replays</button>
+      <noscript>Enable JavaScript to run the test.</noscript>
+      <p class="more"><a href="one-tick/">Read the article <span aria-hidden="true">→</span></a></p>
+    </div>
+    <div class="test">
+      <div class="shots">
+        <figure><img loading="lazy" src="clear.jpg" width="1280" height="720" alt="Sector clear at the end of the original recording"></figure>
+        <figure><img loading="lazy" src="late.jpg" width="1280" height="720" alt="Still on the roof with W pressed a tick later"></figure>
+      </div>
+      <table class="record" aria-label="Replay results">
+        <thead><tr><th scope="col">Recording</th><th scope="col">Original</th><th scope="col">One tick late</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">Input line 2148</th><td><code>65 0 0</code></td><td><code>64 0 0</code></td></tr>
+          <tr><th scope="row">Final z</th><td id="z0">—</td><td id="z1">—</td></tr>
+          <tr><th scope="row">Game state</th><td id="mode0">—</td><td id="mode1">—</td></tr>
+        </tbody>
+      </table>
+      <output id="result" aria-live="polite">The images are captures from the two recordings.</output>
+      <details hidden id="digests"><summary>SHA-256 of each run</summary><pre></pre></details>
+    </div>
+  </section>
+
+  <section class="pair" id="game">
+    <div>
+      <h2>Frostline</h2>
+      <p>Pick up two power cores, defeat the Warden and take the launch pads to the roof. The three rival players are computer-controlled.</p>
+      <p>Press <kbd>Enter</kbd> to start. Move with <kbd>WASD</kbd>, aim with the mouse and press <kbd>Space</kbd> to jump. On a phone, turn it sideways and use the touch controls.</p>
+      <div class="links"><a class="button" href="frostline/">Play Frostline</a><a href="compare/">Compare effects →</a></div>
+      <p class="more">16 MB · WebGL 2 · <a href="https://github.com/randopengu/pengu/tree/main/games/frostline">Game source</a></p>
+    </div>
+    <a href="frostline/" aria-label="Open Frostline"><img src="yard.jpg" width="2560" height="1440" loading="lazy" alt="Frostline courtyard viewed through the player's sights"></a>
+  </section>
+
+  <section class="pair" id="compiler">
+    <div>
+      <h2>Pengu Lab</h2>
+      <p>The middle three scores add up to 42. Open the example, change 18 to 24 and press <strong>Run</strong>.</p>
+      <p>Choose <strong>Rebuild compiler</strong> to compile the compiler itself. The lab checks every byte of the new compiler before using it.</p>
+      <div class="links"><a class="button" href="lab/">Open Pengu Lab</a><a href="component/">Try a web component →</a></div>
+    </div>
+    <pre class="example"><code><b>component</b> Relay {
+  <b>function</b> main():<b>int</b> {
+    <b>let</b> scores = [<em>7</em>, <em>10</em>, <em>14</em>, <em>18</em>, <em>9</em>];
+    <b>let</b> round = scores.slice(<em>1</em>, -<em>1</em>);
+    <b>let</b> total = <em>0</em>;
+    <b>for</b> (points <b>of</b> round) {
+      total += points;
+    }
+    <b>return</b> total;
+  }
+}</code></pre>
+  </section>
+</main>
+<footer>
+  <span>Pengu · <a href="https://github.com/randopengu/pengu/blob/main/LICENSE">MIT License</a></span>
+  <a href="https://github.com/randopengu/pengu/blob/main/THIRD_PARTY.md">Credits</a>
+  <a href="https://github.com/randopengu/pengu/blob/main/evidence/README.md">Test results</a>
+  <a href="https://github.com/randopengu/pengu">Source ↗</a>
+</footer>
+</body>
+</html>
