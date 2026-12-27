@@ -24,16 +24,16 @@ Both views use the same player inputs.
 The player takes on the Warden.
 
 00:00:24.220 --> 00:00:27.330
-The browser and Node run the same
-WebAssembly file.
+The same inputs drive four recordings.
+Watch the shot hit in all four.
 
 00:00:27.460 --> 00:00:30.390
-The VM and LLVM JIT share
-one bytecode image.
+Edge runs on Windows 11.
+Chrome runs on a Mac.
 
 00:00:30.580 --> 00:00:33.860
-All four runs agree on every game state
-across 2,184 ticks.
+The Mac also runs the LLVM JIT.
+Linux runs the Pengu VM.
 
 00:00:34.050 --> 00:00:37.310
 The compiler itself is a Pengu program.

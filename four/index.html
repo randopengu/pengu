@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>One mission, four recordings — Pengu</title>
+  <meta name="description" content="Watch all 2,184 ticks of the same Frostline mission on Windows 11, macOS, Linux and Chrome.">
+  <meta property="og:title" content="Frostline — One mission, four recordings">
+  <meta property="og:image" content="https://randopengu.github.io/pengu/four.jpg">
+  <link rel="canonical" href="https://randopengu.github.io/pengu/four/">
+  <link rel="icon" href="../pengu.svg">
+  <link rel="stylesheet" href="../style.css">
+  <style>
+    body { max-width:1090px }
+    h1 { font-size:clamp(2.3rem,5vw,3.75rem); margin:1.5rem 0; letter-spacing:-.045em }
+    .links { margin:1rem 0; gap:.6rem 1.2rem }
+    .links[hidden] { display:none }
+    .links button { color:var(--accent); background:none; border:none; padding:.35rem 0; font-size:.95rem; text-decoration:underline; text-underline-offset:.23em }
+    .links button:hover { text-decoration-thickness:2px }
+    p { max-width:77ch }
+    footer { border-top:1px solid var(--line) }
+  </style>
+</head>
+<body>
+<header>
+  <a class="home" href="../" aria-label="Pengu home"><img src="../pengu.svg" alt="" width="47" height="47"></a>
+  <nav aria-label="Main">
+    <a href="../">Demo</a>
+    <a href="../#replay">One-tick test</a>
+    <a href="../frostline/">Play Frostline</a>
+  </nav>
+</header>
+<main>
+  <h1>One mission, four recordings</h1>
+  <video class="movie" controls playsinline width="1920" height="1080" preload="metadata" poster="../four.jpg" aria-label="Four synchronized recordings of Frostline, 36.4 seconds">
+    <source src="../four.mp4" type="video/mp4">
+    <track kind="captions" label="English" src="../four.en.vtt" srclang="en">
+    <a href="../four.mp4">Download the recording</a>
+  </video>
+  <div class="links" role="group" aria-label="Jump to a moment" hidden>
+    <button data-tick="1">Start</button>
+    <button data-tick="338">First core</button>
+    <button data-tick="1060">Warden</button>
+    <button data-tick="1460">Demo excerpt</button>
+    <button data-tick="1937">First jump</button>
+    <button data-tick="2095">Second jump</button>
+    <button data-tick="2184">Finish</button>
+  </div>
+  <p>We gave all four games the same sequence of key presses and mouse movements. The counter shows which line of the <a href="https://github.com/randopengu/pengu/blob/main/games/frostline/tests/mission.trace">input file</a> each game has reached.</p>
+  <p>Edge on Windows 11 and Chrome on macOS run WebAssembly. The two desktop windows use the LLVM JIT on macOS and the Pengu VM on Linux. We captured each frame separately and aligned the four recordings at 60 ticks per second. The machines took different amounts of time to render them.</p>
+</main>
+<footer>
+  <span>Pengu · <a href="https://github.com/randopengu/pengu/blob/main/evidence/README.md">Test results</a></span>
+  <a href="../one-tick/">Read the article</a>
+  <a href="../four.mp4" download>Download MP4</a>
+</footer>
+<script>
+  const video = document.querySelector('video')
+  const controls = document.querySelector('.links')
+  controls.addEventListener('click', event => {
+    const tick = Number(event.target.dataset.tick)
+    if (!tick) return
+    video.currentTime = (tick - 0.5) / 60
+    if (tick === 2184) video.pause()
+    else video.play().catch(() => video.focus())
+  })
+  controls.hidden = false
+</script>
+</body>
+</html>
