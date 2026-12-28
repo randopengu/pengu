@@ -4,8 +4,9 @@ import {Func,Op} from "../image/model.pg";
 import {IR,Sink} from "../llvm/ir.pg";
 import {Subscripts,Bound,Origins} from "./subscripts.pg";
 
-// Failure to prove every access leaves the original checked loop intact.
-struct AccessPlan { slots:int[], bounds:Bound[], branches:bool, span:EndSpan, groups:int[], separate:int }
+// A dynamic entry holds the SSA value for the array length at that PC.
+// An empty list means all indices are covered by the range preflight.
+struct AccessPlan { slots:int[], bounds:Bound[], branches:bool, span:EndSpan, groups:int[], separate:int, dynamic:int[] }
 component Ranges {
     function access(q:Op):bool {return q.tag==8 || q.tag==9 || (q.tag==46 && q.y<0);}
     function infallible(q:Op):bool {
@@ -23,7 +24,10 @@ component Ranges {
         if(!this.access(q)){return this.infallible(q);}
         let pos=q.sp-q.arity;
         if(q.tag==46){pos-=2;}
-        if(s.arrays[pos]<0 || !s.stack[pos+1].known){return false;}
+        if(s.arrays[pos]<0){return false;}
+        if(!s.stack[pos+1].known && plan.dynamic.length==0){
+            plan.dynamic=arrayFill(plan.slots.length,-1);
+        }
         plan.slots[pc]=s.arrays[pos];
         plan.bounds[pc]=s.stack[pos+1];
         return true;
@@ -43,10 +47,10 @@ component Ranges {
         return !found || plan.span.kind==1;
     }
     function plan(f:Func,head:int,end:int):AccessPlan {
-        let empty:AccessPlan={slots:[],bounds:[],branches:false,span:Ends.empty(),groups:[],separate:-1};
+        let empty:AccessPlan={slots:[],bounds:[],branches:false,span:Ends.empty(),groups:[],separate:-1,dynamic:[]};
         let first=head+this.header(f,head);
         let s=Subscripts.start(f,head,first,end);
-        let plan:AccessPlan={slots:arrayFill(end-head,-1),bounds:arrayFill(end-head,s.unknown),branches:false,span:Ends.empty(),groups:[],separate:-1};
+        let plan:AccessPlan={slots:arrayFill(end-head,-1),bounds:arrayFill(end-head,s.unknown),branches:false,span:Ends.empty(),groups:[],separate:-1,dynamic:[]};
         let found=false;
         for(i in first..end-5){
             let q=f.code[i];
@@ -57,8 +61,24 @@ component Ranges {
             if(!Subscripts.track(f,i,first,s)){return empty;}
         }
         if(!this.usable(plan,found,first-head)){return empty;}
+        if(plan.dynamic.length!=0){
+            if(!this.readsOnly(plan,f,head)){return empty;}
+            return plan;
+        }
         plan.groups=Lanes.prove(f,head,plan.slots,plan.bounds);
         return plan;
+    }
+    // A single dependent load seldom amortizes the extra path. Reuse
+    // stable views only in read-only loops with multiple element loads.
+    // Reject writes, updates and resizing, including through aliases.
+    function readsOnly(plan:AccessPlan,f:Func,head:int):bool {
+        if(plan.span.kind!=0){return false;}
+        let reads=0;
+        for(i in 0..plan.slots.length){
+            if(plan.slots[i]>=0 && f.code[head+i].tag!=8){return false;}
+            if(plan.slots[i]>=0){reads++;}
+        }
+        return reads>1;
     }
     function offset(o:Sink,b:Bound):int {
         let off=IR.expr(o,"add i64 0, $",b.shift);
@@ -103,6 +123,14 @@ component Ranges {
                 bases[slot]=IR.expr(o,"getelementptr i64, ptr %data, i64 %v$",pos);
             }
             let range=plan.bounds[i];
+            if(!range.known){
+                // Keep the original subscript. A missing descriptor gives
+                // length zero, so even that failure occurs at the read,
+                // and a branch may still skip the read altogether.
+                plan.dynamic[i]=lengths[slot];
+                plan.slots[i]= -1-bases[slot];
+                continue;
+            }
             let off=this.offset(o,range);
             let index=this.maximum(o,range,a,last,off);
             let ok=IR.expr(o,"icmp ult i64 %v$, %v#",index,lengths[slot]);

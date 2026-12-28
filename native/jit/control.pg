@@ -2,7 +2,7 @@ import {Folds} from "./folds.pg";
 import {Tiles} from "./tiles.pg";
 import {Drain} from "./drain.pg";
 import {Ends,EndSpan} from "./endspan.pg";
-import {Ranges} from "./ranges.pg";
+import {Ranges,AccessPlan} from "./ranges.pg";
 import {Counted} from "./counted.pg";
 import {IR} from "../llvm/ir.pg";
 import {Frame,Context} from "./frame.pg";
@@ -142,13 +142,14 @@ component Control {
         c.direct=plan.slots;
         c.live=false;c.fastEnd=end;
         if(c.direct.length==0){this.span(c,head,end);}
-        else{this.prepaid(c,head,end,limit,plan.branches,plan.span);}
+        else{this.prepaid(c,head,end,limit,plan);}
         IR.fmt(c.o,"slow$:\n",head);
         c.direct=[];c.live=true;c.fastEnd=0;c.pc=head;c.slot=0;
     }
     // Preflight proves a nonempty signed-i32 range. Count in i64 so
     // the induction and addresses share an unmasked, unit-stride value.
-    function prepaid(c:Context,head:int,end:int,limit:int,branches:bool,span:EndSpan):void {
+    function prepaid(c:Context,head:int,end:int,limit:int,plan:AccessPlan):void {
+        let branches=plan.branches;let span=plan.span;
         let o=c.o;let slot=c.f.code[head].x;
         c.pc=head;Frame.label(c);
         let i=IR.expr(o,"load i64, ptr %l$",slot);
@@ -159,6 +160,7 @@ component Control {
             c.pc=pc;c.slot=q.sp-q.arity;
             if(q.block){Frame.label(c);}
             if(q.tag==18 || q.tag==19){this.skipped(c,q);}
+            this.checkRead(c,plan,head,limit);
             if(q.tag==6){this.endOp(c,span,i);}
             else{this.dispatch(c,q);}
         }
@@ -177,6 +179,31 @@ component Control {
             IR.fmt(o,"  store i64 %v$, ptr %v#\n  br label %b~\n",span.after,span.length,end);
         }else{IR.fmt(o,"  br i1 %v$, label %b#, label %b~\n",done,end,head+8192);}
         c.live=false;
+    }
+    // The fast loop prepaid every trip and one final header. On failure,
+    // refund trips starting with the current one, less the prefix through
+    // this read, plus the final test and earlier untaken instructions.
+    // The same unsigned comparison as checked_cell rejects negative i32s.
+    function checkRead(c:Context,plan:AccessPlan,head:int,limit:int):void {
+        if(plan.dynamic.length==0){return;}
+        let length=plan.dynamic[c.pc-head];
+        if(length<0){return;}
+        let o=c.o;
+        let ok=IR.expr(o,"icmp ult i64 %v$, %v#",Frame.arg(c,1),length);
+        IR.fmt(o,"  br i1 %v$, label %valid#, label %rangeFault#\nrangeFault#:\n",ok,c.pc);
+        let left=IR.expr(o,"sub i64 %v$, %v#",limit,c.induction);
+        let pending=IR.expr(o,"mul i64 %v$, #",left,c.fastEnd-head);
+        let tail=Ranges.header(c.f,head)-(c.pc-head+1);
+        let refund=IR.expr(o,"add i64 %v$, #",pending,tail);
+        if(plan.branches){
+            let skipped=IR.expr(o,"load i64, ptr %refund");
+            refund=IR.expr(o,"add i64 %v$, %v#",refund,skipped);
+        }
+        let fuel=IR.expr(o,"load i64, ptr %fuel");
+        let total=IR.expr(o,"add i64 %v$, %v#",fuel,refund);
+        IR.fmt(o,"  store i64 %v$, ptr %fuel\n",total);
+        Frame.fail(c,5);
+        IR.fmt(o,"valid$:\n",c.pc);
     }
     function endOp(c:Context,span:EndSpan,i:int):void {
         let cell=Ends.cell(c.o,span,i);

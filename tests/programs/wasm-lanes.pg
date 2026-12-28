@@ -27,6 +27,13 @@ component LaneCases {
         for(i in 0..n){a[i]=((a[i]^7)*1500000031+27)&2147483647;}
         return this.checksum(a);
     }
+    function scale(n:int,seed:int):int {
+        let a=this.source(53,seed);let b=this.source(53,seed*23);
+        for(i in 0..n){a[i]=(a[i]*536870912)^(b[i]*65536+a[i]*2);}
+        let sum=seed;
+        for(i in 0..n){sum+=a[i]*1+b[i]*0+a[i]*3;}
+        return sum^this.checksum(a);
+    }
     function carry(n:int,seed:int):int {
         let a=this.source(53,seed);
         for(i in 1..n){a[i]=(a[i-1]*31+a[i])>>2;}

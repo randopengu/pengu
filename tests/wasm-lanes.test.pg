@@ -17,9 +17,17 @@ component LaneChecks {
         }
         return false;
     }
+    function vectorScale(code:int[]):bool {
+        // i32.const 29, i32x4.shl
+        for(i in 4..code.length){
+            if(code[i-4]==65 && code[i-3]==29 && code[i-2]==253 && code[i-1]==171 && code[i]==1){return true;}
+        }
+        return false;
+    }
     function build():int {
         let file=System.sdk()+"/tests/programs/wasm-lanes.pg";
         let vector=WasmTarget.simd(file);
+        Assert.isTrue(this.vectorScale(vector),"Expected a vector shift by 29");
         Assert.isTrue(this.vectorStore(vector),"Expected a SIMD128 store");
         Assert.isTrue(this.vectorFold(vector),"Expected a SIMD128 reduction");
         Assert.isTrue(!this.vectorStore(Project.entry(file,false)),"Portable code has a vector store");
@@ -60,6 +68,12 @@ component LaneChecks {
                 let s=n*998244353+717;
                 Wasm.expect(id,"LaneCases_fold",[n,s],LaneCases.fold(n,s));
                 Wasm.expect(id,"LaneCases_offsets",[n,5,s],LaneCases.offsets(n,5,s));
+            }
+        });
+        TestRunner.test(t,"power-of-two scales, wrapping products and tails",()=>{
+            for(n of [0,1,3,4,5,7,8,9,11,16,17,31,52,53]){
+                let s=n*918236879+137;
+                Wasm.expect(id,"LaneCases_scale",[n,s],LaneCases.scale(n,s));
             }
         });
         TestRunner.test(t,"ordered accumulators retain their dependencies",()=>{

@@ -59,7 +59,9 @@ for (i in 1..end) {
 The pass recognizes a single integer array store or a reduction, integer
 loads with a shared index and fixed shifts, invariant integer operands,
 the index itself, constants, wrapping addition, subtraction,
-multiplication, bitwise operations and constant shifts. It can process two
+multiplication, bitwise operations and constant shifts. A product with a
+positive power of two on the right becomes a lane shift. Both operations
+keep the same low 32 bits, even on overflow. The pass can process two
 vectors per iteration, then a group of four and up to three scalar elements.
 Every referenced span must be in bounds. Distinct array locals must resolve
 to disjoint storage. An in-place map is eligible when it reads the same
@@ -170,6 +172,15 @@ whole range fits. A loop draining an array with one pop per iteration can use
 its length as the induction variable. The original path remains available when
 the compiler cannot establish these properties. Statement-level profiling
 keeps the instrumented path.
+
+A read-only loop with several element reads can also keep array addresses
+and lengths across iterations when some indices depend on earlier loads.
+In `total += values[indices[i]]`, the JIT checks each indirect index
+at its original instruction. If a check fails, it returns the unused
+budget for all remaining iterations, the current suffix and any skipped
+branches. A conditional read can still be skipped. Resizing or writing
+through an alias prevents this optimization. [Tests](../native/tests/gather.pg)
+cover invalid and nested indices and interruptions at each fuel boundary.
 
 For straight-line integer loops that write contiguous array cells, LLVM can
 process four adjacent indices per iteration. This path requires all of the

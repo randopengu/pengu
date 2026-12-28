@@ -31,6 +31,27 @@ component Lanes {
         }
         Bytes.arg(w,4,64);
     }
+    // Multiplication by a positive power of two has the same low 32 bits
+    // as a left shift, including for negative lanes and overflows.
+    function scale(w:W,value:int):bool {
+        let x=value;
+        if(x<1 || (x&(x-1))!=0){return false;}
+        let bits=0;
+        while(x>1){bits=bits+1;x=x>>1;}
+        if(bits>0){Bytes.val(w,bits);Simd.vector(w,171);}
+        return true;
+    }
+    function constant(w:W,b:LanePlan,i:int,p:int):bool {
+        let a=w.c.code;let q=Instructions.next(w.c,p);
+        let x=a[p+1];
+        if(a[p]==30){x=bridgeNarrow(Numbers.integer(w,p+3,a[p+2]));}
+        if(i+1<b.stop && LanePlans.word(a,q) && a[q+1]==42 && this.scale(w,x)){return true;}
+        Bytes.val(w,x);
+        if(LanePlans.shiftedByConstant(a,i,b.stop,q)){
+            Simd.vector(w,LanePlans.shift(a[q+1]));return true;
+        }
+        Simd.vector(w,17);return false;
+    }
     function expression(w:W,b:LanePlan,at:int):void {
         let i=b.at;let p=b.begin;let a=w.c.code;
         while(i<b.stop){
@@ -40,12 +61,7 @@ component Lanes {
                 while(a[p]!=8){p=Instructions.next(w.c,p);i=i+1;}
                 LaneInput.load(w,i,at);
             }else if(LanePlans.constant(a,p)){
-                if(a[p]==1){Bytes.val(w,a[p+1]);}
-                else{Numbers.literal(w,1,p+2);}
-                let q=Instructions.next(w.c,p);
-                if(LanePlans.shiftedByConstant(a,i,b.stop,q)){
-                    Simd.vector(w,LanePlans.shift(a[q+1]));p=q;i=i+1;
-                }else{Simd.vector(w,17);}
+                if(this.constant(w,b,i,p)){p=Instructions.next(w.c,p);i=i+1;}
             }else{Simd.vector(w,LanePlans.binary(a[p+1]));}
             p=Instructions.next(w.c,p);i=i+1;
         }

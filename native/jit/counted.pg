@@ -115,8 +115,8 @@ component Counted {
         if(plan.slots.length!=0){
             Ranges.preflight(o,plan,head,a,b,positive,enough);
             IR.fmt(o,"  store i64 %v$, ptr %l#\n",a,f.code[head].x);
-            // No early exits, callbacks or remaining faults. Debit the
-            // full bound and return any skipped work at the loop exit.
+            // No early exits or callbacks. Debit the full bound. Return
+            // skipped work at loop exit or an indirect read failure.
             if(plan.branches){IR.text(o,"  store i64 0, ptr %refund\n");}
             let left=IR.expr(o,"sub i64 %v$, %v#",fuel,bound);
             IR.fmt(o,"  store i64 %v$, ptr %fuel\n",left);
