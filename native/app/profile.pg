@@ -83,6 +83,8 @@ component ProfileReport {
         Report.number(w,"runs",rt.hits[id]);
         Report.number(w,"max_depth",p.peak);
         Report.number(w,"compile_ns",rt.counters.compileNs);
+        Report.number(w,"last_llvm_ir_bytes",rt.counters.bytes);
+        Report.number(w,"llvm_ir_limit_bytes",rt.irLimit);
         Report.compilation(w,rt);
         Report.dispatchPlan(w,r.p);
         Report.number(w,"worker_items",rt.counters.workers[4]+rt.counters.workers[5]);

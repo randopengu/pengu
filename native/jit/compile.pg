@@ -32,11 +32,15 @@ component JIT {
         let estimate=limit;
         if(ops<(limit-65536)/1200){estimate=ops*1200+65536;}
         let o=IR.create(estimate+4096);
-        o.limit=limit+4096;
+        // The formatter reserves space for decimal expansion. This slack
+        // is never part of the logical byte budget or the diagnostic.
+        o.limit=limit+4096;o.budget=limit;
         if(profile!=0){API.profile(o);}
         API.declarations(o);IndexIR.declare(o);IntrinsicsIR.declarations(o);
         let large=ids.length>=64;let fuelScope=false;
         for(index of ids){
+            // SSA names and block labels are local to each LLVM function.
+            o.serial=0;
             let c:Context={points:Profiler.points(profile,index),p:p,f:p.methods[index],id:index,pc:0,o:o,slot:0,live:false,
                 osr:index==id?osr:0,fastEnd:0,induction:0,direct:[],shareExits:false,loopStart:0,loopEnd:p.methods[index].code.length,views:[],fresh:false};
             // In large call graphs, duplicating whole entry points also
@@ -52,7 +56,7 @@ component JIT {
         }
         IR.text(o,"define i64 @pengu_entry(i64 %run,i32 %base) {\n");
         IR.fmt(o,"  %v = call i64 @f$(i64 %run, i32 %base, i1 true)\n  ret i64 %v\n}\n",id);
-        if(o.n>limit){throw "reachable LLVM IR budget exceeded";}
+        if(o.n>limit){throw IR.exceeded(o,false);}
         e.functions=ids.length;
         EngineAPI.parse(e,o);
     }

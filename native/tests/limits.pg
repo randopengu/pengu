@@ -153,15 +153,31 @@ component LimitsTests {
             return e.bytes;
         }finally{EngineAPI.close(e);Arena.release(mark);}
     }
+    function tight(p:Program,size:int):void {
+        // One byte over, still within the formatter's allocation slack.
+        let e=EngineAPI.empty();
+        try{JIT.emit(e,p,0,0,size-1);}
+        catch(error){
+            Check.ok(StringUtils.contains(error,"("+size+" bytes emitted, limit "+(size-1)+" bytes)"),error);
+            return;
+        }
+        finally{EngineAPI.close(e);}
+        throw "admitted oversized LLVM IR: "+e.bytes;
+    }
     function wide():void {
         let mark=Arena.mark();
-        let small=this.measure(this.wideProgram(80),80);Arena.release(mark);
+        let sample=this.wideProgram(80);let small=this.measure(sample,80);
+        this.tight(sample,small);Arena.release(mark);
         let p=this.wideProgram(384);
         let large=this.measure(p,384);
         Check.ok(large>2097152 && large>small,"wide graph must exceed 2 MiB");
         let e=EngineAPI.empty();
         try{JIT.compileInto(e,p,0,2097152);}
-        catch(error){Check.ok(StringUtils.contains(error,"LLVM IR budget"),error);return;}
+        catch(error){
+            Check.ok(StringUtils.contains(error,"LLVM IR budget"),error);
+            Check.ok(StringUtils.contains(error,"bytes emitted so far, limit 2097152 bytes"),error);
+            return;
+        }
         finally{EngineAPI.close(e);}
         throw "admitted oversized LLVM IR: "+e.bytes;
     }

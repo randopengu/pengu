@@ -58,6 +58,10 @@ pengu profile FILE.pg|FILE.pgi [FUNCTION] [--args JSON | --args-stdin]
   state persist between successful calls. All runs contribute to the totals.
   `--fuel`, `--arena-mib`, `--jit-ir-mib`, `--files` and `--sqlite` have the same
   meaning as for `run`. Profile only trusted programs. Side effects are real.
+- The JIT checks the instrumented module against the same IR limit as an
+  ordinary run (2 MiB by default). If the module exceeds the limit, the
+  error shows the emitted byte count and the limit. "Emitted so far" means
+  generation stopped early and the full module would have been larger.
 - The text report goes to stderr. Program output stays on stdout. `--top`
   selects 1–100 rows per table (default 10). Sorting by `total` selects
   inclusive function time. Tables without the requested metric use self time.
@@ -127,6 +131,8 @@ are included, regardless of `--top`.
 | `vm_plan_bytes` | Payload of the VM dispatch tables created during verification, in bytes. Excludes page overhead and per-method pointers |
 | `vm_plan_methods` | Number of methods with a dispatch table, including methods that did not run |
 | `vm_total_methods` | Method count of the loaded program |
+| `last_llvm_ir_bytes` | LLVM IR bytes emitted for the last main entry compilation including probes, zero in VM mode |
+| `llvm_ir_limit_bytes` | Configured IR byte limit per compilation |
 | `jit_prepare_ns` | Main entry compilation outside LLVM optimization and code generation, including IR generation, parsing and verification |
 | `jit_optimize_ns` | Target configuration and the LLVM optimization pipeline |
 | `jit_codegen_ns` | MCJIT engine creation and lookup of the executable entry point |

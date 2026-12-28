@@ -1,15 +1,19 @@
 // Formatting shared by the build-time compiler and the guest JIT. Keep a
 // single buffer so that long methods never build a quadratic string chain.
-struct Sink { units:int[], n:int, serial:int, limit:int }
+struct Sink { units:int[], n:int, serial:int, limit:int, budget:int }
 component IR {
     function create(size:int):Sink {
-        let out:Sink={units:arrayFill(size,0),n:0,serial:0,limit:size};
+        let out:Sink={units:arrayFill(size,0),n:0,serial:0,limit:size,budget:size};
         return out;
+    }
+    function exceeded(o:Sink,partial:bool):string {
+        let scope=partial?" emitted so far":" emitted";
+        return "reachable LLVM IR budget exceeded ("+o.n+" bytes"+scope+", limit "+o.budget+" bytes)";
     }
     function reserve(o:Sink,n:int):void {
         let required=o.n+n;
         if(required<=o.units.length){return;}
-        if(required>o.limit){throw "reachable LLVM IR budget exceeded";}
+        if(required>o.limit){throw this.exceeded(o,true);}
         let size=o.units.length*2;
         if(size<required){size=required;}
         if(size>o.limit){size=o.limit;}

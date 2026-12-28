@@ -107,6 +107,28 @@ component ProfileTests {
         Assert.equal(Json.str(saved,"stdout"),normal.stdout);
         Assert.isTrue(Json.yes(saved,"functions_only"));
     }
+    // A wide, shallow graph in which long module-wide SSA names used to
+    // push the instrumented code over the default 2 MiB IR limit.
+    function wide(dir:string):void {
+        let path=dir+"/wide.pg";let source="";let calls="";let steps="";
+        for(i in 0..16){steps+="v=v+1;";}
+        for(i in 0..220){
+            source+="function f"+i+"(a:int):int{let v=a;"+steps+"return v;}\n";
+            calls+="v=f"+i+"(v);";
+        }
+        Fs.write(path,source+"function main():int{let v=0;"+calls+"return v;}");
+        for(tier of ["--vm","--jit"]){
+            let report=this.profile([path,"main",tier,"--functions-only"]);
+            Assert.equal(Json.str(report,"stdout").trim(),"3520");
+            Assert.equal(Json.str(report,"tier"),tier=="--jit"?"llvm":"vm");
+            Assert.equal(Json.count(Json.get(report,"functions")),221);
+            Assert.equal(Json.count(Json.get(report,"stacks")),221);
+            Assert.equal(Json.num(report,"omitted_calls"),0);
+            let bytes=Json.num(report,"last_llvm_ir_bytes");
+            Assert.equal(Json.num(report,"llvm_ir_limit_bytes"),2097152);
+            Assert.isTrue(tier=="--jit"?bytes>0 && bytes<=2097152:bytes==0);
+        }
+    }
     function main():void {
         let world=System.sdk()+"/tests/programs/world/main.pg";
         let dir=Fs.temp("");let suite=TestRunner.suite("Pengu profiler");
@@ -117,6 +139,7 @@ component ProfileTests {
         }
         TestRunner.test(suite,"unchanged bytecode and program output",()=>{this.ordinary(world,dir);});
         TestRunner.test(suite,"reports, comparison and exclusive files",()=>{this.exports(world,dir);});
+        TestRunner.test(suite,"instrumented call graph within the default IR limit",()=>{this.wide(dir);});
         TestRunner.finish(suite);
     }
 }
