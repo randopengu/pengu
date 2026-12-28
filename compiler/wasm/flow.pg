@@ -1,3 +1,5 @@
+import {Choices} from "./choices.pg";
+import {Views} from "./views.pg";
 import {Context} from "../context.pg";
 import {W, Bytes} from "./bytes.pg";
 import {Numbers} from "./numbers.pg";
@@ -31,11 +33,12 @@ component Flow {
         if(k==14){this.handle(w);return;}
         Context.fail(w.c,323);
     }
-    function apply(w:W,pc:int):void {
+    function apply(w:W,pc:int,p:int):void {
         let marks=w.c.marks;
         let i=w.cursor;
         while(i<marks.length && marks[i]==w.method && marks[i+1]==pc){
-            this.mark(w,marks[i+2],marks[i+3]);
+            if(marks[i+2]==3){Views.loop(w,p,pc,i+4);}
+            if(w.fast==0 && !Choices.emit(w,i,p)){this.mark(w,marks[i+2],marks[i+3]);}
             i=i+4;
         }
         w.cursor=i;

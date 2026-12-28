@@ -1,0 +1,65 @@
+import {Aggregate} from "./aggregate.pg";
+import {W,Bytes} from "./bytes.pg";
+import {Instructions} from "../instructions.pg";
+
+// Evaluate short, pure choices with select. For a single conditional
+// scalar store, select the previous local on the false path. Keep ordinary
+// control for calls, allocations, indexing, nested branches and division.
+component Choices {
+    function pure(w:W,p:int):bool {
+        let k=w.c.code[p];
+        if(k==15){
+            let op=w.c.code[p+1];
+            return op!=47 && op!=37 && op!=65536;
+        }
+        return this.simple(k);
+    }
+    function simple(k:int):bool {
+        return k==1 || k==2 || k==3 || k==16 || k==30 || k==25 || k==45;
+    }
+    function eligible(w:W,i:int,start:int):bool {
+        let marks=w.c.marks;
+        if(w.c.profile!=1 || i+11>=marks.length){return false;}
+        if(marks[i+8]!=w.method || marks[i+6]!=5 || marks[i+10]!=11){return false;}
+        let pc=marks[i+1];let mid=marks[i+5];let end=marks[i+9];
+        if(end-pc>10 || w.c.code[start]!=19){return false;}
+        if(marks[i+3]==3){return this.assignment(w,start,pc,mid,end);}
+        return this.arms(w,start,pc+1,mid,end);
+    }
+    function assignment(w:W,start:int,pc:int,mid:int,end:int):bool {
+        if(mid+1!=end || mid-pc<3 || mid-pc>5){return false;}
+        let p=Instructions.next(w.c,start);
+        let i=pc+1;
+        while(i<mid-1){
+            if(!this.pure(w,p)){return false;}
+            p=Instructions.next(w.c,p);i=i+1;
+        }
+        if(w.c.code[p]!=4 || w.c.code[p+2]!=18){return false;}
+        let ty=w.c.code[w.c.methods[w.method].slots+w.c.code[p+1]];
+        return ty==1 || ty==2 || ty==5;
+    }
+    function arms(w:W,start:int,first:int,mid:int,end:int):bool {
+        let p=Instructions.next(w.c,start);
+        let pc=first;
+        while(pc<end){
+            if(pc==mid){
+                if(w.c.code[p]!=18){return false;}
+            }else if(!this.pure(w,p)){return false;}
+            p=Instructions.next(w.c,p);pc=pc+1;
+        }
+        return true;
+    }
+    function emit(w:W,i:int,p:int):bool {
+        if(w.choice>=0){
+            if(w.c.marks[w.choice+3]!=3 && i==w.choice+8){
+                Bytes.get(w,w.local+6);w.out.push(27);
+            }
+            if(i==w.choice+8){w.choice= -1;}
+            return true;
+        }
+        if(w.c.marks[i+2]!=4 || !Aggregate.hot(w) || !this.eligible(w,i,p)){return false;}
+        Bytes.set(w,w.local+6);w.choice=i;
+        return true;
+    }
+}
+export {Choices}

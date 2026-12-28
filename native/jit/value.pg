@@ -9,7 +9,9 @@ import {Op} from "../image/model.pg";
 component Value {
     function object(c:Context,q:Op):void {
         let o=c.o;
-        let p=IR.expr(o,"ptrtoint ptr %s$ to i64",c.slot);
+        // A zero-sized copy cannot observe a single operand. Supply a
+        // valid frame address without letting the private slots escape.
+        let p=q.arity==0?IR.expr(o,"ptrtoint ptr %frame to i64"):IR.expr(o,"ptrtoint ptr %s$ to i64",c.slot);
         Frame.push(c,IR.expr(o,"call i64 @pg_copy(i64 %run, i64 %v$, i32 #)",p,q.arity));
     }
     function fieldPtr(c:Context,h:int,index:int):int {
@@ -17,6 +19,11 @@ component Value {
         return IR.expr(c.o,"getelementptr i64, ptr %data, i64 %v$",i);
     }
     function indexPtr(c:Context,h:int,v:int):int {
+        if(c.direct.length!=0){
+            let ptr=c.direct[c.pc-(c.fastEnd-c.direct.length)];
+            if(ptr<0){return IR.expr(c.o,"getelementptr i64, ptr %v$, i64 %v#",-1-ptr,v);}
+            return IR.expr(c.o,"getelementptr i64, ptr %v$, i64 %v#",ptr,c.induction);
+        }
         let addr=IndexIR.address(c,h,v);
         return IR.expr(c.o,"inttoptr i64 %v$ to ptr",addr);
     }
@@ -37,6 +44,10 @@ component Value {
         let o=c.o;
         let a=Frame.arg(c,0);
         let b=q.arity>1?Frame.arg(c,1):Frame.zero(c);
+        if(q.tag==6 && (q.y==1 || q.y==2)){
+            Frame.push(c,IR.expr(o,"call i64 @array_end(i64 %run, ptr %data, i32 $, i64 %v#, i64 %v~)",q.y,a,b));
+            return;
+        }
         let d=q.arity>2?Frame.arg(c,2):Frame.zero(c);
         let v=IR.assign(o);
         if(q.tag==6){IR.fmt(o,"call i64 @pg_array(i64 %run, i32 $, ",q.y);}
@@ -48,7 +59,7 @@ component Value {
         let k=q.tag;
         if(k==5 || k==12){this.object(c,q);return;}
         if(k==6 || k==11){this.method(c,q);return;}
-        if(k==7){Frame.put(c,IR.expr(c.o,"call i64 @pg_length(i64 %run, i64 %v$)",Frame.arg(c,0)));return;}
+        if(k==7){Frame.put(c,IR.expr(c.o,"call i64 @array_size(i64 %run, ptr %data, i64 %v$)",Frame.arg(c,0)));return;}
         if(k==10){Frame.push(c,IR.expr(c.o,"call i64 @pg_literal(i64 %run, i32 $, i32 #)",c.id,c.pc));return;}
         this.access(c,q);
     }
@@ -105,6 +116,10 @@ component Value {
     }
     function local(c:Context,q:Op):void {
         if(q.tag<=2){Frame.constant(c,q.bits);return;}
+        if(q.tag==3 && c.f.locals[q.x]==1){
+            let word=IR.expr(c.o,"load i32, ptr %l$",q.x);
+            Frame.put(c,IR.expr(c.o,"zext i32 %v$ to i64",word));return;
+        }
         if(q.tag==3){Frame.put(c,IR.expr(c.o,"load i64, ptr %l$",q.x));}
         else{IR.fmt(c.o,"  store i64 %v$, ptr %l#\n",Frame.arg(c,0),q.x);}
     }

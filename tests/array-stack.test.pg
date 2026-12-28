@@ -1,0 +1,38 @@
+import {Assert,TestRunner} from "packages/test";
+import {ArrayStack} from "./programs/array-stack.pg";
+
+component StackChecks {
+    function main():void {
+        let suite=TestRunner.suite("Array stack loops");
+        TestRunner.test(suite,"growth, aliases and a scalar tail",()=>{
+            Assert.equal(ArrayStack.copy(32,11,false),15);
+            Assert.equal(ArrayStack.item(14),17);
+            Assert.equal(ArrayStack.copy(4,11,true),15);
+            Assert.equal(ArrayStack.item(14),19);
+            Assert.equal(ArrayStack.copy(32,4,true),8);
+            Assert.equal(ArrayStack.item(7),4);
+        });
+        TestRunner.test(suite,"conditional pushes and shrinking aliases",()=>{
+            Assert.equal(ArrayStack.conditional(13),294);
+            Assert.equal(ArrayStack.size(),0);
+            Assert.equal(ArrayStack.checked(9,4),24);
+            Assert.equal(ArrayStack.size(),5);
+            Assert.equal(ArrayStack.take(9,4),62);
+            Assert.equal(ArrayStack.size(),0);
+        });
+        TestRunner.test(suite,"wide elements and empty loops",()=>{
+            Assert.isTrue(ArrayStack.wide(13)==81.25);
+            Assert.isTrue(ArrayStack.wide(33)==536.25);
+            Assert.equal(ArrayStack.input([],0),0);
+            Assert.equal(ArrayStack.take(0,0),0);
+        });
+        TestRunner.test(suite,"valid negative, zero and positive offsets",()=>{
+            Assert.equal(ArrayStack.shifted(3,23,-3),8);
+            Assert.equal(ArrayStack.shifted(0,20,0),8);
+            Assert.equal(ArrayStack.shifted(0,20,1),7);
+            Assert.equal(ArrayStack.shifted(0,0,-1),7);
+        });
+        TestRunner.finish(suite);
+    }
+}
+export {StackChecks}

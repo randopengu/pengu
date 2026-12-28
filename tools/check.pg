@@ -23,7 +23,7 @@ component Verify {
             Build.record(Process.node(),["platform/node/task.mjs","tools/check.pg","test-"+kind],"logs/"+kind+"-suite.log");
         }
         let list=["integrated","reference","targets","contracts","incremental","frontend","ownership","reducer",
-            "selfhost","layouts","schema","parity","features","node-values","diagnostics","source-limits","profile","profile-view",
+            "selfhost","layouts","schema","parity","features","launcher","node-values","array-stack-wasm","timings","diagnostics","source-limits","profile","profile-view",
             "debug","rank","portable-packages","local-services"];
         for(name of list){this.suite(name);}
         Build.record(Process.node(),["platform/node/task.mjs","tests/bench_incremental.pg"],"logs/check-timing.json");

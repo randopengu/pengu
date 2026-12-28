@@ -1,0 +1,35 @@
+import {Json,Fs,Path,Project,System,IO} from "packages/node";
+import {Graph} from "../../frontend/units.pg";
+
+// Only the command dispatcher is prebuilt. It still chooses commands,
+// validates options and dispatches to the same Pengu entry points.
+component LauncherBuild {
+    function main():void {
+        let source="platform/node/cli.pg";
+        let root=Path.real(".");
+        let g=Graph.load("bin/pengu-compiler.pgi",source,root);
+        let inputs=Json.object();
+        for(file of g.files){
+            System.require(Path.inside(root,file),"SDK launcher dependency outside the SDK");
+            Json.set(inputs,Path.relative(root,file),Fs.hash(file));
+        }
+        for(name of Fs.list("compiler/runtime")){
+            if(name.endsWith(".pg")){
+                let path="compiler/runtime/"+name;
+                Json.set(inputs,path,Fs.hash(path));
+            }
+        }
+        let seed="bin/pengu-compiler.wasm";
+        Json.set(inputs,seed,Fs.hash(seed));
+        let stage=Fs.temp("bin")+"/launcher";
+        Fs.binary(stage+".wasm",Project.compile(".",source,false));
+        let meta=Json.object();
+        Json.put(meta,"inputs",inputs);
+        Json.set(meta,"image",Fs.hash(stage+".wasm"));
+        Fs.create(stage+".json",Json.dump(meta)+"\n");
+        Fs.rename(stage+".wasm","bin/pengu-launch.wasm");
+        Fs.rename(stage+".json","bin/pengu-launch.json");
+        IO.print("Built Pengu CLI");
+    }
+}
+export {LauncherBuild}

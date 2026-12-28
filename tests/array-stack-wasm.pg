@@ -1,0 +1,32 @@
+import {Check} from "./check.pg";
+import {Wasm} from "packages/test/wasm.pg";
+import {IO} from "packages/node";
+
+component ArrayStackWasm {
+    function main():void {
+        let dir=Check.temp();
+        let file=dir+"/array-stack.wasm";
+        Check.report(dir,["build",Check.example("array-stack.pg"),"--target=node","-o",file]);
+        let id=Wasm.standalone(file);
+        Wasm.rejects(id,"ArrayStack_shifted",[0,18,-1],"RuntimeError");
+        Wasm.expect(id,"ArrayStack_size",[],32);
+        Wasm.expect(id,"ArrayStack_item",[0],7);
+        Wasm.expect(id,"ArrayStack_shifted",[1,18,-1],8);
+        Wasm.expect(id,"ArrayStack_shifted",[0,18,0],8);
+        Wasm.expect(id,"ArrayStack_shifted",[0,18,1],7);
+        Wasm.rejects(id,"ArrayStack_shifted",[0,34,0],"RuntimeError");
+        Wasm.expect(id,"ArrayStack_item",[31],8);
+        Wasm.rejects(id,"ArrayStack_copy",[32,13,0],"RuntimeError");
+        Wasm.expect(id,"ArrayStack_size",[],16);
+        Wasm.expect(id,"ArrayStack_item",[15],18);
+        Wasm.rejects(id,"ArrayStack_checked",[8,6],"RuntimeError");
+        Wasm.expect(id,"ArrayStack_size",[],3);
+        Wasm.rejects(id,"ArrayStack_take",[5,7],"RuntimeError");
+        Wasm.expect(id,"ArrayStack_size",[],0);
+        Wasm.expect(id,"ArrayStack_input",[0,0],0);
+        Wasm.rejects(id,"ArrayStack_input",[0,8],"RuntimeError");
+        Wasm.close(id);
+        IO.print("Array windows and stack loops preserved bounds errors and partial updates.");
+    }
+}
+export {ArrayStackWasm}

@@ -193,10 +193,22 @@ component Wire {
         else if(t==7){Out.raw(o,"null");}
         else{Out.text(o,r.p.enums[Ty.ordinal(t)].names[bridgeNarrow(v)]);}
     }
+    // Dense integer arrays are a common result of both the compiler and
+    // frame updates. Reserve the value count once, keeping the same wire format.
+    function integers(o:Writer,r:Run,base:int,n:int):void {
+        this.budget(r,n);
+        Out.byte(o,91);
+        for(i in 0..n){
+            Out.comma(o,i);
+            Out.number(o,bridgeNarrow(r.data[base+i]));
+        }
+        Out.byte(o,93);
+    }
     function write(o:Writer,r:Run,t:int,v:long):void {
         this.budget(r,1);
         if(t<=8 || Ty.enumeration(t)){this.scalarOut(o,r,t,v);return;}
         let n=Arrays.size(r,v);let base=Arrays.base(r,v);
+        if(t==1001){this.integers(o,r,base,n);return;}
         if(Ty.sum(t)){
             let member=r.p.sums[Ty.ordinal(t)][bridgeNarrow(r.data[base])];
             this.write(o,r,member,r.data[base+1]);return;

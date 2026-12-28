@@ -1,0 +1,103 @@
+import {Program,Op} from "../image/model.pg";
+import {Verify} from "../image/verify.pg";
+import {Runtime} from "../vm/runtime.pg";
+import {Arena} from "../sys/memory.pg";
+import {Check,Fixture} from "./check.pg";
+
+component PairTests {
+    // Run the same verified code with and without grouping. A budget may
+    // stop inside a group. Check the exact fault site as well as the result.
+    function compare(p:Program,input:string):void {
+        let code=p.methods[0].code;
+        let spans:int[]=[];
+        for(q of code){spans.push(q.span);}
+        let a=Runtime.open(p,2,0,0,2);
+        let m=Arena.mark();
+        try{
+            for(i in 1..code.length+2){
+                let grouped=Check.call(a,"main",input,i);
+                for(q of code){q.span=0;}
+                let single=Check.call(a,"main",input,i);
+                for(j in 0..code.length){code[j].span=spans[j];}
+                Check.same(single,grouped,"grouped code");
+                Check.number(grouped.id,single.id,"grouped fault method");
+                Check.number(grouped.pc,single.pc,"grouped fault instruction");
+                Arena.release(m);
+            }
+        }finally{Runtime.close(a);}
+    }
+    function assignment(op:Op,first:int):Program {
+        let p=Fixture.single([Fixture.local(0),Fixture.local(1),op,Fixture.store(2),
+            Fixture.local(2),Fixture.intValue(1),Fixture.binary(43),Fixture.store(2),
+            Fixture.local(2),Fixture.ret()]);
+        let f=p.methods[0];f.params=2;f.locals=[first,1,1];
+        Verify.program(p);
+        Check.number(f.code[0].span,4,"grouped assignment");
+        return p;
+    }
+    function branch():void {
+        let p=Fixture.single([Fixture.local(0),Fixture.local(1),Fixture.binary(60),Fixture.op(19,6),
+            Fixture.local(1),Fixture.ret(),Fixture.local(0),Fixture.ret()]);
+        let f=p.methods[0];f.params=2;f.locals=[1,1];
+        Verify.program(p);
+        Check.number(f.code[0].span,4,"grouped condition");
+        this.compare(p,"[-1,0]");this.compare(p,"[9,1]");
+    }
+    function join():void {
+        let p=Fixture.single([Fixture.local(0),Fixture.op(19,4),Fixture.intValue(1),Fixture.op(18,5),
+            Fixture.intValue(2),Fixture.store(1),Fixture.local(1),Fixture.ret()]);
+        let f=p.methods[0];f.params=1;f.locals=[2,1];
+        Verify.program(p);
+        Check.number(f.code[4].span,0,"stop before a branch target");
+        this.compare(p,"[true]");this.compare(p,"[false]");
+    }
+    function update():void {
+        let p=Fixture.single([Fixture.local(0),Fixture.local(1),Fixture.intValue(42),
+            Fixture.op(9,1001),Fixture.local(0),Fixture.local(1),Fixture.op(8,1001),Fixture.ret()]);
+        let f=p.methods[0];f.params=2;f.locals=[1001,1];
+        Verify.program(p);
+        Check.number(f.code[0].span,4,"grouped array write");
+        Check.number(f.code[4].span,3,"grouped array read");
+        this.compare(p,"[[12,24],1]");this.compare(p,"[[0],1]");this.compare(p,"[[],-1]");
+    }
+    function layout(count:int,stride:int,offset:int):Program {
+        let code:Op[]=[];
+        for(i in 0..2){
+            code.push(Fixture.local(0));code.push(Fixture.local(1));
+            code.push(Fixture.intValue(count));code.push(Fixture.op(34));
+            code.push(Fixture.intValue(stride));code.push(Fixture.binary(42));
+            code.push(Fixture.intValue(offset));code.push(Fixture.binary(43));
+            if(i==0){
+                code.push(Fixture.local(2));
+                code.push(Fixture.op(9,1001));
+            }else{code.push(Fixture.op(8,1001));}
+        }
+        code.push(Fixture.ret());
+        let p=Fixture.single(code);
+        let f=p.methods[0];f.params=3;f.locals=[1001,1,1];
+        Verify.program(p);
+        Check.number(code[0].span,10,"grouped layout store");
+        Check.number(code[10].span,9,"grouped layout load");
+        return p;
+    }
+    function layouts():void {
+        let records=this.layout(2,2,1);
+        this.compare(records,"[[1,2,3,4],1,77]");
+        this.compare(records,"[[1,2,3],1,77]");
+        this.compare(records,"[[1,2,3,4,5,6],2,77]");
+        this.compare(records,"[[0,0],-1,77]");
+        this.compare(this.layout(-1,2,0),"[[11],0,77]");
+        this.compare(this.layout(3,2147483647,2),"[[11],2,77]");
+    }
+    function run():void {
+        let p=this.assignment(Fixture.binary(47),1);
+        this.compare(p,"[82,2]");this.compare(p,"[82,0]");this.compare(p,"[-2147483648,-1]");
+        let access=this.assignment(Fixture.op(8,1001),1001);
+        this.compare(access,"[[41],0]");this.compare(access,"[[],0]");this.compare(access,"[[41],-1]");
+        this.layouts();
+        this.update();
+        this.branch();
+        this.join();
+    }
+}
+export {PairTests}

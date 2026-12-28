@@ -3,6 +3,8 @@ import {W, Bytes} from "./bytes.pg";
 import {Arithmetic} from "./arithmetic.pg";
 import {Aggregate} from "./aggregate.pg";
 import {Numbers} from "./numbers.pg";
+import {Windows} from "./windows.pg";
+import {Views} from "./views.pg";
 import {Flow} from "./flow.pg";
 
 import {Updates} from "./updates.pg";
@@ -15,7 +17,7 @@ component Ops {
     function aggregate(w:W,op:int,x:int,y:int):void {
         if(op==5){Aggregate.literal(w,x,y,false);}
         if(op==6){Aggregate.array(w,x,y);}
-        if(op==7){Bytes.sys(w,12);}
+        if(op==7){Aggregate.length(w);}
         if(op==8 || op==9){Aggregate.access(w,x-1000,op==9);}
         if(op==12){Aggregate.literal(w,x,w.c.shapes[x-100].fields.length,true);}
         if(op==13 || op==14){Aggregate.field(w,x,y,op==14);}
@@ -23,7 +25,12 @@ component Ops {
     function scalar(w:W,op:int,x:int,y:int):void {
         if(op==1 || op==2){Bytes.val(w,x);return;}
         if(op==3){Bytes.get(w,x);return;}
-        if(op==4){Bytes.set(w,x);return;}
+        if(op==4){
+            if(w.choice>=0){
+                Bytes.get(w,x);Bytes.get(w,w.local+6);w.out.push(27);
+            }
+            Bytes.set(w,x);return;
+        }
         if(op==15){Arithmetic.binary(w,x,y);return;}
         if(op==16){Arithmetic.unary(w,x,y);return;}
         this.aggregate(w,op,x,y);
@@ -70,15 +77,45 @@ component Ops {
         else if(op!=18 && op!=19){this.later(w,op,x);}
         return p+Instructions.width(op);
     }
+    function guarded(w:W,pc:int,start:int):void {
+        let end=w.fast;w.fast=0;
+        let cursor=w.cursor;
+        // The first mark is the conditional exit. Replay the original
+        // body and increment in source order. The normal loop handles
+        // both the remaining scalar tail and a failed range guard.
+        w.direct=true;
+        Bytes.arg(w,3,64);
+        let copy=0;let stack=false;
+        while(copy<Windows.group()){
+            let p=start+9;let i=pc+4;w.cursor=cursor+4;
+            while(i<end){
+                Flow.apply(w,i,p);
+                w.view=w.views[i];w.pc=i;
+                if(w.c.code[p]==6){stack=true;}
+                p=this.step(w,p);i=i+1;
+            }
+            copy=copy+1;
+        }
+        Bytes.get(w,w.c.code[start+3]);Bytes.get(w,w.c.code[start+1]);
+        w.out.push(107);Bytes.val(w,Windows.group());w.out.push(79);Bytes.arg(w,13,0);
+        w.out.push(11);w.out.push(11);
+        // Restore checked loads in the scalar tail and on a guard miss.
+        if(stack){Views.clear(w,pc,end);}
+        w.direct=false;w.cursor=cursor;
+        Flow.mark(w,3,0);
+    }
     function method(w:W):void {
         let f=w.c.methods[w.method];
         let at=f.ops;
         let pc=0;
         while(pc<f.size){
-            Flow.apply(w,pc);
+            Flow.apply(w,pc,at);
+            if(w.fast!=0){this.guarded(w,pc,at);}
+            if(w.views.length>0){w.view=w.views[pc];}
             at=this.step(w,at);
             pc=pc+1;
         }
+        w.view= -1;
         if(at!=f.slots-1 || w.roles.length!=0){Context.fail(w.c,323);}
     }
 }

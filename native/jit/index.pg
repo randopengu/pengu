@@ -5,7 +5,8 @@ import {Frame,Context} from "./frame.pg";
 // stable. Slot 6 is the number of live cells. A zero result always faults.
 component IndexIR {
     function declare(o:Sink):void {
-        IR.text(o,"define internal i64 @checked_cell(ptr %r, ptr %data, i64 %h, i64 %i) alwaysinline {\n");
+        IR.text(o,"%View = type {ptr,i64,i64,i64}\n");
+        IR.text(o,"define internal %View @storage(ptr %r, ptr %data, i64 %h) alwaysinline {\n");
         IR.text(o,"entry:\n  %usedp = getelementptr i64, ptr %r, i32 6\n");
         IR.text(o,"  %used = load i64, ptr %usedp\n");
         IR.text(o,"  %valid = icmp ult i64 %h, %used\n  br i1 %valid, label %header, label %bad\n");
@@ -31,16 +32,90 @@ component IndexIR {
         IR.text(o,"  %base = phi i64 [ %h, %header ], [ %backing, %measure ]\n");
         IR.text(o,"  %n = phi i64 [ %word, %header ], [ %logical, %measure ]\n");
         IR.text(o,"  %cap = phi i64 [ %word, %header ], [ %capacity, %measure ]\n");
+        IR.text(o,"  %len = phi ptr [ %p, %header ], [ %size, %measure ]\n");
         IR.text(o,"  %available = sub i64 %used, %base\n");
         IR.text(o,"  %room = icmp ult i64 %cap, %available\n");
-        IR.text(o,"  %inside = icmp ult i64 %i, %n\n");
-        IR.text(o,"  %ok = and i1 %inside, %room\n");
-        IR.text(o,"  br i1 %ok, label %done, label %bad\n");
+        IR.text(o,"  br i1 %room, label %done, label %bad\n");
         IR.text(o,"done:\n");
         IR.text(o,"  %start = add i64 %base, 1\n");
+        IR.text(o,"  %a = insertvalue %View poison, ptr %len, 0\n");
+        IR.text(o,"  %b = insertvalue %View %a, i64 %start, 1\n");
+        IR.text(o,"  %c = insertvalue %View %b, i64 %n, 2\n");
+        IR.text(o,"  %d = insertvalue %View %c, i64 %cap, 3\n");
+        IR.text(o,"  ret %View %d\n");
+        IR.text(o,"bad:\n");
+        IR.text(o,"  ret %View zeroinitializer\n");
+        IR.text(o,"}\n");
+        // Keep checked access available as one shared function in a large
+        // caller graph. LLVM can still inline it at hot sites. A loop with a
+        // proven access range already has a direct pointer in its fast path.
+        IR.text(o,"define internal i64 @checked_cell(ptr %r, ptr %data, i64 %h, i64 %i) {\n");
+        IR.text(o,"  %v = call %View @storage(ptr %r, ptr %data, i64 %h)\n");
+        IR.text(o,"  %n = extractvalue %View %v, 2\n");
+        IR.text(o,"  %inside = icmp ult i64 %i, %n\n");
+        IR.text(o,"  br i1 %inside, label %done, label %bad\n");
+        IR.text(o,"done:\n");
+        IR.text(o,"  %start = extractvalue %View %v, 1\n");
         IR.text(o,"  %address = add i64 %start, %i\n");
         IR.text(o,"  %cell = getelementptr i64, ptr %data, i64 %address\n");
-        IR.text(o,"  %ptr = ptrtoint ptr %cell to i64\n  ret i64 %ptr\nbad:\n  ret i64 0\n}\n");
+        IR.text(o,"  %ptr = ptrtoint ptr %cell to i64\n");
+        IR.text(o,"  ret i64 %ptr\n");
+        IR.text(o,"bad:\n");
+        IR.text(o,"  ret i64 0\n");
+        IR.text(o,"}\n");
+        IR.text(o,"define internal i64 @array_size(i64 %run, ptr %data, i64 %h) alwaysinline {\n");
+        IR.text(o,"  %r = inttoptr i64 %run to ptr\n");
+        IR.text(o,"  %v = call %View @storage(ptr %r, ptr %data, i64 %h)\n");
+        IR.text(o,"  %len = extractvalue %View %v, 0\n");
+        IR.text(o,"  %ok = icmp ne ptr %len, null\n");
+        IR.text(o,"  br i1 %ok, label %done, label %slow\ndone:\n");
+        IR.text(o,"  %n = extractvalue %View %v, 2\n  ret i64 %n\nslow:\n");
+        IR.text(o,"  %fallback = call i64 @pg_length(i64 %run, i64 %h)\n  ret i64 %fallback\n}\n");
+        this.ends(o);
+    }
+    // Arrays.increase spends one extra fuel unit for a push without
+    // growth. Erasing the last item never shifts a cell. Preserve the
+    // helper for growth, invalid descriptors, empty pops and fuel faults.
+    function ends(o:Sink):void {
+        IR.text(o,"define internal i64 @array_end(i64 %run, ptr %data, i32 %op, i64 %h, i64 %value) alwaysinline {\n");
+        IR.text(o,"  %r = inttoptr i64 %run to ptr\n");
+        IR.text(o,"  %v = call %View @storage(ptr %r, ptr %data, i64 %h)\n");
+        IR.text(o,"  %len = extractvalue %View %v, 0\n");
+        IR.text(o,"  %start = extractvalue %View %v, 1\n");
+        IR.text(o,"  %n = extractvalue %View %v, 2\n");
+        IR.text(o,"  %capacity = extractvalue %View %v, 3\n");
+        IR.text(o,"  %push = icmp eq i32 %op, 1\n");
+        IR.text(o,"  br i1 %push, label %append, label %pop\n");
+        IR.text(o,"append:\n");
+        IR.text(o,"  %fuel = getelementptr i64, ptr %r, i32 3\n");
+        IR.text(o,"  %left = load i64, ptr %fuel\n");
+        IR.text(o,"  %enough = icmp sgt i64 %left, 0\n");
+        IR.text(o,"  %fits = icmp ult i64 %n, %capacity\n");
+        IR.text(o,"  %fast = and i1 %enough, %fits\n");
+        IR.text(o,"  br i1 %fast, label %put, label %slow\n");
+        IR.text(o,"put:\n");
+        IR.text(o,"  %after = sub i64 %left, 1\n");
+        IR.text(o,"  store i64 %after, ptr %fuel\n");
+        IR.text(o,"  %next = add i64 %n, 1\n");
+        IR.text(o,"  %index = add i64 %start, %n\n");
+        IR.text(o,"  %dst = getelementptr i64, ptr %data, i64 %index\n");
+        IR.text(o,"  store i64 %value, ptr %dst\n");
+        IR.text(o,"  store i64 %next, ptr %len\n");
+        IR.text(o,"  ret i64 0\n");
+        IR.text(o,"pop:\n");
+        IR.text(o,"  %nonempty = icmp ne i64 %n, 0\n");
+        IR.text(o,"  br i1 %nonempty, label %take, label %slow\n");
+        IR.text(o,"take:\n");
+        IR.text(o,"  %prev = sub i64 %n, 1\n");
+        IR.text(o,"  %at = add i64 %start, %prev\n");
+        IR.text(o,"  %src = getelementptr i64, ptr %data, i64 %at\n");
+        IR.text(o,"  %last = load i64, ptr %src\n");
+        IR.text(o,"  store i64 %prev, ptr %len\n");
+        IR.text(o,"  ret i64 %last\n");
+        IR.text(o,"slow:\n");
+        IR.text(o,"  %fallback = call i64 @pg_array(i64 %run, i32 %op, i64 %h, i64 %value, i64 0)\n");
+        IR.text(o,"  ret i64 %fallback\n");
+        IR.text(o,"}\n");
     }
     function address(c:Context,h:int,index:int):int {
         let p=IR.expr(c.o,"call i64 @checked_cell(ptr %r, ptr %data, i64 %v$, i64 %v#)",h,index);

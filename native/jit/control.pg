@@ -1,3 +1,6 @@
+import {Drain} from "./drain.pg";
+import {Ends,EndSpan} from "./endspan.pg";
+import {Ranges} from "./ranges.pg";
 import {Counted} from "./counted.pg";
 import {IR} from "../llvm/ir.pg";
 import {Frame,Context} from "./frame.pg";
@@ -120,13 +123,74 @@ component Control {
         else{Value.emit(c,q);}
     }
     function fast(c:Context,head:int):void {
+        if(c.points.length!=0){return;}
         let end=Counted.proof(c.f,head,c.osr);
-        if(end==0){return;}
-        Counted.dispatch(c.o,c.f,head,end);
+        if(end==0){Drain.start(c,head);return;}
+        let plan=Ranges.plan(c.f,head,end);
+        if(plan.slots.length==0){
+            if(Ranges.header(c.f,head)==5){return;}
+            for(i in head+4..end-5){if(c.f.code[i].tag==6 || Ranges.access(c.f.code[i])){return;}}
+        }
+        let limit=Counted.dispatch(c.o,c.f,head,end,plan);
+        c.direct=plan.slots;
         c.live=false;c.fastEnd=end;
-        this.span(c,head,end);
+        if(c.direct.length==0){this.span(c,head,end);}
+        else{this.prepaid(c,head,end,limit,plan.branches,plan.span);}
         IR.fmt(c.o,"slow$:\n",head);
-        c.live=true;c.fastEnd=0;c.pc=head;c.slot=0;
+        c.direct=[];c.live=true;c.fastEnd=0;c.pc=head;c.slot=0;
+    }
+    // Preflight proves a nonempty signed-i32 range. Count in i64 so
+    // the induction and addresses share an unmasked, unit-stride value.
+    function prepaid(c:Context,head:int,end:int,limit:int,branches:bool,span:EndSpan):void {
+        let o=c.o;let slot=c.f.code[head].x;
+        c.pc=head;Frame.label(c);
+        let i=IR.expr(o,"load i64, ptr %l$",slot);
+        c.induction=i;
+        let first=head+Ranges.header(c.f,head);
+        for(pc in first..end-5){
+            let q=c.f.code[pc];
+            c.pc=pc;c.slot=q.sp-q.arity;
+            if(q.block){Frame.label(c);}
+            if(q.tag==18 || q.tag==19){this.skipped(c,q);}
+            if(q.tag==6){this.endOp(c,span,i);}
+            else{this.dispatch(c,q);}
+        }
+        if(c.f.code[end-5].block){c.pc=end-5;Frame.label(c);}
+        let next=IR.expr(o,"add nuw nsw i64 %v$, 1",i);
+        IR.fmt(o,"  store i64 %v$, ptr %l#\n",next,slot);
+        let done=IR.expr(o,"icmp eq i64 %v$, %v#",next,limit);
+        if(branches){
+            IR.fmt(o,"  br i1 %v$, label %paid#, label %b~\npaid#:\n",done,head,head+8192);
+            let fuel=IR.expr(o,"load i64, ptr %fuel");
+            let give=IR.expr(o,"load i64, ptr %refund");
+            let total=IR.expr(o,"add i64 %v$, %v#",fuel,give);
+            IR.fmt(o,"  store i64 %v$, ptr %fuel\n  br label %b#\n",total,end);
+        }else if(span.kind!=0){
+            IR.fmt(o,"  br i1 %v$, label %paid#, label %b~\npaid#:\n",done,head,head+8192);
+            IR.fmt(o,"  store i64 %v$, ptr %v#\n  br label %b~\n",span.after,span.length,end);
+        }else{IR.fmt(o,"  br i1 %v$, label %b#, label %b~\n",done,end,head+8192);}
+        c.live=false;
+    }
+    function endOp(c:Context,span:EndSpan,i:int):void {
+        let cell=Ends.cell(c.o,span,i);
+        if(span.kind==1){
+            IR.fmt(c.o,"  store i64 %v$, ptr %v#\n",Frame.arg(c,1),cell);
+        }else{Frame.put(c,IR.expr(c.o,"load i64, ptr %v$",cell));}
+    }
+    // Every edge in this region points forward. Instructions bypassed on
+    // a taken edge are exactly the half-open interval [pc + 1, target).
+    function skipped(c:Context,q:Op):void {
+        let count=q.x-c.pc-1;
+        if(count==0){return;}
+        let o=c.o;
+        let old=IR.expr(o,"load i64, ptr %refund");
+        let delta=IR.expr(o,"add i64 0, $",count);
+        if(q.tag==19){
+            let taken=IR.expr(o,"icmp eq i64 %v$, 0",Frame.arg(c,0));
+            delta=IR.expr(o,"select i1 %v$, i64 %v#, i64 0",taken,delta);
+        }
+        let next=IR.expr(o,"add i64 %v$, %v#",old,delta);
+        IR.fmt(o,"  store i64 %v$, ptr %refund\n",next);
     }
     function span(c:Context,start:int,end:int):void {
         let charged=0;

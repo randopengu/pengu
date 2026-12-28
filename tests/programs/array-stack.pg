@@ -1,0 +1,62 @@
+component ArrayStack {
+    state { active:int[]=[]; }
+    function size():int {return this.active.length;}
+    function item(i:int):int {return this.active[i];}
+
+    function copy(capacity:int,n:int,same:bool):int {
+        let data=arrayFill(12,7);
+        let target:int[]=[];let alias=target;
+        alias.resize(capacity,0);
+        alias.resize(0,0);
+        alias.resize(4,1);
+        if(same){data=target;}
+        this.active=alias;
+        for(i in 0..n){target.push(data[i]+i);}
+        return alias.length;
+    }
+    function take(n:int,count:int):int {
+        let a=arrayFill(n,2);let alias=a;
+        this.active=alias;
+        let sum=0;
+        for(i in 0..count){sum+=a.pop()*alias.length;}
+        while(alias.length>0){sum+=alias.pop();}
+        return sum;
+    }
+    function checked(n:int,count:int):int {
+        let a=arrayFill(n,3);let alias=a;
+        this.active=alias;
+        let sum=0;
+        for(i in 0..count){sum+=a.pop()+alias[i];}
+        return sum;
+    }
+    function conditional(n:int):int {
+        let a=arrayFill(20,3);let alias=a;
+        a.resize(0,0);this.active=alias;
+        for(i in 0..n){if(i%3==0){a.push(i);}}
+        let total=0;
+        while(alias.length>0){total=total*2+alias.pop();}
+        return total;
+    }
+    function wide(n:int):decimal {
+        let a:decimal[]=arrayFill(32,1.5);let alias=a;
+        a.resize(0,0);
+        for(i in 0..n){a.push(i+0.25);}
+        let sum=0.0;
+        for(i in 0..n){sum+=alias.pop();}
+        return sum;
+    }
+    function shifted(lo:int,hi:int,offset:int):int {
+        let a=arrayFill(32,7);
+        this.active=a;
+        for(i in lo..hi){
+            let index=i+offset;
+            a[index]=a[index]+1;
+        }
+        return a[0];
+    }
+    function input(a:int[],n:int):int {
+        for(i in 0..n){a.push(i);}
+        return n;
+    }
+}
+export {ArrayStack}

@@ -1,7 +1,7 @@
 import {Counted} from "./counted.pg";
 import {IR,Sink} from "../llvm/ir.pg";
 import {Program,Func,Op} from "../image/model.pg";
-struct Context { points:int[],p:Program,f:Func,id:int,pc:int,o:Sink,slot:int,live:bool,osr:int,fastEnd:int }
+struct Context { points:int[],p:Program,f:Func,id:int,pc:int,o:Sink,slot:int,live:bool,osr:int,fastEnd:int,induction:int,direct:int[] }
 component Frame {
     function fail(c:Context,status:int):void {
         IR.fmt(c.o,"  call void @pg_fault(i64 %run, i32 $, i32 #, i32 ~)\n  ret i64 0\n",status,c.id,c.pc);
@@ -107,6 +107,7 @@ component Frame {
         IR.text(o,"  %status = getelementptr i64, ptr %r, i32 4\n  %limit = getelementptr i64, ptr %r, i32 5\n");
         IR.text(o,"  %thrown = getelementptr i64, ptr %r, i32 7\n  %max = load i32, ptr %limit\n");
         // LLVM promotes a fixed-size alloca in the entry block to SSA.
+        IR.text(o,"  %refund = alloca i64, align 8\n");
         let localSlots=Counted.privateFrame(c.f);
         if(localSlots){IR.text(o,"  %slots = alloca [512 x i64], align 8\n");}
         IR.text(o,"  %depth = lshr i32 %base, 9\n  %over = icmp uge i32 %depth, %max\n");

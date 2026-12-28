@@ -1,3 +1,5 @@
+import {Lanes} from "./lanes.pg";
+import {Ranges,AccessPlan} from "./ranges.pg";
 import {Func,Op} from "../image/model.pg";
 import {IR,Sink} from "../llvm/ir.pg";
 
@@ -16,9 +18,10 @@ component Counted {
     function localOp(q:Op):bool {
         let k=q.tag;
         if(this.scalar(k)){return true;}
+        if(k==5 || k==12){return q.arity==0;}
         if(k==35){return q.x<=24 || q.x==35;}
         if(k==31 || k==34 || k==46){return true;}
-        return (k>=7 && k<=9) || k==13 || k==14;
+        return bridgeU32Lt(k-6,9);
     }
     function privateFrame(f:Func):bool {
         if(f.derived){return false;}
@@ -31,8 +34,10 @@ component Counted {
     function header(f:Func,i:int):bool {
         let a=f.code[i];let b=f.code[i+1];
         if(a.tag!=3 || b.tag!=3 || a.x==b.x){return false;}
-        if(f.locals[a.x]!=1 || f.locals[b.x]!=1){return false;}
-        return this.binary(f.code[i+2],60) && f.code[i+3].tag==19;
+        if(f.locals[a.x]!=1){return false;}
+        let n=Ranges.header(f,i);
+        if(n==4 && f.locals[b.x]!=1){return false;}
+        return this.binary(f.code[i+n-2],60) && f.code[i+n-1].tag==19;
     }
     function tail(f:Func,head:int,end:int):bool {
         let code=f.code;let counter=code[head].x;
@@ -56,6 +61,9 @@ component Counted {
     function writes(slot:int,counter:int,limit:int,last:bool):bool {
         return slot==limit || (slot==counter && !last);
     }
+    function supported(q:Op,offset:int):bool {
+        return this.scalar(q.tag) || q.tag==6 || Ranges.access(q) || (offset==2 && q.tag==7);
+    }
     function body(f:Func,head:int,end:int):bool {
         let counter=f.code[head].x;let limit=f.code[head+1].x;
         for(i in 0..f.code.length){
@@ -63,7 +71,7 @@ component Counted {
             if(q.sp<0){continue;}
             if(!this.edge(i,this.target(q),head,end)){return false;}
             if(i<head || i>=end){continue;}
-            if(!this.scalar(q.tag)){return false;}
+            if(!this.supported(q,i-head)){return false;}
             if(q.tag!=4){continue;}
             if(this.writes(q.x,counter,limit,i==end-2)){return false;}
         }
@@ -72,7 +80,7 @@ component Counted {
     function proof(f:Func,head:int,osr:int):int {
         if(head+9>f.code.length || f.code[head].sp!=0){return 0;}
         if(!this.header(f,head)){return 0;}
-        let end=f.code[head+3].x;
+        let end=f.code[head+Ranges.header(f,head)-1].x;
         if(end<head+9 || end>=f.code.length){return 0;}
         if(osr>head && osr<end){return 0;}
         if(!this.tail(f,head,end)){return 0;}
@@ -82,19 +90,42 @@ component Counted {
         let raw=IR.expr(o,"load i32, ptr %l$",slot);
         return IR.expr(o,"sext i32 %v$ to i64",raw);
     }
-    function dispatch(o:Sink,f:Func,head:int,end:int):void {
+    function dispatch(o:Sink,f:Func,head:int,end:int,plan:AccessPlan):int {
         let a=this.signed(o,f.code[head].x);
-        let b=this.signed(o,f.code[head+1].x);
+        let n=Ranges.header(f,head);
+        let limit=f.code[head+1].x;
+        let b=0;
+        if(n==4){b=this.signed(o,limit);}
+        else{
+            let h=IR.expr(o,"load i64, ptr %l$",limit);
+            let v=IR.expr(o,"call %View @storage(ptr %r, ptr %data, i64 %v$)",h);
+            b=IR.expr(o,"extractvalue %View %v$, 2",v);
+        }
         let delta=IR.expr(o,"sub i64 %v$, %v#",b,a);
         let positive=IR.expr(o,"icmp sgt i64 %v$, 0",delta);
         let trips=IR.expr(o,"select i1 %v$, i64 %v#, i64 0",positive,delta);
         // At most 2^32 - 1 trips of at most 8192 instructions, followed
-        // by one final four-instruction test. The product fits in i64.
-        let work=IR.expr(o,"mul i64 %v$, #",trips,end-head);
-        let bound=IR.expr(o,"add i64 %v$, 4",work);
+        // by the final header test. The product fits in i64.
+        let cost=end-head;
+        if(plan.span.kind==1){cost++;}
+        let work=IR.expr(o,"mul i64 %v$, #",trips,cost);
+        let bound=IR.expr(o,"add i64 %v$, #",work,n);
         let fuel=IR.expr(o,"load i64, ptr %fuel");
         let enough=IR.expr(o,"icmp uge i64 %v$, %v#",fuel,bound);
+        if(plan.slots.length!=0){
+            Ranges.preflight(o,plan,head,a,b,positive,enough);
+            IR.fmt(o,"  store i64 %v$, ptr %l#\n",a,f.code[head].x);
+            // No early exits, callbacks or remaining faults. Debit the
+            // full bound and return any skipped work at the loop exit.
+            if(plan.branches){IR.text(o,"  store i64 0, ptr %refund\n");}
+            let left=IR.expr(o,"sub i64 %v$, %v#",fuel,bound);
+            IR.fmt(o,"  store i64 %v$, ptr %fuel\n",left);
+            if(plan.separate>=0){Lanes.emit(o,f,head,plan.slots,plan.separate,trips,b);}
+            else{IR.fmt(o,"  br label %b$\n",head+8192);}
+            return b;
+        }
         IR.fmt(o,"  br i1 %v$, label %b#, label %slow~\n",enough,head+8192,head);
+        return b;
     }
 }
 export {Counted}

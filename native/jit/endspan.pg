@@ -1,0 +1,39 @@
+import {IR,Sink} from "../llvm/ir.pg";
+
+// Batch one unconditional end operation per trip only if all resulting
+// lengths fit the existing allocation. A miss keeps every helper call
+// (notably the precise fuel and growth behavior at a capacity boundary).
+struct EndSpan { kind:int, slot:int, pointer:int, length:int, after:int }
+component Ends {
+    function empty():EndSpan {
+        let s:EndSpan={kind:0,slot:-1,pointer:-1,length:-1,after:-1};return s;
+    }
+    function guard(o:Sink,s:EndSpan,first:int,limit:int):int {
+        let trips=IR.expr(o,"sub i64 %v$, %v#",limit,first);
+        let h=IR.expr(o,"load i64, ptr %l$",s.slot);
+        let view=IR.expr(o,"call %View @storage(ptr %r, ptr %data, i64 %v$)",h);
+        s.length=IR.expr(o,"extractvalue %View %v$, 0",view);
+        let start=IR.expr(o,"extractvalue %View %v$, 1",view);
+        let n=IR.expr(o,"extractvalue %View %v$, 2",view);
+        let tail=IR.expr(o,"add i64 %v$, %v#",start,n);
+        let origin=0;let fits=0;
+        if(s.kind==1){
+            let cap=IR.expr(o,"extractvalue %View %v$, 3",view);
+            s.after=IR.expr(o,"add i64 %v$, %v#",n,trips);
+            fits=IR.expr(o,"icmp ule i64 %v$, %v#",s.after,cap);
+            origin=IR.expr(o,"sub i64 %v$, %v#",tail,first);
+        }else{
+            s.after=IR.expr(o,"sub i64 %v$, %v#",n,trips);
+            fits=IR.expr(o,"icmp uge i64 %v$, %v#",n,trips);
+            let last=IR.expr(o,"sub i64 %v$, 1",tail);
+            origin=IR.expr(o,"add i64 %v$, %v#",last,first);
+        }
+        s.pointer=IR.expr(o,"getelementptr i64, ptr %data, i64 %v$",origin);
+        return fits;
+    }
+    function cell(o:Sink,s:EndSpan,i:int):int {
+        let index=s.kind==1?i:IR.expr(o,"sub i64 0, %v$",i);
+        return IR.expr(o,"getelementptr i64, ptr %v$, i64 %v#",s.pointer,index);
+    }
+}
+export {Ends,EndSpan}

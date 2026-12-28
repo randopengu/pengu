@@ -126,6 +126,14 @@ for targets that need them. You can distribute the language separately
 by leaving out the `demos/` directory. The command line, builds and tests
 execute trusted local code.
 
+A full SDK build also compiles [the command dispatcher](../platform/node/cli.pg)
+to `bin/pengu-launch.wasm`. The adjacent `pengu-launch.json` records checksums
+for the image, compiler, imported sources and runtime. The Node host checks
+them before using the image. A fresh checkout, a changed input or an
+incomplete build runs the dispatcher from source. Rebuild with
+`bin/pengu make` to refresh both files. Precompiled Node applications load
+the compiler only when they call a compiler service.
+
 ## Previous entry points
 
 The SDK and demos now have one command line. From the repository root,

@@ -35,7 +35,10 @@ A system executable can link C libraries. Normal application imports remain
 restricted to their declared target. The [native launcher](../native/app/main.pg)
 executes images, while the [CLI](../integration/cli.pg) handles paths and
 invokes the compiler. It uses a separate input allowance for the compiler's
-source graph. User argument and result limits stay independent.
+source graph. When emitting WebAssembly, the frontend explicitly requests
+a [larger integer-array result](../native/README.md). A single result can
+carry up to 1,048,575 bytes of Wasm. This setting leaves normal user
+arguments, results and persistent state limits unchanged.
 
 For requests of 65,536 code units or more, [Invoke](../frontend/invoke.pg)
 writes JSON to a private temporary directory. The child reads the file

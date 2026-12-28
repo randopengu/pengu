@@ -105,7 +105,7 @@ On Windows, use Node for the portable commands above or try
 * [Strings, arrays and loops](docs/SYNTAX.md) · [Errors, effects and contracts](docs/FUNCTIONS.md)
 * [Numeric types](docs/SYNTAX.md#f32) · [Layouts](docs/LAYOUTS.md) · [Packages](language/packages/README.md)
 * [Web and Node](docs/APPS.md) · [Media](docs/MEDIA.md) · [Native calls](docs/PLATFORM.md)
-* [Profiler](docs/PROFILING.md) · [Debugger](docs/DEBUG.md) · [Chrome DevTools](docs/DEVTOOLS.md)
+* [Loop performance](docs/PERFORMANCE.md) · [Profiler](docs/PROFILING.md) · [Debugger](docs/DEBUG.md) · [Chrome DevTools](docs/DEVTOOLS.md)
 * [Parallel integer kernels](docs/CONCURRENCY.md) · [SQLite](docs/SQLITE.md)
 * [Incremental builds](docs/INCREMENTAL.md) · [Ownership](docs/OWNERSHIP.md) · [Contracts](docs/CONTRACTS.md) · [Reducing failures](docs/REDUCTION.md)
 

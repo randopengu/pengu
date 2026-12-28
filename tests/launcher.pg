@@ -1,0 +1,41 @@
+import {Fs,IO,Process,Project} from "packages/node";
+import {Check} from "./check.pg";
+
+component LauncherCheck {
+    function host(root:string):void {
+        for(dir of ["bin","tools","language/packages"]){Fs.mkdir(root+"/"+dir,false);}
+        for(path of ["platform/node","platform/web","language/packages/node","compiler/runtime"]){
+            Fs.copyTree(Check.file(path),root+"/"+path);
+        }
+        for(file of ["tools/portable.mjs","platform/abi.mjs","bin/pengu-compiler.wasm",
+            "bin/pengu-launch.wasm","bin/pengu-launch.json"]){
+            Fs.copy(Check.file(file),root+"/"+file);
+        }
+    }
+    function launch(root:string,want:string):void {
+        let args=["tools/portable.mjs","node","sample.wasm","Hello_main"];
+        let result=Check.command(root,Process.node(),args);
+        Check.equal(Check.trim(result.stdout),want,"prebuilt dispatcher");
+    }
+    function main():void {
+        let root=Check.temp();
+        this.host(root);
+        let cached=root+"/bin/pengu-launch.wasm";
+        Fs.binary(root+"/fresh.wasm",Project.compile(Check.file("."),"platform/node/cli.pg",false));
+        Check.expect(Fs.same(cached,root+"/fresh.wasm"),"dispatcher bytes match its sources");
+        Fs.binary(root+"/sample.wasm",Project.entry(Check.file("bootstrap/check.pg"),false));
+        this.launch(root,"42");
+
+        let source=root+"/platform/node/cli.pg";
+        Fs.write(source,"component Launcher {function request():string{return \"null\";}} export {Launcher}");
+        this.launch(root,"");
+        Fs.copy(Check.file("platform/node/cli.pg"),source);
+        this.launch(root,"42");
+        Fs.write(cached,"broken image");
+        this.launch(root,"42");
+        Fs.write(root+"/bin/pengu-launch.json","{");
+        this.launch(root,"42");
+        IO.print("Launcher image, source edits and partial builds passed.");
+    }
+}
+export {LauncherCheck}

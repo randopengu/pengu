@@ -1,3 +1,4 @@
+import {Pairs} from "../vm/pairs.pg";
 import {State} from "../vm/state.pg";
 import {Wire} from "../vm/wire.pg";
 import {Ownership} from "./ownership.pg";
@@ -106,7 +107,7 @@ component Verify {
     function reset(p:Program):void {
         for(f of p.methods){
             f.kernel=false;f.bound=0;f.edges.resize(0,0);
-            for(q of f.code){q.sp= -1;q.arity=0;q.block=false;}
+            for(q of f.code){q.sp= -1;q.arity=0;q.block=false;q.span=0;}
         }
     }
     function program(p:Program):void {
@@ -127,6 +128,7 @@ component Verify {
         Arena.release(mark);
         Graph.links(p);
         Graph.check(p);
+        for(f of p.methods){Pairs.plan(f.code);}
     }
 }
 export {Verify,Budget}

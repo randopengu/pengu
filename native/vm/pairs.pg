@@ -1,0 +1,84 @@
+import {Pointer} from "../sys/memory.pg";
+import {Indexed} from "./indexed.pg";
+import {Op} from "../image/model.pg";
+import {Run} from "./state.pg";
+import {Numeric} from "./numbers.pg";
+import {Arrays} from "./arrays.pg";
+
+// The verifier still sees every source instruction. A short group only
+// combines simple operand loads and their direct consumer. Branch targets
+// and the serialized image stay unchanged.
+component Pairs {
+    function next(code:Op[],i:int):bool {
+        return i<code.length && !code[i].block && code[i].sp>=0;
+    }
+    function operand(k:int):bool {
+        return k<=3 || bridgeU32Lt(k-26,2) || k==30 || k==36;
+    }
+    function span(code:Op[],i:int):int {
+        let q=code[i];
+        if(q.sp<0 || !this.operand(q.tag) || !this.next(code,i+1)){return 0;}
+        let n=Indexed.span(code,i);
+        if(n>0){return n;}
+        let b=code[i+1];
+        if(b.tag==4){return 2;}
+        if(!this.operand(b.tag) || !this.next(code,i+2)){return 0;}
+        return this.triple(code,i);
+    }
+    function triple(code:Op[],i:int):int {
+        let op=code[i+2];
+        if(this.operand(op.tag) && this.next(code,i+3) && code[i+3].tag==9){return 4;}
+        if(op.tag!=8 && (op.tag!=15 || (op.y!=1 && op.y!=6))){return 0;}
+        return this.suffix(code,i+3)?4:3;
+    }
+    function suffix(code:Op[],i:int):bool {
+        if(!this.next(code,i)){return false;}
+        let end=code[i];
+        return end.tag==4 || (end.tag==19 && end.x>i);
+    }
+    function plan(code:Op[]):void {
+        let pc=0;
+        while(pc<code.length){
+            let n=this.span(code,pc);
+            code[pc].span=n;
+            pc+=n==0?1:n;
+        }
+    }
+    function input(r:Run,q:Op,base:int):long {
+        return q.tag==3?r.cells[base+q.x]:q.bits;
+    }
+    function binary(r:Run,q:Op,a:long,b:long):long {
+        if(q.tag==8){return Arrays.get(r,a,b);}
+        if(q.y==6){return Numeric.realMath(q.x,Pointer.real(a),Pointer.real(b));}
+        if(q.x==43){return bridgeZeroExtend(bridgeNarrow(a)+bridgeNarrow(b));}
+        if(q.x==60){return bridgeNarrow(a)<bridgeNarrow(b)?1:0;}
+        return Numeric.integer(r,q.x,1,a,b);
+    }
+    function apply(r:Run,code:Op[],pc:int,base:int,q:Op):int {
+        if(q.span>=9){return Indexed.apply(r,code,pc,base,q);}
+        let a=this.input(r,q,base);
+        let b=code[pc+1];
+        if(q.span==2){
+            r.cells[base+b.x]=a;
+            r.fuel-=2;return pc+2;
+        }
+        let op=code[pc+2];let rhs=this.input(r,b,base);
+        if(op.tag!=15 && op.tag!=8){
+            Arrays.set(r,a,rhs,this.input(r,op,base));
+            r.fuel-=4;
+            return pc+4;
+        }
+        let v=this.binary(r,op,a,rhs);
+        r.fuel-=3;
+        if(q.span==3 || r.status!=0){
+            r.cells[base+256+q.sp]=v;
+            return pc+3;
+        }
+        let end=code[pc+3];
+        r.fuel--;
+        if(end.tag==4){r.cells[base+end.x]=v;}
+        else if(v==0){return end.x;}
+        return pc+4;
+    }
+}
+export {Pairs}

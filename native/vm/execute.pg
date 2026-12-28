@@ -1,9 +1,9 @@
+import {Pairs} from "./pairs.pg";
 import {Profiler} from "./profile.pg";
 import {Trace} from "../debug/state.pg";
 import {DebugHooks} from "../debug/hooks.pg";
 import {Dispatch} from "./dispatch.pg";
 import {Run,State} from "./state.pg";
-import {Arrays} from "./arrays.pg";
 import {Derived} from "./derived.pg";
 import {OSR} from "./osr.pg";
 import {Operations} from "./ops.pg";
@@ -72,19 +72,25 @@ component VM {
         Derived.save(r,id,value,before);
         return value;
     }
-    function step(r:Run,id:int,pc:int,base:int):bool {
+    function step(r:Run,id:int,pc:int,base:int,traced:bool):bool {
         let ok=State.spend(r,1);
-        if(r.points.length!=0){
+        if(traced){
             if(r.debug!=0){DebugHooks.step(r,id,pc,base,ok);}
             else if(ok){Profiler.step(r,id,pc);}
         }
         return ok;
     }
+    function ready(q:Op,traced:bool,fuel:long):bool {
+        return q.span>0 && !traced && fuel>=q.span;
+    }
     function interpret(r:Run,id:int,base:int):long {
-        let f=r.p.methods[id];let pc=0;
+        let code=r.p.methods[id].code;let pc=0;
+        let traced=r.points.length!=0;
         while(r.status==0){
-            if(!this.step(r,id,pc,base)){break;}
-            let q=f.code[pc];let k=q.tag;
+            let q=code[pc];
+            if(this.ready(q,traced,r.fuel)){pc=Pairs.apply(r,code,pc,base,q);continue;}
+            if(!this.step(r,id,pc,base,traced)){break;}
+            let k=q.tag;
             let at=base+256+q.sp-q.arity;
             pc++;
             if(k<=16){Operations.value(r,q,base,at);continue;}

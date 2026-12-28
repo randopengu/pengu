@@ -1,3 +1,4 @@
+import {Views} from "./views.pg";
 import {Context, C, Method} from "../context.pg";
 import {Types} from "../types.pg";
 import {W, Bytes} from "./bytes.pg";
@@ -22,6 +23,8 @@ component Wasm {
         let extra=5;
         if(pure){extra=0;}
         else if(f.futureCount>0){extra=6;}
+        let cache=Views.prepare(w);
+        if(cache){extra=extra+1;}
         Bytes.u(w,w.local-i+extra);
         while(i<w.local){
             w.out.push(1);w.out.push(Bytes.kind(w.c.code[f.slots+i]));
@@ -30,6 +33,7 @@ component Wasm {
         if(pure){return;}
         ValuesWasm.temporaries(w);
         if(f.futureCount>0){Bytes.u(w,f.futureCount);w.out.push(127);}
+        if(cache){Bytes.u(w,8);w.out.push(127);}
     }
     function body(w:W,i:int):void {
         let f=w.c.methods[i];

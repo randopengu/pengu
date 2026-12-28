@@ -56,8 +56,12 @@ can access raw memory and external symbols. Ordinary application images
 use a separate verified execution path. The checks in `native/image/`
 cover structural and resource bounds, types, branches, initialization,
 ownership, task lifetimes and effects before guest code runs. The runner
-limits ordinary arguments to 262,144 wire values. The compiler's
-`--compiler-input` mode accepts 524,288 with `--args-stdin`.
+limits ordinary arguments and results to 262,144 wire values each. With
+`--args-stdin`, `--compiler-input` allows 1,048,576 input values including
+metadata. The frontend adds `--compiler-output` when emitting WebAssembly.
+It allows an `int[]` of at most 1,048,575 elements plus its array header.
+This option requires `--compiler-input`. The 16 MiB result byte cap and
+persistent state limits still apply.
 
 Use the build command to link a standalone streaming runner.
 

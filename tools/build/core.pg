@@ -14,6 +14,7 @@ component Core {
     }
     function bootstrap():void {
         Build.pengu(["bootstrap","--jit-check","--wasm-check","--install"]);
+        Build.task("tools/build/launcher.pg",Build.none());
         Build.pengu(["check","bootstrap/check.pg"]);
         for(mode of ["--jit","--vm"]){
             Build.pengu(["run","bootstrap/check.pg","main",mode]);

@@ -1,0 +1,133 @@
+component ArrayLoops {
+    function grow(a:int[]):int {a.resize(101,5);return 7;}
+    function stack():int {
+        let a:int[]=[];let b=a;
+        a.push(this.grow(b));
+        let sum=0;
+        for(i in 0..102){sum+=b.pop();}
+        b.push(8);
+        return sum+a.pop();
+    }
+    function empty():int {
+        let a:int[]=[];
+        return a.pop();
+    }
+    function wide():decimal {
+        let a:decimal[]=[];let b=a;
+        let u:long[]=[];
+        for(i in 0..27){a.push(i+0.5);u.push(9123456789);}
+        let sum=0.0;
+        for(i in 0..27){
+            if(u.pop()!=9123456789){return -1.0;}
+            sum=sum+b.pop();
+        }
+        return sum;
+    }
+    function range(lo:int,hi:int):int {
+        let a:int[]=[];let b=a;
+        b.resize(11,3);
+        for(i in lo..hi){a[i]+=b[i]+i;}
+        let total=0;
+        for(i in 0..11){total+=a[i];}
+        return total;
+    }
+    function mask(n:int):int {
+        let a=arrayFill(8,0);
+        for(i in 0..n){a[(i*3)&7]+=i;}
+        return a[1];
+    }
+    function change(n:int):int {
+        let a=arrayFill(8,1);let b=arrayFill(8,7);
+        let total=0;
+        for(i in 0..n){total+=a[i];a=b;}
+        return total;
+    }
+    function shrink(n:int):int {
+        let a=arrayFill(8,1);let b=a;
+        let total=0;
+        for(i in 0..n){total+=a[i];b.pop();}
+        return total;
+    }
+    function shifted(n:int):int {
+        let a=arrayFill(8,1);
+        let total=0;
+        for(i in 0..n){let j=i;j++;total+=a[j];}
+        return total;
+    }
+    function neighbors(origin:int,n:int):int {
+        let a=arrayFill(12,2);let b=a;
+        for(i in 1..n){
+            let j=origin+i;
+            b[j]=a[j-1]+a[j+1];
+        }
+        return b[3]+b[5];
+    }
+    function values(n:int):int {
+        let a=arrayFill(n,4);
+        let total=0;
+        for(v of a){
+            if(total==12){total++;continue;}
+            if((total&1)==0){total+=v;}else{total+=v+1;}
+        }
+        return total;
+    }
+    function alternate(n:int,offset:int):int {
+        let a=arrayFill(10,4);
+        let total=0;
+        for(i in 0..n){
+            let j=i;
+            if((i&1)==1){j+=offset;}
+            total+=a[j];
+        }
+        return total;
+    }
+    function mutated(n:int):int {
+        let a=arrayFill(9,1);
+        let start=0;let total=0;
+        for(i in 0..n){total+=a[start+i];start++;}
+        return total;
+    }
+    function negative(n:int):int {
+        let a=arrayFill(4,1);let total=0;
+        for(i in 0..n){total+=a[i-1];}
+        return total;
+    }
+    function drain(cap:int,n:int,take:int):int {
+        let a:int[]=[];let b=a;
+        a.resize(cap,5);a.resize(0,0);
+        for(i in 0..n){b.push(i+1);}
+        let sum=0;
+        for(i in 0..take){sum+=a.pop();}
+        while(b.length>0){sum+=b.pop()*2;}
+        return sum+a.length;
+    }
+    function appendAlias(n:int):int {
+        let a:int[]=[];a.resize(32,0);a.resize(2,0);
+        let b=a;
+        for(i in 0..n){b.push(a[i]+1);}
+        return a[n+1];
+    }
+    function shrinkingValues(n:int):int {
+        let a=arrayFill(n,1);let b=a;
+        let total=0;
+        for(v of a){total+=v;b.pop();}
+        return total;
+    }
+    function choose(n:int):decimal {
+        let a=arrayFill(1,42);let sum=0.0;
+        for(i in 0..n){
+            let sign=(i&1)==0?-1.0:1.0;
+            let div=i==0?0:10/i;
+            let safe=i==0?a[0]:7;
+            let effect=i==0?a.pop():0;
+            sum=sum+sign+div+safe+effect;
+        }
+        return sum;
+    }
+    function partial(n:int):int {
+        let a=arrayFill(5,0);
+        for(i in 0..n){a[i]=i;log(i);}
+        return a[4];
+    }
+}
+export {ArrayLoops}

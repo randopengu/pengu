@@ -11,6 +11,10 @@ bin/pengu-runtime
 bin/pengu-macos-native-host
 bin/pengu-wasm
 bin/pengu-compiler.pgi
+bin/pengu-launch.json
+bin/pengu-launch.wasm
+# Temporary native link directories under bin, including interrupted builds.
+/bin/pengu-??????/
 node_modules/
 logs/
 language/dist*/

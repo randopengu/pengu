@@ -21,8 +21,9 @@ function location(base,name){
   if(name.startsWith('packages/'))return inside(resolve(sdk,'language/packages'),name.slice(9));
   return inside(base,name);
 }
-export function project(base,compiler=installed()){
+export function project(base,compiler){
   base=resolve(base);
+  const module=()=>compiler??=installed();
   function compile(path,target='wasm',ownership=false,system=false){
     const entry=posix(relative(base,inside(base,path)));
     const files=new Proxy(Object.create(null),{
@@ -33,17 +34,17 @@ export function project(base,compiler=installed()){
       },
       get(_,name){return readFileSync(location(base,name),'utf8');}
     });
-    return compileProject(compiler,files,entry,{target,ownership,system});
+    return compileProject(module(),files,entry,{target,ownership,system});
   }
   return {
-    base,compiler,compile,
+    base,get compiler(){return module();},compile,
     bytes(path,bytecode=false){
       const data=compile(path,bytecode?'bytecode':'wasm');
       return bytecode?Buffer.from(JSON.stringify(data)+'\n'):data;
     },
     schema(path){
       const text=readFileSync(inside(base,path),'utf8');
-      return invokeCompiler(compiler,'schema',[codeUnits(text)]);
+      return invokeCompiler(module(),'schema',[codeUnits(text)]);
     }
   };
 }

@@ -42,9 +42,12 @@ export async function nodeProgram(path,options={}){
     ...processPorts(mem,proj.base,options.args??[]),
     ...options.imports?.(mem)
   };
-  const code=options.code?project(options.code,proj.compiler):proj;
   try{
-    const bytes=path.endsWith('.wasm')?readFileSync(path):code.compile(path);
+    let bytes=path;
+    if(!(path instanceof WebAssembly.Module)){
+      if(path.endsWith('.wasm'))bytes=readFileSync(path);
+      else bytes=(options.code?project(options.code,proj.compiler):proj).compile(path);
+    }
     const runtime=await loadPenguModule(bytes,undefined,{
       log,imports,createWorkers:createPenguWorkerPool,bind:exports=>{api=exports;}
     });

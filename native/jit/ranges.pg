@@ -1,0 +1,119 @@
+import {Lanes} from "./lanes.pg";
+import {Ends,EndSpan} from "./endspan.pg";
+import {Func,Op} from "../image/model.pg";
+import {IR,Sink} from "../llvm/ir.pg";
+import {Subscripts,Bound,Origins} from "./subscripts.pg";
+
+// Failure to prove every access leaves the original checked loop intact.
+struct AccessPlan { slots:int[], bounds:Bound[], branches:bool, span:EndSpan, groups:int[], separate:int }
+component Ranges {
+    function access(q:Op):bool {return q.tag==8 || q.tag==9 || (q.tag==46 && q.y<0);}
+    function infallible(q:Op):bool {
+        let k=q.tag;
+        if(k==15){return q.x!=47 && q.x!=37 && q.x!=65536;}
+        return k<=4 || k==16 || k==20 || bridgeU32Lt(k-25,3) || k==30 || k==36 || k==45;
+    }
+    function header(f:Func,head:int):int {return f.code[head+2].tag==7?5:4;}
+    function record(plan:AccessPlan,s:Origins,q:Op,pc:int,end:int):bool {
+        if(q.tag==18 || q.tag==19){
+            plan.branches=true;
+            return q.x<=end-5;
+        }
+        if(q.tag==6){return this.stackOp(plan.span,s,q);}
+        if(!this.access(q)){return this.infallible(q);}
+        let pos=q.sp-q.arity;
+        if(q.tag==46){pos-=2;}
+        if(s.arrays[pos]<0 || !s.stack[pos+1].known){return false;}
+        plan.slots[pc]=s.arrays[pos];
+        plan.bounds[pc]=s.stack[pos+1];
+        return true;
+    }
+    function stackOp(span:EndSpan,s:Origins,q:Op):bool {
+        if(span.kind!=0 || (q.y!=1 && q.y!=2)){return false;}
+        let slot=s.arrays[q.sp-q.arity];
+        if(slot<0){return false;}
+        span.kind=q.y;span.slot=slot;
+        return true;
+    }
+    function usable(plan:AccessPlan,found:bool,header:int):bool {
+        if(plan.span.kind==0){return found || plan.branches;}
+        // A length test might alias the mutated array. Another access
+        // might observe an element removed by a pop. Neither is hoisted.
+        if(header==5 || plan.branches){return false;}
+        return !found || plan.span.kind==1;
+    }
+    function plan(f:Func,head:int,end:int):AccessPlan {
+        let empty:AccessPlan={slots:[],bounds:[],branches:false,span:Ends.empty(),groups:[],separate:-1};
+        let first=head+this.header(f,head);
+        let s=Subscripts.start(f,head,first,end);
+        let plan:AccessPlan={slots:arrayFill(end-head,-1),bounds:arrayFill(end-head,s.unknown),branches:false,span:Ends.empty(),groups:[],separate:-1};
+        let found=false;
+        for(i in first..end-5){
+            let q=f.code[i];
+            if(q.sp<0){return empty;}
+            if(q.block){Subscripts.reset(s);}
+            if(!this.record(plan,s,q,i-head,end)){return empty;}
+            if(this.access(q)){found=true;}
+            if(!Subscripts.track(f,i,first,s)){return empty;}
+        }
+        if(!this.usable(plan,found,first-head)){return empty;}
+        plan.groups=Lanes.prove(f,head,plan.slots,plan.bounds);
+        return plan;
+    }
+    function offset(o:Sink,b:Bound):int {
+        let off=IR.expr(o,"add i64 0, $",b.shift);
+        if(b.term>=0){
+            let val=IR.expr(o,"load i32, ptr %l$",b.term);
+            let wide=IR.expr(o,"sext i32 %v$ to i64",val);
+            off=IR.expr(o,"add i64 %v$, %v#",off,wide);
+        }
+        return off;
+    }
+    function maximum(o:Sink,b:Bound,a:int,last:int,off:int):int {
+        if(b.mask>=0){return IR.expr(o,"add i64 0, $",b.mask);}
+        if(b.term<0 && b.shift==0){return last;}
+        // Use mathematical endpoints. A negative minimum or an upper
+        // bound beyond the i32 array length must run the checked loop.
+        let low=IR.expr(o,"add i64 %v$, %v#",a,off);
+        let high=IR.expr(o,"add i64 %v$, %v#",last,off);
+        let valid=IR.expr(o,"icmp sge i64 %v$, 0",low);
+        return IR.expr(o,"select i1 %v$, i64 %v#, i64 -1",valid,high);
+    }
+    function preflight(o:Sink,plan:AccessPlan,head:int,a:int,b:int,positive:int,enough:int):void {
+        let valid=IR.expr(o,"icmp sge i64 %v$, 0",a);
+        valid=IR.expr(o,"and i1 %v$, %v#",valid,positive);
+        valid=IR.expr(o,"and i1 %v$, %v#",valid,enough);
+        IR.fmt(o,"  br i1 %v$, label %ranges#, label %slow#\nranges#:\n",valid,head);
+        if(plan.span.kind!=0){
+            let ok=Ends.guard(o,plan.span,a,b);
+            valid=IR.expr(o,"and i1 %v$, %v#",valid,ok);
+        }
+        let last=IR.expr(o,"sub i64 %v$, 1",b);
+        // Resolve each stable local once. A failed descriptor lookup
+        // reports length zero, so no unsigned endpoint can pass.
+        let bases=arrayFill(256,-1);let lengths=arrayFill(256,-1);
+        for(i in 0..plan.slots.length){
+            let slot=plan.slots[i];
+            if(slot<0){continue;}
+            if(bases[slot]<0){
+                let h=IR.expr(o,"load i64, ptr %l$",slot);
+                let view=IR.expr(o,"call %View @storage(ptr %r, ptr %data, i64 %v$)",h);
+                lengths[slot]=IR.expr(o,"extractvalue %View %v$, 2",view);
+                let pos=IR.expr(o,"extractvalue %View %v$, 1",view);
+                bases[slot]=IR.expr(o,"getelementptr i64, ptr %data, i64 %v$",pos);
+            }
+            let range=plan.bounds[i];
+            let off=this.offset(o,range);
+            let index=this.maximum(o,range,a,last,off);
+            let ok=IR.expr(o,"icmp ult i64 %v$, %v#",index,lengths[slot]);
+            valid=IR.expr(o,"and i1 %v$, %v#",valid,ok);
+            // Negative IDs tag non-affine accesses. They still need
+            // their original dynamic subscript inside the loop.
+            if(range.mask>=0){plan.slots[i]= -1-bases[slot];}
+            else{plan.slots[i]=IR.expr(o,"getelementptr i64, ptr %v$, i64 %v#",bases[slot],off);}
+        }
+        if(plan.groups.length>0){plan.separate=Lanes.separate(o,plan.groups,bases,lengths);}
+        IR.fmt(o,"  br i1 %v$, label %pay#, label %slow#\npay#:\n",valid,head);
+    }
+}
+export {Ranges,AccessPlan}

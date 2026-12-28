@@ -85,11 +85,22 @@ component Slots {
         s.live=true;
         for(i in 0..s.top){s.stack[i]=IR.expr(s.o,"load i64, ptr %v$",this.ptr(s,i));}
     }
+    // Keep the unique method ID, and expose the Pengu name to system
+    // profilers even when the host has no source-level instrumentation.
+    function labelPart(o:Sink,name:string):void {
+        if(name.length==0 || name.length>40){return;}
+        for(c of name){if(!Chars.letter(c) && !Chars.digit(c)){return;}}
+        IR.text(o,".");IR.text(o,name);
+    }
     function methodName(s:Frame,id:int):void {
         if(s.owners[id]=="Heap"){
             IR.text(s.o,"@pg_heap_");
             IR.text(s.o,s.names[id]);
-        }else{IR.fmt(s.o,"@pg_m$",id);}
+        }else{
+            IR.fmt(s.o,"@pg_m$",id);
+            this.labelPart(s.o,s.owners[id]);
+            this.labelPart(s.o,s.names[id]);
+        }
     }
 }
 export {Frame,Slots}

@@ -20,7 +20,8 @@ component IO {
     function nanos():long {
         let m=Arena.mark();
         let p=Arena.alloc(16);
-        if(Posix.clock_gettime(0,p)!=0){throw "clock_gettime failed";}
+        // Elapsed time only. CLOCK_MONOTONIC_RAW is 4 on Darwin and Linux.
+        if(Posix.clock_gettime(4,p)!=0){throw "clock_gettime failed";}
         let time=Memory.get64(p)*1000000000+Memory.get64(p+8);
         Arena.release(m);
         return time;

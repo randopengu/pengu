@@ -5,7 +5,7 @@ struct Initial { kind:int, ty:int, bits:long, text:string, fields:string[], item
 struct Global { name:string, ty:int, value:Initial }
 struct Op {
     tag:int, x:int, y:int, z:int, bits:long, text:string,
-    sp:int, arity:int, block:bool
+    sp:int, arity:int, block:bool, span:int
 }
 struct Func {
     name:string, alias:string, visibility:int, result:int, params:int, line:int,
@@ -39,7 +39,7 @@ component Model {
         return f;
     }
     function op(tag:int):Op {
-        let q:Op={tag:tag,x:0,y:0,z:0,bits:0,text:"",sp:-1,arity:0,block:false};return q;
+        let q:Op={tag:tag,x:0,y:0,z:0,bits:0,text:"",sp:-1,arity:0,block:false,span:0};return q;
     }
     function initial(kind:int):Initial {
         let v:Initial={kind:kind,ty:0,bits:0,text:"",fields:[],items:[]};return v;

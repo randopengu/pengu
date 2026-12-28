@@ -1,0 +1,226 @@
+import {Windows,Window} from "./windows.pg";
+import {W,Bytes} from "./bytes.pg";
+import {Instructions} from "../instructions.pg";
+
+// The eight extra i32 locals hold four (address, length) pairs in
+// innermost loops without calls. A single push or pop reserves the last
+// pair. A growing push must stay on the ordinary path, since it can
+// invalidate the other views even through a different local.
+struct ViewScan {
+    read:bool, mutation:int, pop:bool, lengthOp:int, receiver:int, width:int,
+    window:Window, tail:int, shifts:int[], dirty:int[], stack:int[],
+    slots:int[], cursor:int, count:int
+}
+component Views {
+    function prepare(w:W):bool {
+        w.view= -1;
+        w.views=[];
+        if(w.c.profile!=1){return false;}
+        let i=w.cursor;let marks=w.c.marks;
+        while(i<marks.length && marks[i]==w.method){
+            if(marks[i+2]==3){
+                w.views=arrayFill(w.c.methods[w.method].size,-1);
+                w.shifts=arrayFill(w.views.length,0);
+                return true;
+            }
+            i=i+4;
+        }
+        return false;
+    }
+    function allowed(k:int):bool {
+        if(k<=4 || (k>=7 && k<=9) || k==15 || k==16){return true;}
+        return this.more(k);
+    }
+    function more(k:int):bool {
+        return (k>=18 && k<=20) || k==23 || k==25 || k==30 || k==31 || k==36 || k==45 || k==46;
+    }
+    function validOp(s:ViewScan,code:int[],p:int,i:int):bool {
+        let k=code[p];
+        if(k==8){s.read=true;}
+        if(k!=6){return this.allowed(k);}
+        let op=code[p+2];
+        if(s.mutation>=0 || (op!=1 && op!=2)){return false;}
+        s.mutation=i;s.pop=op==2;
+        return true;
+    }
+    function end(w:W,s:ViewScan,start:int,pc:int):int {
+        let p=start;
+        let code=w.c.code;
+        let stop=w.c.methods[w.method].size;
+        let i=pc;
+        while(i<stop && i<pc+192){
+            let k=code[p];
+            if(!this.validOp(s,code,p,i)){return -1;}
+            if(k==18 && code[p+1]<=i){s.tail=p-9;return code[p+1]==pc?i:-1;}
+            if(k==46 && code[p+2]>=0){return -1;}
+            if(k==4){s.dirty[code[p+1]]=s.dirty[code[p+1]]+1;}
+            p=Instructions.next(w.c,p);i=i+1;
+        }
+        return -1;
+    }
+    function valid(w:W,address:int):void {
+        Bytes.get(w,address);Bytes.get(w,w.local+6);w.out.push(77);Bytes.arg(w,4,64);
+    }
+    // Host callers can supply invalid references. A speculative lookup
+    // may read only complete words inside the current memory. Otherwise
+    // leave a miss so the original instruction takes the fault, if reached.
+    function preload(w:W,slot:int,local:int):void {
+        Bytes.val(w,0);Bytes.set(w,local);Bytes.val(w,0);Bytes.set(w,local+1);
+        Bytes.arg(w,63,0);Bytes.val(w,16);w.out.push(116);
+        Bytes.val(w,4);w.out.push(107);Bytes.set(w,w.local+6);
+        Bytes.get(w,slot);Bytes.val(w,12);w.out.push(107);Bytes.set(w,w.local);
+        this.valid(w,w.local);
+        Bytes.get(w,w.local);Bytes.transfer(w,1,false,0);Bytes.set(w,w.local);
+        this.valid(w,w.local);
+        Bytes.get(w,w.local);Bytes.transfer(w,1,false,0);Bytes.set(w,w.local);
+        this.valid(w,w.local);
+        Bytes.get(w,w.local);Bytes.arg(w,34,local);Bytes.transfer(w,1,false,0);Bytes.set(w,local+1);
+        w.out.push(11);w.out.push(11);w.out.push(11);
+    }
+    function register(w:W,s:ViewScan,pos:int,pc:int):void {
+        if(pos<0){return;}
+        let slot=s.stack[pos];
+        if(slot<0 || s.dirty[slot]!=0){return;}
+        let i=0;
+        while(i<s.slots.length && s.slots[i]!=slot){i=i+1;}
+        if(i==4){return;}
+        let local=w.local+8+w.c.methods[w.method].futureCount+2*i;
+        if(i==s.slots.length){
+            s.slots.push(slot);
+            this.preload(w,slot,local);
+        }
+        w.views[pc]=local;
+        w.shifts[pc]=s.shifts[pos+1];
+        Windows.note(s.window,i,s.stack[pos+1],s.shifts[pos+1]);
+    }
+    function observe(w:W,s:ViewScan,k:int,n:int,pc:int):void {
+        if(k==7){this.register(w,s,n-1,pc);}
+        if(k==8 || k==46){this.register(w,s,n-2,pc);}
+        if(k==9){this.register(w,s,n-3,pc);}
+    }
+    function stack(w:W,s:ViewScan,n:int,pc:int):void {
+        let pos=n-(s.pop?1:2);
+        if(pos<0){return;}
+        let slot=s.stack[pos];
+        if(slot<0 || s.dirty[slot]!=0){return;}
+        let local=w.local+14+w.c.methods[w.method].futureCount;
+        this.preload(w,slot,local);
+        w.views[pc]=local;
+        if(s.pop && s.receiver==slot){w.views[s.lengthOp]=local;}
+    }
+    function record(w:W,s:ViewScan,k:int,n:int,pc:int):void {
+        if(s.mutation<0){this.observe(w,s,k,n,pc);return;}
+        if(k==7 && n>=1){s.receiver=s.stack[n-1];s.lengthOp=pc;}
+        if(k==6){this.stack(w,s,n,pc);}
+        // An append never shortens an alias. Only hoist reads that fit
+        // the initial length. A pop keeps every other access checked.
+        if(k==8 && !s.pop && s.window.active && s.slots.length<3 && pc<s.mutation){
+            this.register(w,s,n-2,pc);
+        }
+    }
+    function take(w:W,s:ViewScan,p:int,pc:int):void {
+        let k=w.c.code[p];let n=s.count;
+        let slot= -1;
+        this.record(w,s,k,n,pc);
+        if(k==3){slot=w.c.code[p+1];}
+        if(k==6){s.width=Bytes.width(w.c.code[p+1]-1000);s.count=0;return;}
+        let shift=this.subscript(w,s,p,n);
+        if(shift!=0){slot=s.window.index;}
+        let drop=this.inputs(k);
+        if(drop>n){n=0;}else{n=n-drop;}
+        if(this.produces(k)){s.stack[n]=slot;s.shifts[n]=shift;n=n+1;}
+        s.count=n;
+    }
+    function subscript(w:W,s:ViewScan,p:int,n:int):int {
+        let x=s.window;
+        if(!x.active){return 0;}
+        let prev=x.constant;x.constant=Windows.literal(w,p);
+        if(w.c.code[p]==7){x.active=false;return 0;}
+        if(w.c.code[p]!=15 || prev<1 || prev>65535 || n<2){return 0;}
+        if(s.stack[n-2]!=x.index || s.shifts[n-2]!=0){return 0;}
+        return this.distance(w.c.code[p+1],prev);
+    }
+    function distance(op:int,prev:int):int {
+        if(op==43){return prev;}
+        if(op==45){return -prev;}
+        return 0;
+    }
+    function inputs(k:int):int {
+        if(k==9){return 3;}
+        if(k==8 || k==15){return 2;}
+        if(k==4 || k==7 || k==16 || k==19 || k==20){return 1;}
+        return this.unary(k)?1:0;
+    }
+    function unary(k:int):bool {return k==23 || k==25 || k==45;}
+    function produces(k:int):bool {
+        return k!=4 && k!=9 && k!=18 && k!=19 && k!=20 && k!=23;
+    }
+    function loop(w:W,start:int,pc:int,cursor:int):void {
+        let p=start;
+        if(w.views.length==0){return;}
+        let s:ViewScan={read:false,mutation:-1,pop:false,lengthOp:-1,receiver:-1,width:0,
+            window:Windows.empty(),tail:0,shifts:arrayFill(192,0),dirty:arrayFill(w.local,0),
+            stack:arrayFill(192,-1),slots:[],cursor:cursor,count:0};
+        let end=this.end(w,s,p,pc);
+        let marks=w.c.marks;
+        let m=cursor;
+        if(end>=pc+14 && Windows.plainHeader(w,cursor,pc,p,end)){
+            Windows.begin(s.window,w,p,s.tail,s.dirty);
+        }
+        while(m<marks.length && marks[m]==w.method && marks[m+1]<end){
+            if(marks[m+2]==3){return;}
+            if(marks[m+2]==12){s.window.active=false;}
+            m=m+4;
+        }
+        this.scan(w,s,pc,p,end,m);
+    }
+    function clear(w:W,pc:int,end:int):void {
+        let i=pc;
+        while(i<end){w.views[i]= -1;i=i+1;}
+    }
+    // Every iteration contains at most one stack operation. Guard
+    // the whole span without changing length or allocating ahead.
+    function capacity(w:W,s:ViewScan):void {
+        let x=s.window;let ptr=w.views[s.mutation];let n=ptr+1;
+        let trips=w.local;let max=(268435456-16)/s.width;
+        Bytes.get(w,x.limit);Bytes.get(w,x.counter);w.out.push(107);Bytes.set(w,trips);
+        if(s.pop){
+            Bytes.get(w,ptr);Bytes.val(w,12);w.out.push(79);w.out.push(113);
+            Bytes.get(w,n);Bytes.get(w,trips);w.out.push(78);w.out.push(113);
+            return;
+        }
+        // The speculative capacity load must not trap on an invalid
+        // reference, even when the source operation is skipped.
+        Bytes.get(w,ptr);Bytes.val(w,12);w.out.push(79);
+        Bytes.arg(w,4,127);
+        Bytes.get(w,n);Bytes.val(w,max);w.out.push(77);
+        Bytes.get(w,trips);Bytes.val(w,max);Bytes.get(w,n);w.out.push(107);w.out.push(77);w.out.push(113);
+        Bytes.get(w,n);Bytes.get(w,trips);w.out.push(106);
+        Bytes.get(w,ptr);Bytes.val(w,4);w.out.push(107);Bytes.transfer(w,1,false,0);w.out.push(77);w.out.push(113);
+        w.out.push(5);Bytes.val(w,0);w.out.push(11);w.out.push(113);
+    }
+    function scan(w:W,s:ViewScan,pc:int,start:int,end:int,m:int):void {
+        let i=pc;let p=start;let marks=w.c.marks;
+        while(i<end){
+            // At a join retain no facts about the incoming stack.
+            while(s.cursor<m && marks[s.cursor+1]<=i){s.count=0;s.cursor=s.cursor+4;}
+            if(i==end-4 && p!=s.tail){s.window.active=false;}
+            this.take(w,s,p,i);
+            p=Instructions.next(w.c,p);i=i+1;
+        }
+        this.finish(w,s,pc,end);
+    }
+    function finish(w:W,s:ViewScan,pc:int,end:int):void {
+        let stack=s.mutation>=0 && w.views[s.mutation]>=0;
+        let numeric=s.mutation<0 && s.window.hits>=(s.read?1:2);
+        if(s.window.active && (stack || numeric)){
+            Windows.guard(s.window,w,s.slots.length);
+            if(stack){this.capacity(w,s);}
+            Bytes.arg(w,4,64);
+            w.fast=end;w.root=s.window.index;w.lows=s.window.low;
+        }else if(s.mutation>=0 && !s.pop){
+            this.clear(w,pc,end);
+        }
+    }
+}
+export {Views}

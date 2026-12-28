@@ -87,15 +87,30 @@ A multiline expression can share one line. A line can have several basic blocks.
 `--functions-only` avoids statement probes and keeps the breakdown by function,
 file and call path.
 
-The profiler measures the instrumented execution. In a local Apple Silicon
-release build, a synthetic loop adding 100,000 integers 16 times took about
-60 ms on the previous VM, 66 ms on the current VM without profiling, 66 ms
-with function probes and 118 ms with line probes (medians of three runs).
-The new VM checks for active probes on every instruction. On LLVM the same
-loop took microseconds without line probes and about 82 ms with them. A probe
-can prevent LLVM from eliminating or vectorizing work. For final performance
-claims, measure the uninstrumented program with `pengu run ... --stats`.
-Use a representative workload and report the execution tier.
+The VM combines verified sequences of loads, arithmetic and array access
+inside a single basic block. If the remaining instruction budget is too
+small for a group, the VM executes one instruction at a time so that the
+failure still points to the same instruction. Breakpoints and statement
+profiling also use individual instructions. Function profiling can use
+the grouped path.
+
+Line probes can prevent LLVM from eliminating or vectorizing work. Use
+`pengu run ... --stats` on the uninstrumented program to verify a speedup.
+Record the execution tier, count first-call compilation separately and
+check that the result and fuel usage still agree. See [array and loop
+performance](PERFORMANCE.md) for the guards used by LLVM and WebAssembly.
+
+## Sampling the native host
+
+Release builds give internal functions a method number and a readable
+component and method name when those names are short identifiers. For
+example, a sample can show `pg_m1065.VM.interpret`. The number can change
+between builds. Inlining or stripping can remove symbols.
+
+To measure work inside the interpreter or its host services, use a system
+sampler such as Instruments or Linux perf on `bin/pengu-native` during a
+long run. These names identify the implementation running the guest
+program. Use `pengu profile` for guest functions, source lines and calls.
 
 ## JSON fields
 

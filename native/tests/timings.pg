@@ -1,0 +1,22 @@
+import {Timings} from "../app/timings.pg";
+import {Check} from "./check.pg";
+
+component TimingTests {
+    function run():void {
+        let b=Timings.create(20);
+        for(i in 0..20){Timings.record(b,"vm",20-i);}
+        Timings.record(b,"llvm",4294967298);Timings.record(b,"llvm",4294967294);
+        Timings.record(b,"osr",7);
+        Check.number(b.vm.n,20,"VM sample count");
+        Check.number(b.llvm.n,2,"LLVM sample count");
+        Check.number(b.osr.n,1,"OSR sample count");
+        Timings.sort(b.vm.values,b.vm.n);
+        for(i in 0..20){Check.number(b.vm.values[i],i+1,"sorted time");}
+        Check.number(Timings.median(b.vm),10,"even median rounding");
+        Check.number(Timings.p95(b.vm),19,"nearest-rank p95");
+        Timings.sort(b.llvm.values,b.llvm.n);
+        Check.number(Timings.median(b.llvm),4294967296,"wide median");
+        Check.number(Timings.p95(b.osr),7,"single observation");
+    }
+}
+export {TimingTests}

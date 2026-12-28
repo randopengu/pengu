@@ -7,7 +7,7 @@ import {Utf,Bytes} from "../sys/utf8.pg";
 struct Options {
     rank:string,debugMap:string,stepMode:bool,debugJson:bool,
     profile:string,functionsOnly:bool,file:string,name:string,args:Json[],sqlite:bool,files:bool,stdio:bool,arena:int,irLimit:int,diagnose:bool,mode:string,
-    repeat:int,threshold:int,osr:int,fuel:int,stats:bool,graph:bool,compilerInput:bool,stdinArgs:bool
+    repeat:int,threshold:int,osr:int,fuel:int,stats:bool,graph:bool,compilerInput:bool,compilerOutput:bool,stdinArgs:bool
 }
 struct Args { list:string[],i:int }
 component OptionsAPI {
@@ -35,6 +35,7 @@ component OptionsAPI {
         return JSON.check(JSON.parse(cursor),7).items;
     }
     function limit(o:Options,a:Args,flag:string):void {
+        if(flag=="--compiler-output"){o.compilerOutput=true;return;}
         if(flag=="--arena-mib"){o.arena=this.number(a,"temporary arena MiB",2,64);}
         else if(flag=="--jit-ir-mib"){o.irLimit=this.number(a,"LLVM IR MiB",2,32);}
         else if(flag=="--repeat"){o.repeat=this.number(a,"repeat",1,10000);}
@@ -77,12 +78,12 @@ component OptionsAPI {
         if(args.length==0){throw "usage: pengu-run-native FILE.pgi [FUNCTION] [--args JSON] [--vm|--jit] [--sqlite] [--files] [--stdio] [--repeat N] [--stats] [--check|--emit-ir|--list]";}
         let a:Args={list:args,i:1};
         let o:Options={profile:"",functionsOnly:false,file:args[0],name:"main",args:[],sqlite:false,files:false,stdio:false,arena:2,irLimit:2,diagnose:false,mode:"",
-            repeat:1,threshold:32,osr:1024,fuel:1000000,stats:false,graph:false,compilerInput:false,stdinArgs:false,
+            repeat:1,threshold:32,osr:1024,fuel:1000000,stats:false,graph:false,compilerInput:false,compilerOutput:false,stdinArgs:false,
             rank:"",debugMap:"",stepMode:false,debugJson:false};
         if(a.i<args.length && !StringUtils.startsWith(args[a.i],"--")){o.name=args[a.i++];}
         while(a.i<args.length){this.option(o,a,args[a.i++]);}
         if(!StringUtils.endsWith(o.file,".pgi")){throw "expected a .pgi image, use pengu run for source";}
-        if(o.compilerInput && !o.stdinArgs){throw "--compiler-input requires --args-stdin";}
+        this.validateCompiler(o);
         this.validate(o);
         if(o.stdinArgs){o.args=this.arguments(IO.read(0,4194304),o.compilerInput);}
         return o;
@@ -96,6 +97,10 @@ component OptionsAPI {
             }
             if(this.consoleConflict(o)){throw "debug console requires its own stdin";}
         }else if(o.stepMode || o.debugJson || o.rank!=""){throw "missing debug map";}
+    }
+    function validateCompiler(o:Options):void {
+        if(o.compilerInput && !o.stdinArgs){throw "--compiler-input requires --args-stdin";}
+        if(o.compilerOutput && !o.compilerInput){throw "--compiler-output requires --compiler-input";}
     }
     function validate(o:Options):void {
         if(o.stdio && (o.stdinArgs || o.stepMode)){throw "--stdio requires its own stdin";}

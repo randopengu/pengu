@@ -1,0 +1,53 @@
+import {ArrayWindows} from "./programs/array-windows.pg";
+import {Assert,TestRunner} from "packages/test";
+import {ArrayLoops} from "./programs/array-loops.pg";
+
+component ArrayLoopChecks {
+    function main():void {
+        let suite=TestRunner.suite("Array and loop checks");
+        TestRunner.test(suite,"shared storage, side effects and wide elements",()=>{
+            Assert.equal(ArrayLoops.stack(),520);
+            Assert.isTrue(ArrayLoops.wide()==364.5);
+        });
+        TestRunner.test(suite,"induction, masked subscripts and empty ranges",()=>{
+            Assert.equal(ArrayLoops.range(1,8),82);
+            Assert.equal(ArrayLoops.range(11,11),33);
+            Assert.equal(ArrayLoops.range(-1,-2),33);
+            Assert.equal(ArrayLoops.mask(16),14);
+        });
+        TestRunner.test(suite,"mutable array references, lengths and indices",()=>{
+            Assert.equal(ArrayLoops.change(8),50);
+            Assert.equal(ArrayLoops.shrink(4),4);
+            Assert.equal(ArrayLoops.shifted(7),7);
+        });
+        TestRunner.test(suite,"shifted aliases, branches and value iteration",()=>{
+            Assert.equal(ArrayLoops.neighbors(0,7),20);
+            Assert.equal(ArrayLoops.values(0),0);
+            Assert.equal(ArrayLoops.values(5),18);
+            Assert.equal(ArrayLoops.alternate(7,2),28);
+            Assert.equal(ArrayLoops.mutated(5),5);
+            Assert.equal(ArrayLoops.negative(0),0);
+        });
+        TestRunner.test(suite,"counted append, removal and drain through aliases",()=>{
+            Assert.equal(ArrayLoops.drain(40,10,3),83);
+            Assert.equal(ArrayLoops.drain(0,10,10),55);
+            Assert.equal(ArrayLoops.drain(0,0,0),0);
+            Assert.equal(ArrayLoops.appendAlias(8),4);
+            Assert.equal(ArrayLoops.shrinkingValues(9),5);
+        });
+        TestRunner.test(suite,"only pure choices may evaluate both arms",()=>{
+            Assert.isTrue(ArrayLoops.choose(3)==112.0);
+        });
+        TestRunner.test(suite,"neighbor reads, scalar tails and skipped iterations",()=>{
+            Assert.equal(ArrayWindows.update(1,6,0),36);
+            Assert.equal(ArrayWindows.inspect(5),22);
+            Assert.equal(ArrayWindows.update(2,2,2147483647),4);
+            Assert.isTrue(ArrayWindows.shifted(2,15,0)==22.75);
+            Assert.equal(ArrayWindows.mixed(0,7),44);
+            Assert.equal(ArrayWindows.clipped(20),3);
+            Assert.equal(ArrayWindows.mutated(0,5),2);
+        });
+        TestRunner.finish(suite);
+    }
+}
+export {ArrayLoopChecks}

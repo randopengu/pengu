@@ -23,8 +23,8 @@ and returns 42 from the test program.
 
 | Artifact | SHA-256 |
 | --- | --- |
-| `bin/pengu-compiler.pgi` | `4c0030b692df8c8b8c761904cfd992fdb3c0f2533268d4c4a564600a59b83734` |
-| `bin/pengu-compiler.wasm` | `ac1ddc35107ba468d9202e0a6eb613a8e0a217acd00b9f718bdc826abd109e94` |
+| `bin/pengu-compiler.pgi` | `17c8e11171708c56cc5fb6597c64da8dadeccfeac981e1eb4dd0668f53f32cbc` |
+| `bin/pengu-compiler.wasm` | `5aa75d96f24cc12273e72c2a1e8aeedf75075a4da2e9b041b1ba3a0edd63dd2f` |
 
 ## Demos
 
@@ -40,9 +40,9 @@ build on Windows 11, in Node, Chrome and Edge.
 | File under `demos/frostline/dist/` | SHA-256 |
 | --- | --- |
 | `client.pgi` | `ce798367ace7784e87236099a000f2988d0a7c188c24ba2ca7e4f7aefe0af3e7` |
-| `client.wasm` | `5b57a744dfeac05042943fe0d7033acd62937cd5a3c2788c90dfa2a19736b944` |
+| `client.wasm` | `71ade72ca30bbcaea7849170a81836df51593c4a5401af31b1d682b7b4d20099` |
 | `sector.fst` | `08125f29bf219f8b0941b94e500ba2d2150d9d66b860eba22fcec526184f821c` |
-| `Frostline.html` | `c9d82e24ccaeda626a3eb96a9329a5b93adca4030dc5d690efa669247960fca7` |
+| `Frostline.html` | `a9178e0c231094ca44e565fdd878f0dcc0fa5d0a134f1f01d97080b553006905` |
 
 The two [replay digests](README.md#regression-checks) are unchanged. Each
 test covers 2,184 ticks. Graphics depend on the driver.

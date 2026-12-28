@@ -1,0 +1,135 @@
+import {Func,Op} from "../image/model.pg";
+import {IR,Sink} from "../llvm/ir.pg";
+import {Numbers} from "../llvm/numbers.pg";
+import {Bound} from "./subscripts.pg";
+
+// Four adjacent i32 array cells occupy four 64-bit VM slots. The fast
+// path processes them as one group while preserving VM storage layout.
+struct LaneFacts { read:int[], defined:int[], writes:int[], first:int[], slots:int[] }
+struct LanesState { stack:int[], locals:int[], bases:int[], induction:int }
+component Lanes {
+    function binary(op:int):bool {
+        return op==43 || op==45 || op==42 || op==38 || op==94 || op==124 || op==15420 || op==15934;
+    }
+    function pure(q:Op):bool {
+        let k=q.tag;
+        if(k==1 || k==30){return q.x==1;}
+        if(k==15){return q.y==1 && this.binary(q.x);}
+        if(k==16){return q.y==1 && (q.x==43 || q.x==45);}
+        return k==20;
+    }
+    function local(f:Func,s:LaneFacts,q:Op):bool {
+        let slot=q.x;
+        if(q.tag==3){
+            if(s.defined[slot]==0){s.read[slot]=1;}
+            return f.locals[slot]==1 || f.locals[slot]==1001;
+        }
+        if(s.read[slot]!=0 || f.locals[slot]!=1){return false;}
+        s.defined[slot]=1;
+        return true;
+    }
+    function same(a:Bound,b:Bound):bool {return a.term==b.term && a.shift==b.shift;}
+    function array(s:LaneFacts,bounds:Bound[],slot:int,i:int):bool {
+        if(bounds[i].mask>=0){return false;}
+        let prior=s.first[slot];
+        if(prior<0){s.first[slot]=i;s.slots.push(slot);return s.slots.length<=4;}
+        // Read-only stencils can overlap. A writable slot may touch
+        // only a single subscript per iteration.
+        return s.writes[slot]==0 || this.same(bounds[prior],bounds[i]);
+    }
+    function legal(f:Func,q:Op,i:int,s:LaneFacts,slots:int[],bounds:Bound[]):bool {
+        if(q.tag==3 || q.tag==4){return this.local(f,s,q);}
+        if(slots[i]>=0){return q.x==1001 && this.array(s,bounds,slots[i],i);}
+        return this.pure(q);
+    }
+    function prove(f:Func,head:int,slots:int[],bounds:Bound[]):int[] {
+        let none:int[]=[];
+        if(slots.length>96 || f.code[head+2].tag==7){return none;}
+        let n=f.locals.length;
+        let s:LaneFacts={read:arrayFill(n,0),defined:arrayFill(n,0),writes:arrayFill(n,0),first:arrayFill(n,-1),slots:[]};
+        let found=false;
+        for(i in 4..slots.length-5){
+            if(f.code[head+i].tag==9){s.writes[slots[i]]=1;found=true;}
+        }
+        if(!found){return none;}
+        for(i in 4..slots.length-5){
+            if(!this.legal(f,f.code[head+i],i,s,slots,bounds)){return none;}
+        }
+        return s.slots;
+    }
+    function separate(o:Sink,slots:int[],bases:int[],lengths:int[]):int {
+        let yes=IR.expr(o,"icmp eq i64 0, 0");
+        for(i in 0..slots.length){
+            let a=slots[i];
+            let upper=IR.expr(o,"getelementptr i64, ptr %v$, i64 %v#",bases[a],lengths[a]);
+            for(j in 0..i){
+                let b=slots[j];
+                let last=IR.expr(o,"getelementptr i64, ptr %v$, i64 %v#",bases[b],lengths[b]);
+                let before=IR.expr(o,"icmp ule ptr %v$, %v#",upper,bases[b]);
+                let after=IR.expr(o,"icmp ule ptr %v$, %v#",last,bases[a]);
+                let ok=IR.expr(o,"or i1 %v$, %v#",before,after);
+                yes=IR.expr(o,"and i1 %v$, %v#",yes,ok);
+            }
+        }
+        return yes;
+    }
+    function broadcast(o:Sink,x:int):int {
+        let v=IR.expr(o,"insertelement <4 x i32> poison, i32 %v$, i32 0",x);
+        return IR.expr(o,"shufflevector <4 x i32> %v$, <4 x i32> poison, <4 x i32> zeroinitializer",v);
+    }
+    function operation(o:Sink,k:int,a:int,b:int):int {
+        let rhs=b;
+        if(k==15420 || k==15934){
+            rhs=IR.expr(o,"and <4 x i32> %v$, <i32 31, i32 31, i32 31, i32 31>",b);
+        }
+        let id=IR.assign(o);
+        IR.text(o,Numbers.opcode(k,1));IR.fmt(o," <4 x i32> %v$, %v#\n",a,rhs);
+        return id;
+    }
+    function emitOp(o:Sink,f:Func,s:LanesState,head:int,i:int):void {
+        let q=f.code[head+i];let k=q.tag;let dst=q.sp-q.arity;
+        if(s.bases[i]>=0){
+            let p=IR.expr(o,"getelementptr i64, ptr %v$, i64 %v#",s.bases[i],s.induction);
+            if(k==9){
+                let wide=IR.expr(o,"zext <4 x i32> %v$ to <4 x i64>",s.stack[dst+2]);
+                IR.fmt(o,"  store <4 x i64> %v$, ptr %v#, align 4\n",wide,p);
+            }else{
+                let load=IR.expr(o,"load <4 x i64>, ptr %v$, align 4",p);
+                s.stack[dst]=IR.expr(o,"trunc <4 x i64> %v$ to <4 x i32>",load);
+            }
+        }else if(k==3){
+            if(f.locals[q.x]==1001){return;}
+            if(s.locals[q.x]<0){s.locals[q.x]=this.broadcast(o,IR.expr(o,"load i32, ptr %l$",q.x));}
+            s.stack[dst]=s.locals[q.x];
+        }else if(k==4){s.locals[q.x]=s.stack[dst];}
+        else if(k==15){s.stack[dst]=this.operation(o,q.x,s.stack[dst],s.stack[dst+1]);}
+        else{this.unary(o,q,s.stack,dst);}
+    }
+    function unary(o:Sink,q:Op,stack:int[],dst:int):void {
+        if(q.tag==20){return;}
+        if(q.tag==16){
+            if(q.x==45){stack[dst]=IR.expr(o,"sub <4 x i32> zeroinitializer, %v$",stack[dst]);}
+            return;
+        }
+        stack[dst]=this.broadcast(o,IR.expr(o,"add i32 0, $",bridgeNarrow(q.bits)));
+    }
+    // A nonempty scalar tail produces the final local values. All locals
+    // written in the body are defined before their first use in every trip.
+    function emit(o:Sink,f:Func,head:int,bases:int[],ready:int,trips:int,limit:int):void {
+        let enough=IR.expr(o,"icmp ugt i64 %v$, 4",trips);
+        let ok=IR.expr(o,"and i1 %v$, %v#",enough,ready);
+        IR.fmt(o,"  br i1 %v$, label %four#, label %b~\nfour#:\n",ok,head,head+8192);
+        let counter=f.code[head].x;
+        let induction=IR.expr(o,"load i64, ptr %l$",counter);
+        let s:LanesState={stack:arrayFill(257,-1),locals:arrayFill(f.locals.length,-1),bases:bases,induction:induction};
+        let origin=this.broadcast(o,IR.expr(o,"trunc i64 %v$ to i32",induction));
+        s.locals[counter]=IR.expr(o,"add <4 x i32> %v$, <i32 0, i32 1, i32 2, i32 3>",origin);
+        for(i in 4..bases.length-5){this.emitOp(o,f,s,head,i);}
+        let next=IR.expr(o,"add nuw nsw i64 %v$, 4",induction);
+        IR.fmt(o,"  store i64 %v$, ptr %l#\n",next,counter);
+        let remaining=IR.expr(o,"sub i64 %v$, %v#",limit,next);
+        let more=IR.expr(o,"icmp ugt i64 %v$, 4",remaining);
+        IR.fmt(o,"  br i1 %v$, label %four#, label %b~\n",more,head,head+8192);
+    }
+}
+export {Lanes}

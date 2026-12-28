@@ -1,7 +1,95 @@
 import {W, Bytes} from "./bytes.pg";
 
 component Aggregate {
+    function current(w:W,ptr:int):void {
+        Bytes.arg(w,34,ptr);Bytes.val(w,12);w.out.push(72);
+        Bytes.arg(w,4,64);w.out.push(0);w.out.push(11);
+        Bytes.get(w,ptr);Bytes.val(w,12);w.out.push(107);
+        Bytes.transfer(w,1,false,0);Bytes.transfer(w,1,false,0);
+    }
+    // Emit the common no-growth case inline. Re-resolve the view after
+    // evaluating the value, which may resize the same array via an alias.
+    function append(w:W,width:int):void {
+        let base=w.local;let ptr=base+1;let n=base+2;
+        this.current(w,base);
+        Bytes.arg(w,34,ptr);Bytes.transfer(w,1,false,0);Bytes.arg(w,34,n);
+        Bytes.get(w,ptr);Bytes.val(w,4);w.out.push(107);Bytes.transfer(w,1,false,0);
+        w.out.push(73);
+        Bytes.get(w,n);Bytes.val(w,(268435456-16)/width);w.out.push(73);w.out.push(113);
+        Bytes.arg(w,4,127);
+        Bytes.get(w,ptr);Bytes.get(w,n);Bytes.val(w,1);w.out.push(106);Bytes.transfer(w,1,true,0);
+        Bytes.get(w,ptr);Bytes.val(w,4);w.out.push(106);
+        Bytes.get(w,n);Bytes.val(w,width);w.out.push(108);w.out.push(106);
+        w.out.push(5);
+        Bytes.get(w,base);Bytes.val(w,width);Bytes.sys(w,16);
+        w.out.push(11);
+    }
+    // Pop never moves elements. Keep the value in the old final slot
+    // and return its address, exactly as the checked remove helper does.
+    function pop(w:W,width:int):void {
+        let ptr=w.local;let n=ptr+1;
+        if(w.view<0){
+            this.current(w,ptr);
+            Bytes.arg(w,34,ptr);Bytes.transfer(w,1,false,0);Bytes.arg(w,34,n);
+        }else{
+            ptr=w.view;n=ptr+1;
+            this.length(w);
+        }
+        Bytes.val(w,0);w.out.push(76);
+        Bytes.arg(w,4,64);Bytes.val(w,1);Bytes.arg(w,36,2);w.out.push(0);w.out.push(11);
+        Bytes.get(w,ptr);Bytes.get(w,n);Bytes.val(w,1);w.out.push(107);Bytes.arg(w,34,n);
+        Bytes.transfer(w,1,true,0);
+        Bytes.get(w,ptr);Bytes.val(w,4);w.out.push(106);
+        Bytes.get(w,n);Bytes.val(w,width);w.out.push(108);w.out.push(106);
+    }
+    function resolve(w:W,ptr:int):void {
+        Bytes.get(w,ptr);this.current(w,ptr);
+        Bytes.arg(w,34,w.view);Bytes.transfer(w,1,false,0);Bytes.set(w,w.view+1);
+    }
+    // Keep the compact runtime calls outside loops. Role 1 is the
+    // break target emitted by Write.loopStart.
+    function hot(w:W):bool {
+        if(w.c.profile==2){return false;}
+        let i=0;
+        while(i<w.roles.length){
+            if(w.roles[i]==1){return true;}
+            i=i+1;
+        }
+        return false;
+    }
+    function length(w:W):void {
+        if(w.view<0){
+            if(!this.hot(w)){Bytes.sys(w,12);return;}
+            this.current(w,w.local);Bytes.transfer(w,1,false,0);return;
+        }
+        Bytes.set(w,w.local);Bytes.get(w,w.view);w.out.push(69);
+        Bytes.arg(w,4,64);this.resolve(w,w.local);w.out.push(11);
+        Bytes.get(w,w.view+1);
+    }
+    function cached(w:W,element:int):void {
+        let idx=w.local;let ptr=idx+1;
+        if(w.direct){
+            w.out.push(26);w.out.push(26);
+            Bytes.get(w,w.view);Bytes.get(w,w.root);
+            let low=this.low(w);
+            if(low!=0){Bytes.val(w,low);w.out.push(106);}
+            Bytes.val(w,Bytes.width(element));w.out.push(108);w.out.push(106);
+            return;
+        }
+        Bytes.set(w,idx);Bytes.set(w,ptr);
+        this.checkCached(w,idx,ptr);
+        Bytes.get(w,w.view);Bytes.val(w,4);w.out.push(106);
+        Bytes.get(w,idx);Bytes.val(w,Bytes.width(element));w.out.push(108);w.out.push(106);
+    }
+    function checkCached(w:W,idx:int,ptr:int):void {
+        Bytes.get(w,idx);Bytes.get(w,w.view+1);w.out.push(79);
+        Bytes.arg(w,4,64);
+        Bytes.get(w,ptr);this.current(w,ptr);Bytes.transfer(w,1,false,0);w.out.push(26);
+        Bytes.val(w,1);Bytes.arg(w,36,2);w.out.push(0);
+        w.out.push(11);
+    }
     function address(w:W,element:int):void {
+        if(w.view>=0){this.cached(w,element);return;}
         // Pure worker bodies have no scratch locals. Keep the runtime call there.
         if(w.c.profile==2){Bytes.val(w,Bytes.width(element));Bytes.sys(w,13);return;}
         // Inline Arrays.at. Resolve the shared cell on every access so an alias
@@ -9,22 +97,24 @@ component Aggregate {
         let idx=w.local;
         let ptr=idx+1;
         Bytes.set(w,idx);
-        Bytes.arg(w,34,ptr);Bytes.val(w,12);w.out.push(72);
-        Bytes.arg(w,4,64);w.out.push(0);w.out.push(11);
-        Bytes.get(w,ptr);Bytes.val(w,12);w.out.push(107);
-        Bytes.transfer(w,1,false,0);Bytes.transfer(w,1,false,0);Bytes.set(w,ptr);
+        this.current(w,ptr);Bytes.set(w,ptr);
         // Unsigned i >= length also rejects negative indices. Match Memory.bounds.
         Bytes.get(w,idx);Bytes.get(w,ptr);Bytes.transfer(w,1,false,0);w.out.push(79);
         Bytes.arg(w,4,64);Bytes.val(w,1);Bytes.arg(w,36,2);w.out.push(0);w.out.push(11);
         Bytes.get(w,ptr);Bytes.val(w,4);w.out.push(106);
         Bytes.get(w,idx);Bytes.val(w,Bytes.width(element));w.out.push(108);w.out.push(106);
     }
+    function low(w:W):int {
+        return w.lows[(w.view-w.local-8-w.c.methods[w.method].futureCount)/2];
+    }
     function access(w:W,element:int,store:bool):void {
         let tmp=Bytes.temp(w,element);
         if(store){Bytes.set(w,tmp);}
         this.address(w,element);
         if(store){Bytes.get(w,tmp);}
-        Bytes.transfer(w,element,store,0);
+        let offset=0;
+        if(w.direct && w.view>=0){offset=4+(w.shifts[w.pc]-this.low(w))*Bytes.width(element);}
+        Bytes.transfer(w,element,store,offset);
     }
     function literal(w:W,ty:int,n:int,record:bool):void {
         let width=Bytes.width(ty-1000);
@@ -80,10 +170,28 @@ component Aggregate {
         let tmp=Bytes.temp(w,element);
         if(store){Bytes.set(w,tmp);}
         if(op==0 || op==5){this.resize(w,element,op==0);return;}
-        Bytes.val(w,Bytes.width(element));
-        Bytes.sys(w,this.arrayMethod(op));
+        this.arrayAddress(w,op,Bytes.width(element));
         if(store){Bytes.get(w,tmp);}
         Bytes.transfer(w,element,store,0);
+    }
+    // The capacity guard proves this operation fits. Publish the new
+    // length on each step so an alias or a later fault sees every change.
+    function directStack(w:W,op:int,width:int):void {
+        let ptr=w.view;let n=ptr+1;
+        w.out.push(26);
+        Bytes.get(w,ptr);Bytes.get(w,n);Bytes.val(w,1);w.out.push(op==1?106:107);Bytes.arg(w,34,n);
+        Bytes.transfer(w,1,true,0);
+        Bytes.get(w,ptr);Bytes.get(w,n);Bytes.val(w,width);w.out.push(108);w.out.push(106);
+        let delta=op==2?4:4-width;
+        if(delta!=0){Bytes.val(w,delta);w.out.push(106);}
+    }
+    function arrayAddress(w:W,op:int,width:int):void {
+        if(w.view>=0 && w.direct){this.directStack(w,op,width);return;}
+        if(this.hot(w)){
+            if(op==1){this.append(w,width);return;}
+            if(op==2){this.pop(w,width);return;}
+        }
+        Bytes.val(w,width);Bytes.sys(w,this.arrayMethod(op));
     }
     function arrayMethod(op:int):int {
         if(op==1){return 16;}

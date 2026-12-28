@@ -1,4 +1,6 @@
+import {Timings} from "./timings.pg";
 import {Devices} from "../devices/cli.pg";
+import {JSON} from "../sys/json.pg";
 import {IO} from "../sys/io.pg";
 import {Arena} from "../sys/memory.pg";
 import {Out} from "../sys/writer.pg";
@@ -35,16 +37,32 @@ component Runner {
             throw "PGR5002: "+message;
         }
         let w=Out.make(16777216);
-        r.wire=262144;
+        r.wire=this.outputLimit(o,f.result);
         if(f.result!=3){Wire.write(w,r,f.result,value);}
         Runtime.commit(rt);
         for(line of r.logs){IO.out(line);}
         if(last && f.result!=3){Out.line(w,1);}
     }
+    function outputLimit(o:Options,result:int):int {
+        if(!o.compilerOutput){return 262144;}
+        if(result!=1001){throw "--compiler-output requires int[]";}
+        return JSON.compilerValues();
+    }
     function execute(o:Options):int {
         let context=Devices.open(o.sqlite,o.files,o.stdio);
         try{return this.withDevice(o,Devices.service(),context);}
         finally{Devices.close(context);}
+    }
+    function repeat(o:Options,rt:Session,id:int,ns:long):void {
+        let samples=Timings.create(o.stats?o.repeat:0);
+        let mark=Arena.mark();
+        for(i in 0..o.repeat){
+            this.invoke(o,rt,id,i==o.repeat-1);
+            if(o.stats){Timings.record(samples,rt.tier,rt.execNs);}
+            Arena.release(mark);
+        }
+        if(o.profile!=""){ProfileReport.write(rt,id);}
+        if(o.stats){Report.stats(rt,id,ns,samples);}
     }
     function withDevice(o:Options,service:long,context:long):int {
         let start=IO.nanos();
@@ -57,13 +75,7 @@ component Runner {
             let id=Model.resolve(p,o.name);
             if(o.profile!=""){ProfileReport.open(rt.r,o.profile,o.functionsOnly==false);}
             if(o.debugMap!=""){ProfileReport.load(p,o.debugMap,true);Trace.open(rt.r,o.stepMode,o.debugMap);}
-            let mark=Arena.mark();
-            for(i in 0..o.repeat){
-                this.invoke(o,rt,id,i==o.repeat-1);
-                Arena.release(mark);
-            }
-            if(o.profile!=""){ProfileReport.write(rt,id);}
-            if(o.stats){Report.stats(rt,id,ns);}
+            this.repeat(o,rt,id,ns);
             if(o.graph){Reactivity.show(rt);}
             return rt.r.status==0?0:1;
         }finally{Runtime.close(rt);}

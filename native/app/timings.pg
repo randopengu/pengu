@@ -1,0 +1,67 @@
+import {Out,Writer} from "../sys/writer.pg";
+
+// Allocate before the invocation mark. Recording must not leave any pointer
+// into the arena that the runner releases after each invocation.
+struct Samples { values:long[], n:int }
+struct TimingBatch { vm:Samples, llvm:Samples, osr:Samples }
+component Timings {
+    function series(size:int):Samples {
+        let s:Samples={values:arrayFill(size,0),n:0};
+        return s;
+    }
+    function create(size:int):TimingBatch {
+        let b:TimingBatch={vm:this.series(size),llvm:this.series(size),osr:this.series(size)};
+        return b;
+    }
+    function record(b:TimingBatch,tier:string,ns:long):void {
+        let s=b.vm;
+        if(tier=="llvm"){s=b.llvm;}
+        if(tier=="osr"){s=b.osr;}
+        s.values[s.n]=ns;s.n++;
+    }
+    function swap(a:long[],x:int,y:int):void {
+        let v=a[x];a[x]=a[y];a[y]=v;
+    }
+    function down(a:long[],start:int,n:int):void {
+        let i=start;
+        while(2*i+1<n){
+            let child=2*i+1;
+            if(child+1<n && a[child+1]>a[child]){child++;}
+            if(a[child]<=a[i]){return;}
+            this.swap(a,i,child);
+            i=child;
+        }
+    }
+    function sort(a:long[],count:int):void {
+        let n=count;
+        let i=n/2;
+        while(i>0){i--;this.down(a,i,n);}
+        while(n>1){n--;this.swap(a,0,n);this.down(a,0,n);}
+    }
+    function median(s:Samples):long {
+        let low=s.values[(s.n-1)/2];
+        let high=s.values[s.n/2];
+        return low+(high-low)/2;
+    }
+    function p95(s:Samples):long {return s.values[(95*s.n+99)/100-1];}
+    function write(w:Writer,s:Samples):void {
+        Out.raw(w,"{\"calls\":");Out.number(w,s.n);
+        Out.raw(w,",\"first_ns\":");Out.number(w,s.values[0]);
+        Out.raw(w,",\"last_ns\":");Out.number(w,s.values[s.n-1]);
+        this.sort(s.values,s.n);
+        Out.raw(w,",\"min_ns\":");Out.number(w,s.values[0]);
+        Out.raw(w,",\"median_ns\":");Out.number(w,this.median(s));
+        Out.raw(w,",\"p95_ns\":");Out.number(w,this.p95(s));
+        Out.raw(w,",\"max_ns\":");Out.number(w,s.values[s.n-1]);
+        Out.byte(w,125);
+    }
+    function report(w:Writer,b:TimingBatch):void {
+        Out.raw(w,",\"timings\":{");
+        let entries=0;
+        if(b.vm.n>0){Out.key(w,"vm");this.write(w,b.vm);entries++;}
+        if(b.llvm.n>0){Out.comma(w,entries);Out.key(w,"llvm");this.write(w,b.llvm);entries++;}
+        if(b.osr.n>0){Out.comma(w,entries);Out.key(w,"osr");this.write(w,b.osr);}
+        Out.byte(w,125);
+    }
+}
+export {Samples,TimingBatch,Timings}

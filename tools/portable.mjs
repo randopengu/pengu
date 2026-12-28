@@ -2,9 +2,29 @@
 // SDK bootstrap. Command selection and option parsing run in Pengu.
 import {resolve} from 'node:path';
 import {nodeProgram,main} from '../platform/node/host.mjs';
-import {sdk,installed,compileFile} from '../platform/node/project.mjs';
+import {readFileSync} from 'node:fs';
+import {createHash} from 'node:crypto';
+import {inside,sdk,installed,compileFile} from '../platform/node/project.mjs';
 import {ProgramExit} from '../platform/node/system.mjs';
 import {loadPenguModule} from '../platform/web/loader.mjs';
+
+// An unbuilt SDK, an edited dependency or a partial rebuild uses the source.
+function launcher(){
+  const source=resolve(sdk,'platform/node/cli.pg');
+  try{
+    const meta=JSON.parse(readFileSync(resolve(sdk,'bin/pengu-launch.json'),'utf8'));
+    const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
+    if(!meta.inputs['platform/node/cli.pg']||!meta.inputs['bin/pengu-compiler.wasm'])return source;
+    for(const [name,expected] of Object.entries(meta.inputs)){
+      if(hash(readFileSync(inside(sdk,name)))!==expected)return source;
+    }
+    const bytes=readFileSync(resolve(sdk,'bin/pengu-launch.wasm'));
+    if(hash(bytes)===meta.image)return new WebAssembly.Module(bytes);
+  }catch(error){
+    if(process.env.PENGU_TRACE&&error.code!=='ENOENT')console.error('Pengu CLI cache: '+error.message);
+  }
+  return source;
+}
 
 async function request(path,args){
   const cli=await nodeProgram(path,{code:sdk,args});
@@ -29,7 +49,7 @@ async function execute(task){
   }finally{app.close();}
 }
 try{
-  let task=await request(resolve(sdk,'platform/node/cli.pg'),process.argv.slice(2));
+  let task=await request(launcher(),process.argv.slice(2));
   if(task?.kind==='delegate')task=await request(task.path,task.args);
   await execute(task);
 }catch(error){

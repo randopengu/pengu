@@ -1,0 +1,47 @@
+import {Op} from "../image/model.pg";
+import {Run} from "./state.pg";
+import {Arrays} from "./arrays.pg";
+
+// Layouts lower an indexed field to a logical index check followed by
+// index * recordSize + fieldOffset. The backing store may still be short.
+component Indexed {
+    function constant(q:Op):bool {return q.tag==1 || (q.tag==30 && q.x==1);}
+    function math(q:Op,op:int):bool {return q.tag==15 && q.y==1 && q.x==op;}
+    function span(code:Op[],pc:int):int {
+        if(pc+8>=code.length || code[pc+3].tag!=34){return 0;}
+        if(code[pc].tag!=3 || code[pc+1].tag!=3){return 0;}
+        if(!this.constant(code[pc+2]) || !this.constant(code[pc+4]) || !this.constant(code[pc+6])){return 0;}
+        if(!this.math(code[pc+5],42) || !this.math(code[pc+7],43)){return 0;}
+        return this.end(code,pc);
+    }
+    function end(code:Op[],pc:int):int {
+        let n=9;
+        let next=code[pc+8];
+        if(next.tag!=8){
+            if(next.tag!=3 && !this.constant(next)){return 0;}
+            if(pc+9>=code.length || code[pc+9].tag!=9){return 0;}
+            n=10;
+        }
+        for(j in 1..n){if(code[pc+j].block || code[pc+j].sp<0){return 0;}}
+        return n;
+    }
+    function apply(r:Run,code:Op[],pc:int,base:int,q:Op):int {
+        let index=r.cells[base+code[pc+1].x];
+        let length=code[pc+2].bits;
+        if(index>=length || length>2147483647){
+            r.status=5;r.fuel-=4;return pc+4;
+        }
+        let stride=bridgeNarrow(code[pc+4].bits);
+        let offset=bridgeNarrow(code[pc+6].bits);
+        let slot=bridgeZeroExtend(bridgeNarrow(index)*stride+offset);
+        let h=r.cells[base+q.x];
+        r.fuel-=q.span;
+        if(q.span==9){r.cells[base+256+q.sp]=Arrays.get(r,h,slot);}
+        else{
+            let v=code[pc+8];
+            Arrays.set(r,h,slot,v.tag==3?r.cells[base+v.x]:v.bits);
+        }
+        return pc+q.span;
+    }
+}
+export {Indexed}

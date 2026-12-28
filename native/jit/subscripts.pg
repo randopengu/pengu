@@ -1,0 +1,82 @@
+import {Func,Op,Ty} from "../image/model.pg";
+
+// A bound describes either counter + invariant local + fixed shift, or
+// an unsigned interval [0, mask]. Every other expression is unknown.
+// All fields are immutable after construction. Slots are local indices.
+struct Bound { known:bool, term:int, shift:int, mask:int }
+struct Origins {
+    arrays:int[], stack:Bound[], locals:Bound[], writes:int[], unknown:Bound,
+    counter:int, copy:int
+}
+component Subscripts {
+    function bound(term:int,shift:int,mask:int):Bound {
+        let b:Bound={known:true,term:term,shift:shift,mask:mask};return b;
+    }
+    function reset(s:Origins):void {
+        for(i in 0..s.locals.length){s.locals[i]=s.unknown;}
+        for(i in 0..s.stack.length){s.stack[i]=s.unknown;s.arrays[i]= -1;}
+        s.locals[s.counter]=this.bound(-1,0,-1);
+        if(s.copy>=0){s.locals[s.copy]=s.locals[s.counter];}
+    }
+    function start(f:Func,head:int,first:int,end:int):Origins {
+        let b:Bound={known:false,term:-1,shift:0,mask:-1};
+        let n=f.locals.length;
+        let s:Origins={arrays:arrayFill(257,-1),stack:arrayFill(257,b),locals:arrayFill(n,b),
+            writes:arrayFill(n,0),unknown:b,counter:f.code[head].x,copy:-1};
+        for(i in first..end-5){
+            let q=f.code[i];if(q.tag==4){s.writes[q.x]++;}
+        }
+        this.reset(s);
+        return s;
+    }
+    function addTerm(f:Func,i:int,s:Origins,slot:int):Bound {
+        let prev=f.code[i-1];
+        if(prev.tag!=3 || f.code[i].x!=43){return s.unknown;}
+        let lhs=s.stack[slot];let rhs=s.stack[slot+1];
+        if(lhs.known && s.writes[prev.x]==0 && prev.x!=s.counter){
+            return this.withTerm(s,lhs,prev.x);
+        }
+        let a=f.code[i-2];
+        if(a.tag!=3 || !rhs.known || a.x==s.counter || s.writes[a.x]!=0){return s.unknown;}
+        return this.withTerm(s,rhs,a.x);
+    }
+    function withTerm(s:Origins,b:Bound,term:int):Bound {
+        if(b.term>=0 || b.mask>=0){return s.unknown;}
+        return this.bound(term,b.shift,-1);
+    }
+    function combine(f:Func,i:int,s:Origins,dst:int):Bound {
+        let q=f.code[i];let prev=f.code[i-1];
+        if(q.tag!=15 || q.y!=1 || q.block || prev.block){return s.unknown;}
+        if(prev.tag!=1 && prev.tag!=30){return this.addTerm(f,i,s,dst);}
+        return this.immediate(q,prev,s,dst);
+    }
+    function immediate(q:Op,prev:Op,s:Origins,dst:int):Bound {
+        if(prev.bits<0 || prev.bits>2147483647){return s.unknown;}
+        let n=bridgeNarrow(prev.bits);
+        if(q.x==38){return this.bound(-1,0,n);}
+        if(q.x!=43 && q.x!=45){return s.unknown;}
+        return this.shifted(s,s.stack[dst],q.x==43?n:-n);
+    }
+    function shifted(s:Origins,b:Bound,shift:int):Bound {
+        if(!b.known || b.mask>=0 || b.shift!=0){return s.unknown;}
+        return this.bound(b.term,shift,-1);
+    }
+    function track(f:Func,i:int,first:int,s:Origins):bool {
+        let q=f.code[i];let dst=q.sp-q.arity;
+        let base= -1;let index=s.unknown;
+        if(q.tag==3){
+            if(Ty.vector(f.locals[q.x])){base=q.x;}
+            index=s.locals[q.x];
+        }else if(q.tag==4){
+            if(Ty.vector(f.locals[q.x])){return false;}
+            s.locals[q.x]=s.stack[dst];
+            if(i==first+1 && s.writes[q.x]==1){
+                let a=f.code[first];
+                if(a.tag==3 && a.x==s.counter){s.copy=q.x;}
+            }
+        }else{index=this.combine(f,i,s,dst);}
+        s.arrays[dst]=base;s.stack[dst]=index;
+        return true;
+    }
+}
+export {Subscripts,Bound,Origins}

@@ -1,0 +1,34 @@
+import {Assert,TestRunner} from "packages/test";
+import {ArrayLanes} from "./programs/array-lanes.pg";
+
+component LaneChecks {
+    function main():void {
+        let suite=TestRunner.suite("Contiguous integer array loops");
+        TestRunner.test(suite,"masked shifts, updates and scalar tail",()=>{
+            let actual=ArrayLanes.map(14,-2);
+            Assert.equal(actual[0],1073741830);
+            Assert.equal(actual[7],-2147483639);
+            Assert.equal(actual[13],7);
+            Assert.equal(actual[14],1);
+        });
+        TestRunner.test(suite,"adjacent reads with separate or shared storage",()=>{
+            let independent=ArrayLanes.combine(11,false);
+            let shared=ArrayLanes.combine(11,true);
+            Assert.equal(independent[10],6);
+            Assert.equal(shared[10],42);
+            Assert.equal(shared[11],2);
+        });
+        TestRunner.test(suite,"mutable state and multiple output arrays",()=>{
+            let recurrence=ArrayLanes.carried(7);
+            let fields=ArrayLanes.outputs(21,1);
+            Assert.equal(recurrence[6],908);
+            Assert.equal(recurrence[7],5);
+            Assert.equal(fields[1],7);
+            Assert.equal(fields[2],20);
+            Assert.equal(fields[21],20);
+            Assert.equal(fields[22],7);
+        });
+        TestRunner.finish(suite);
+    }
+}
+export {LaneChecks}

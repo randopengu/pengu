@@ -1,3 +1,4 @@
+import {TimingBatch,Timings} from "./timings.pg";
 import {Run} from "../vm/state.pg";
 import {Session} from "../vm/runtime.pg";
 import {OSR} from "../vm/osr.pg";
@@ -78,11 +79,12 @@ component Report {
         for(i in 0..keys.length){this.number(w,keys[i],c.workers[i]);}
         Out.byte(w,125);
     }
-    function stats(rt:Session,id:int,ns:long):void {
+    function stats(rt:Session,id:int,ns:long,samples:TimingBatch):void {
         let w=Out.make(524288);
         Out.raw(w,"{\"frontend\":\"image\",\"frontend_ns\":");Out.number(w,ns);
         Out.raw(w,",\"last_execution_tier\":");Out.text(w,rt.tier);
         this.number(w,"fuel_left",rt.r.fuel);this.number(w,"exec_ns",rt.execNs);
+        Timings.report(w,samples);
         Out.raw(w,",\"status\":");this.status(w,rt,id);
         Out.raw(w,",\"runtime\":");this.runtime(w,rt);Out.byte(w,125);
         Out.line(w,2);

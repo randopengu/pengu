@@ -1,0 +1,86 @@
+import {Func,Op} from "../image/model.pg";
+import {IR} from "../llvm/ir.pg";
+import {Counted} from "./counted.pg";
+import {Frame,Context} from "./frame.pg";
+import {Ranges} from "./ranges.pg";
+import {Value} from "./value.pg";
+
+// while (a.length > 0) with one unconditional pop, no other memory
+// access and no exits. The array length itself is the induction variable.
+component Drain {
+    function bounds(f:Func,head:int):int {
+        let code=f.code;
+        if(head+8>=code.length || code[head].sp!=0){return 0;}
+        if(code[head].tag!=3 || code[head+1].tag!=7){return 0;}
+        let zero=code[head+2];let test=code[head+4];
+        if((zero.tag!=1 && zero.tag!=30) || zero.bits!=0){return 0;}
+        if(!Counted.binary(code[head+3],62) || test.tag!=19){return 0;}
+        return test.x;
+    }
+    function body(f:Func,head:int,end:int):bool {
+        let slot=f.code[head].x;
+        let found=false;
+        for(i in head+5..end-1){
+            let q=f.code[i];
+            if(q.sp<0 || q.block){return false;}
+            if(q.tag==4 && q.x==slot){return false;}
+            if(q.tag==6){
+                if(found || !this.pop(q,f.code[i-1],slot)){return false;}
+                found=true;
+            }else if(!Ranges.infallible(q)){return false;}
+        }
+        return found;
+    }
+    function pop(q:Op,prev:Op,slot:int):bool {
+        return q.y==2 && prev.tag==3 && prev.x==slot;
+    }
+    function proof(c:Context,head:int,end:int):bool {
+        if(end<=head+7 || end>=c.f.code.length){return false;}
+        if(c.osr>head && c.osr<end){return false;}
+        if(!Counted.back(c.f.code[end-1],head)){return false;}
+        for(i in 0..c.f.code.length){
+            let q=c.f.code[i];
+            if(q.sp>=0 && !Counted.edge(i,Counted.target(q),head,end)){return false;}
+        }
+        return this.body(c.f,head,end);
+    }
+    function emit(c:Context,head:int,end:int,data:int,next:int):void {
+        for(pc in head+5..end-1){
+            let q=c.f.code[pc];
+            c.pc=pc;c.slot=q.sp-q.arity;
+            if(q.tag==6){
+                let ptr=IR.expr(c.o,"getelementptr i64, ptr %v$, i64 %v#",data,next);
+                Frame.put(c,IR.expr(c.o,"load i64, ptr %v$",ptr));
+            }else if(q.tag!=20){Value.emit(c,q);}
+        }
+    }
+    function start(c:Context,head:int):void {
+        let end=this.bounds(c.f,head);
+        if(!this.proof(c,head,end)){return;}
+        let o=c.o;
+        let h=IR.expr(o,"load i64, ptr %l$",c.f.code[head].x);
+        let view=IR.expr(o,"call %View @storage(ptr %r, ptr %data, i64 %v$)",h);
+        let len=IR.expr(o,"extractvalue %View %v$, 0",view);
+        let start=IR.expr(o,"extractvalue %View %v$, 1",view);
+        let n=IR.expr(o,"extractvalue %View %v$, 2",view);
+        let nonempty=IR.expr(o,"icmp ugt i64 %v$, 0",n);
+        let work=IR.expr(o,"mul i64 %v$, #",n,end-head);
+        let cost=IR.expr(o,"add i64 %v$, 5",work);
+        let fuel=IR.expr(o,"load i64, ptr %fuel");
+        let enough=IR.expr(o,"icmp uge i64 %v$, %v#",fuel,cost);
+        let valid=IR.expr(o,"and i1 %v$, %v#",nonempty,enough);
+        IR.fmt(o,"  br i1 %v$, label %load#, label %normal#\nload#:\n",valid,head);
+        let data=IR.expr(o,"getelementptr i64, ptr %data, i64 %v$",start);
+        let left=IR.expr(o,"sub i64 %v$, %v#",fuel,cost);
+        IR.fmt(o,"  store i64 %v$, ptr %fuel\n  br label %drain#\ndrain#:\n",left,head);
+        let next=IR.id(o);
+        let count=IR.expr(o,"phi i64 [ %v$, %load# ], [ %v~, %drain# ]",n,head,next);
+        IR.fmt(o,"  %v$ = sub i64 %v#, 1\n",next,count);
+        this.emit(c,head,end,data,next);
+        let done=IR.expr(o,"icmp eq i64 %v$, 0",next);
+        IR.fmt(o,"  br i1 %v$, label %drained#, label %drain#\ndrained#:\n",done,head);
+        IR.fmt(o,"  store i64 0, ptr %v$\n  br label %b#\nnormal~:\n",len,end,head);
+        c.pc=head;c.slot=0;
+    }
+}
+export {Drain}

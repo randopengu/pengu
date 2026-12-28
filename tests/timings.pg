@@ -1,0 +1,32 @@
+import {Json,IO} from "packages/node";
+import {Check} from "./check.pg";
+
+component TimeCheck {
+    function series(data:int,name:string,n:int):int {
+        let stats=Json.get(Json.get(data,"timings"),name);
+        Check.expect(Json.num(stats,"calls")==n,"tier count "+name);
+        let min=Json.num(stats,"min_ns");
+        let max=Json.num(stats,"max_ns");
+        let middle=Json.num(stats,"median_ns");
+        let high=Json.num(stats,"p95_ns");
+        Check.expect(0<=min && min<=middle && middle<=high && high<=max,"ordered samples");
+        let first=Json.num(stats,"first_ns");let last=Json.num(stats,"last_ns");
+        Check.expect(min<=first && first<=max && min<=last && last<=max,"endpoints");
+        return last;
+    }
+    function main():void {
+        let dir=Check.temp();
+        let args=["run",Check.example("array-loops.pg"),"drain","--args","[40,10,3]","--stats"];
+        let one=Check.call(dir,args.concat(["--vm"]));
+        let mixed=Check.call(dir,args.concat(["--repeat","9","--threshold","3","--osr-threshold","0"]));
+        Check.equal(Check.trim(mixed.stdout),"83","repeated result");
+        Check.equal(mixed.stdout,one.stdout,"stats output");
+        let a=Json.parse(one.stderr);let b=Json.parse(mixed.stderr);
+        Check.expect(this.series(a,"vm",1)==Json.num(a,"exec_ns"),"single execution");
+        this.series(b,"vm",2);
+        Check.expect(this.series(b,"llvm",7)==Json.num(b,"exec_ns"),"last execution");
+        Check.expect(Json.num(a,"fuel_left")==Json.num(b,"fuel_left"),"timings preserve fuel");
+        IO.print("Single and mixed-tier execution statistics passed.");
+    }
+}
+export {TimeCheck}

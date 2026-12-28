@@ -1,0 +1,103 @@
+import {W,Bytes} from "./bytes.pg";
+import {Numbers} from "./numbers.pg";
+
+// A dense loop may have several neighboring subscripts of the form
+// index + offset + constant, with one shared invariant offset. Summarize
+// the smallest and largest shifts per stable array view.
+struct Window {
+    active:bool, counter:int, limit:int, index:int, offset:int,
+    low:int[], high:int[], hits:int, constant:int
+}
+component Windows {
+    function group():int {return 4;}
+    function empty():Window {
+        let x:Window={active:false,counter:0,limit:0,index:0,offset:-1,
+            low:[0,0,0,0],high:[0,0,0,0],hits:0,constant:-1};
+        return x;
+    }
+    function plainHeader(w:W,cursor:int,pc:int,p:int,end:int):bool {
+        let marks=w.c.marks;
+        if(cursor+7>=marks.length || marks[cursor+4]!=w.method){return false;}
+        if(marks[cursor+1]!=pc+3 || marks[cursor+2]!=13 || marks[cursor+3]!=1){return false;}
+        if(marks[cursor+5]!=pc+4 || marks[cursor+6]!=2 || marks[cursor+7]!=2){return false;}
+        return w.c.code[p+8]==end+1;
+    }
+    function starts(a:int[],p:int):bool {
+        if(a[p]!=3 || a[p+2]!=3 || a[p+4]!=15){return false;}
+        if(a[p+5]!=60 || a[p+6]!=1 || a[p+7]!=19){return false;}
+        return a[p+9]==3 && a[p+10]==a[p+1] && a[p+11]==4;
+    }
+    function ends(a:int[],p:int,counter:int):bool {
+        if(a[p]!=3 || a[p+1]!=counter || a[p+2]!=1 || a[p+3]!=1){return false;}
+        if(a[p+4]!=15 || a[p+5]!=43 || a[p+6]!=1){return false;}
+        return a[p+7]==4 && a[p+8]==counter;
+    }
+    function shifted(a:int[],p:int):bool {
+        if(a[p]!=3 || a[p+2]!=3){return false;}
+        return a[p+4]==15 && a[p+5]==43 && a[p+6]==1 && a[p+7]==4;
+    }
+    function alias(x:Window,a:int[],p:int,dirty:int[]):void {
+        if(!this.shifted(a,p)){return;}
+        let term=a[p+1];let item=a[p+3];
+        if(term==x.index){item=term;term=a[p+3];}
+        if(item!=x.index || dirty[term]!=0){return;}
+        let slot=a[p+8];
+        if(dirty[slot]!=1){return;}
+        x.index=slot;x.offset=term;
+    }
+    function begin(x:Window,w:W,p:int,tail:int,dirty:int[]):void {
+        let a=w.c.code;
+        if(!this.starts(a,p) || !this.ends(a,tail,a[p+1])){return;}
+        x.counter=a[p+1];x.limit=a[p+3];x.index=a[p+12];
+        if(dirty[x.counter]!=1 || dirty[x.limit]!=0 || dirty[x.index]!=1){return;}
+        x.active=true;
+        if(p+22<=tail){this.alias(x,a,p+13,dirty);}
+    }
+    function note(x:Window,i:int,slot:int,shift:int):void {
+        if(!x.active){return;}
+        if(slot!=x.index){x.active=false;return;}
+        if(shift<x.low[i]){x.low[i]=shift;}
+        if(shift>x.high[i]){x.high[i]=shift;}
+        x.hits=x.hits+1;
+    }
+    function literal(w:W,p:int):int {
+        let a=w.c.code;
+        if(a[p]==1){return a[p+1];}
+        if(a[p]!=30 || a[p+1]!=1 || a[p+2]>5){return -1;}
+        return bridgeNarrow(Numbers.integer(w,p+3,a[p+2]));
+    }
+    function guard(x:Window,w:W,slots:int):void {
+        // Leave all checks on the original path. On the fast path the
+        // largest dynamic index is at most INT_MAX. A positive shift of
+        // at most 65535 cannot wrap the unsigned upper-bound comparison.
+        let lo=w.local;let hi=lo+1;
+        Bytes.get(w,x.counter);Bytes.val(w,0);w.out.push(78);
+        Bytes.get(w,x.limit);Bytes.get(w,x.counter);w.out.push(74);w.out.push(113);
+        Bytes.get(w,x.limit);Bytes.get(w,x.counter);w.out.push(107);
+        Bytes.val(w,this.group());w.out.push(79);w.out.push(113);
+        // Unsigned <= also rejects a negative invariant offset, even
+        // when the last subscript alone would fit. Keep checked execution.
+        if(x.offset>=0){
+            Bytes.get(w,x.offset);Bytes.val(w,2147483647);Bytes.get(w,x.limit);
+            w.out.push(107);w.out.push(77);w.out.push(113);
+        }
+        this.value(w,x.counter,x.offset);Bytes.set(w,lo);
+        this.value(w,x.limit,x.offset);Bytes.set(w,hi);
+        let i=0;
+        while(i<slots){
+            if(x.low[i]<0){
+                Bytes.get(w,lo);Bytes.val(w,-x.low[i]);w.out.push(79);w.out.push(113);
+            }
+            Bytes.get(w,hi);
+            if(x.high[i]>0){Bytes.val(w,x.high[i]);w.out.push(106);}
+            Bytes.get(w,w.local+9+w.c.methods[w.method].futureCount+2*i);
+            w.out.push(77);w.out.push(113);
+            i=i+1;
+        }
+    }
+    function value(w:W,slot:int,offset:int):void {
+        Bytes.get(w,slot);
+        if(offset>=0){Bytes.get(w,offset);w.out.push(106);}
+    }
+}
+export {Windows,Window}

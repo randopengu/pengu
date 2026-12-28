@@ -1,0 +1,40 @@
+component ArrayLanes {
+    function map(n:int,shift:int):int[] {
+        let a=arrayFill(40,1);
+        for(i in 0..n){
+            let x=(i-5)*17;
+            a[i]=(x<<shift)^(x>>(i-3));
+            a[i]+=7;
+        }
+        return a;
+    }
+    function combine(n:int,same:bool):int[] {
+        let x:int[]=[];x.resize(32,2);
+        let y=arrayFill(32,1);
+        if(same){y=x;}
+        for(i in 1..n){
+            y[i]=x[i-1]+x[i]+x[i+1];
+        }
+        return y;
+    }
+    function carried(n:int):int[] {
+        let a=arrayFill(32,5);
+        let value=1;
+        for(i in 0..n){a[i]=value;value=value*3+i;}
+        return a;
+    }
+    function outputs(n:int,k:int):int[] {
+        let a=arrayFill(40,3);
+        let b=arrayFill(40,5);
+        let c=arrayFill(40,7);
+        for(i in 1..n){
+            let pos=i+k;
+            let diff=b[pos]-c[pos];
+            a[pos]= -diff;
+            b[pos]=(a[pos]*2+diff)&255;
+            c[pos]=(a[pos]+b[pos])|16;
+        }
+        return c;
+    }
+}
+export {ArrayLanes}
