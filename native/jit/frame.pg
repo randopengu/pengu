@@ -1,8 +1,9 @@
+import {LoopViews} from "./views.pg";
 import {Counted} from "./counted.pg";
 import {IR,Sink} from "../llvm/ir.pg";
 import {Program,Func,Op} from "../image/model.pg";
 struct Context { points:int[],p:Program,f:Func,id:int,pc:int,o:Sink,slot:int,live:bool,
-    osr:int,fastEnd:int,induction:int,direct:int[],shareExits:bool,loopStart:int,loopEnd:int }
+    osr:int,fastEnd:int,induction:int,direct:int[],shareExits:bool,loopStart:int,loopEnd:int,views:int[] }
 // Multi-span methods in large graphs can share failure exits. The entry
 // allocas become SSA values in LLVM. Only the failing edge consumes the
 // PC and status, preserving fuel and the original fault location.
@@ -134,6 +135,9 @@ component Frame {
         IR.text(o,"  br i1 %over, label %deep, label %start\ndeep:\n");
         IR.text(o,"  store i64 6, ptr %status\n  ret i64 0\nstart:\n");
     }
+    function prepareViews(c:Context,profile:bool,localSlots:bool):void {
+        if(!profile && c.osr==0 && localSlots){c.views=LoopViews.resolve(c.o,c.f);}
+    }
     function start(c:Context,profile:bool,keepCalls:bool):void {
         let o=c.o;
         let hint=keepCalls?" noinline":"";
@@ -148,6 +152,7 @@ component Frame {
         if(localSlots){IR.text(o,"  %slots = alloca [512 x i64], align 8\n");}
         if(!profile){this.depth(o);}
         this.slots(c,localSlots);
+        this.prepareViews(c,profile,localSlots);
         if(c.f.derived && c.f.params==0){this.memo(c);}
         if(c.osr>0){IR.fmt(o,"  br i1 %resume, label %b$, label %b0\n",c.osr);}
         else{IR.text(o,"  br label %b0\n");}

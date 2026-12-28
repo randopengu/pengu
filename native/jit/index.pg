@@ -63,14 +63,18 @@ component IndexIR {
         IR.text(o,"bad:\n");
         IR.text(o,"  ret i64 0\n");
         IR.text(o,"}\n");
-        IR.text(o,"define internal i64 @array_size(i64 %run, ptr %data, i64 %h) alwaysinline {\n");
-        IR.text(o,"  %r = inttoptr i64 %run to ptr\n");
-        IR.text(o,"  %v = call %View @storage(ptr %r, ptr %data, i64 %h)\n");
+        // A cached descriptor and an ordinary length read must take the
+        // same slow path. Emit this call only at the original instruction.
+        IR.text(o,"define internal i64 @view_size(i64 %run, i64 %h, %View %v) alwaysinline {\n");
         IR.text(o,"  %len = extractvalue %View %v, 0\n");
         IR.text(o,"  %ok = icmp ne ptr %len, null\n");
         IR.text(o,"  br i1 %ok, label %done, label %slow\ndone:\n");
         IR.text(o,"  %n = extractvalue %View %v, 2\n  ret i64 %n\nslow:\n");
         IR.text(o,"  %fallback = call i64 @pg_length(i64 %run, i64 %h)\n  ret i64 %fallback\n}\n");
+        IR.text(o,"define internal i64 @array_size(i64 %run, ptr %data, i64 %h) alwaysinline {\n");
+        IR.text(o,"  %r = inttoptr i64 %run to ptr\n");
+        IR.text(o,"  %v = call %View @storage(ptr %r, ptr %data, i64 %h)\n");
+        IR.text(o,"  %n = call i64 @view_size(i64 %run, i64 %h, %View %v)\n  ret i64 %n\n}\n");
         this.ends(o);
     }
     // Arrays.increase spends one extra fuel unit for a push without
@@ -128,6 +132,25 @@ component IndexIR {
             if(q.x<c.loopStart){c.loopStart=q.x;}
             c.loopEnd=pc;
         }
+    }
+    function cached(c:Context):int {
+        return c.views.length==0?0:c.views[c.pc];
+    }
+    function length(c:Context,h:int):int {
+        let view=this.cached(c);
+        if(view!=0){return IR.expr(c.o,"call i64 @view_size(i64 %run, i64 %v$, %View %v#)",h,view);}
+        return IR.expr(c.o,"call i64 @array_size(i64 %run, ptr %data, i64 %v$)",h);
+    }
+    function pointer(c:Context,h:int,index:int):int {
+        let view=this.cached(c);
+        if(view==0){return IR.expr(c.o,"inttoptr i64 %v$ to ptr",this.address(c,h,index));}
+        // An invalid handle produces an empty view. Keep both the charge
+        // and the failure on the actual read, even on a conditional path.
+        let n=IR.expr(c.o,"extractvalue %View %v$, 2",view);
+        Frame.guard(c,IR.expr(c.o,"icmp uge i64 %v$, %v#",index,n),5);
+        let base=IR.expr(c.o,"extractvalue %View %v$, 1",view);
+        let cell=IR.expr(c.o,"add i64 %v$, %v#",base,index);
+        return IR.expr(c.o,"getelementptr i64, ptr %data, i64 %v$",cell);
     }
     function address(c:Context,h:int,index:int):int {
         let hint=c.pc<c.loopStart || c.pc>c.loopEnd?" noinline":"";

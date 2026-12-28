@@ -194,6 +194,27 @@ branches. A conditional read can still be skipped. Resizing or writing
 through an alias prevents this optimization. [Tests](../native/tests/gather.pg)
 cover invalid and nested indices and interruptions at each fuel boundary.
 
+Some searches and parsers advance by a value from the input, so the
+iteration count is unknown. In a read-only function, the JIT can resolve
+an array parameter's backing store and length once and reuse that view
+inside the loop. For example, this loop ends at the first zero.
+
+```pengu
+function prefix(data:int[]):int {
+    let i=0;
+    while(i<data.length && data[i]!=0){i++;}
+    return i;
+}
+```
+
+The function must have a private frame and leave its parameters unchanged.
+Calls, writes to shared storage, array growth and ambiguous receivers
+prevent reuse. Existing counted-loop plans take precedence. Each read
+still checks its own index and spends the original instruction budget.
+An untaken branch cannot raise a bounds error. Profiling and entry
+through on-stack replacement retain the ordinary checks. See the
+[loop view tests](../native/tests/views.pg).
+
 For straight-line integer loops that write contiguous array cells, LLVM can
 process four adjacent indices per iteration. This path requires all of the
 following conditions.

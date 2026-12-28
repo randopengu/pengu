@@ -24,8 +24,7 @@ component Value {
             if(ptr<0){return IR.expr(c.o,"getelementptr i64, ptr %v$, i64 %v#",-1-ptr,v);}
             return IR.expr(c.o,"getelementptr i64, ptr %v$, i64 %v#",ptr,c.induction);
         }
-        let addr=IndexIR.address(c,h,v);
-        return IR.expr(c.o,"inttoptr i64 %v$ to ptr",addr);
+        return IndexIR.pointer(c,h,v);
     }
     function access(c:Context,q:Op):void {
         let k=q.tag;let index=k==8 || k==9 || (k==46 && q.y<0);
@@ -59,7 +58,7 @@ component Value {
         let k=q.tag;
         if(k==5 || k==12){this.object(c,q);return;}
         if(k==6 || k==11){this.method(c,q);return;}
-        if(k==7){Frame.put(c,IR.expr(c.o,"call i64 @array_size(i64 %run, ptr %data, i64 %v$)",Frame.arg(c,0)));return;}
+        if(k==7){Frame.put(c,IndexIR.length(c,Frame.arg(c,0)));return;}
         if(k==10){Frame.push(c,IR.expr(c.o,"call i64 @pg_literal(i64 %run, i32 $, i32 #)",c.id,c.pc));return;}
         this.access(c,q);
     }

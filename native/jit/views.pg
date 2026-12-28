@@ -1,0 +1,66 @@
+import {Counted} from "./counted.pg";
+import {IR,Sink} from "../llvm/ir.pg";
+import {Func,Op} from "../image/model.pg";
+
+// Array reads in a scalar method without writes to guest memory, calls
+// or escaping slots. Require unchanged parameters and a real backedge.
+// Leave counted loops to the existing range and lane proofs.
+component LoopViews {
+    function back(q:Op,pc:int):bool {return (q.tag==18 || q.tag==19) && q.x<=pc;}
+    function pure(f:Func,q:Op):bool {
+        if(q.tag==7 || q.tag==34){return true;}
+        return Counted.scalar(q.tag) && (q.tag!=4 || q.x>=f.params);
+    }
+    function eligible(f:Func):bool {
+        let back=false;let read=false;
+        for(pc in 0..f.code.length){
+            let q=f.code[pc];
+            if(q.sp<0){continue;}
+            if(q.tag==8){read=true;continue;}
+            if(!this.pure(f,q)){return false;}
+            if(this.back(q,pc)){
+                if(Counted.proof(f,q.x,0)!=0){return false;}
+                back=true;
+            }
+        }
+        return read && back;
+    }
+    // Track direct parameter loads within a basic block only. A popped
+    // slot or a value reaching a join no longer proves the receiver.
+    function origins(f:Func):int[] {
+        let uses=arrayFill(f.code.length,0);
+        let slots=arrayFill(257,0);
+        for(pc in 0..f.code.length){
+            let q=f.code[pc];
+            if(q.sp<0){continue;}
+            if(q.block){for(i in 0..q.sp){slots[i]=0;}}
+            let dst=q.sp-q.arity;
+            if(q.tag==7 || q.tag==8){uses[pc]=slots[dst];}
+            slots[dst]=q.tag==3 && q.x<f.params?q.x+1:0;
+        }
+        return uses;
+    }
+    // Walking backwards limits each use to a live loop. A parameter can
+    // supply both the loop bound and the indexed data in the same view.
+    function resolve(o:Sink,f:Func):int[] {
+        if(f.params==0 || !this.eligible(f)){return [];}
+        let uses=this.origins(f);
+        let views=arrayFill(f.params+1,0);
+        let head=f.code.length;
+        for(let pc=f.code.length-1;pc>=0;pc--){
+            let q=f.code[pc];
+            if(q.sp<0){continue;}
+            if(this.back(q,pc) && q.x<head){head=q.x;}
+            let param=uses[pc];
+            if(param==0){continue;}
+            if(pc<head){uses[pc]=0;continue;}
+            if(views[param]==0){
+                let h=IR.expr(o,"load i64, ptr %l$",param-1);
+                views[param]=IR.expr(o,"call %View @storage(ptr %r, ptr %data, i64 %v$)",h);
+            }
+            uses[pc]=views[param];
+        }
+        return uses;
+    }
+}
+export {LoopViews}

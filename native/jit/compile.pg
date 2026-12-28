@@ -30,7 +30,7 @@ component JIT {
         let large=ids.length>=64;
         for(index of ids){
             let c:Context={points:Profiler.points(profile,index),p:p,f:p.methods[index],id:index,pc:0,o:o,slot:0,live:false,
-                osr:index==id?osr:0,fastEnd:0,induction:0,direct:[],shareExits:false,loopStart:0,loopEnd:p.methods[index].code.length};
+                osr:index==id?osr:0,fastEnd:0,induction:0,direct:[],shareExits:false,loopStart:0,loopEnd:p.methods[index].code.length,views:[]};
             // In large call graphs, duplicating whole entry points also
             // duplicates their stack, status and fuel checks. Keep calls
             // at those boundaries. Internal runtime helpers can still inline.

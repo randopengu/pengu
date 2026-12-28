@@ -1,0 +1,124 @@
+import {Profiler} from "../vm/profile.pg";
+import {LoopViews} from "../jit/views.pg";
+import {IR} from "../llvm/ir.pg";
+import {Program} from "../image/model.pg";
+import {Runtime,Session} from "../vm/runtime.pg";
+import {Arena,Allocator} from "../sys/memory.pg";
+import {Check} from "./check.pg";
+import {Source} from "./source.pg";
+
+component ViewTests {
+    function planned(p:Program):int {
+        let result=0;
+        for(f of p.methods){
+            let views=LoopViews.resolve(IR.create(16384),f);
+            for(view of views){if(view!=0){result++;}}
+        }
+        return result;
+    }
+    function compare(a:Session,b:Session,input:string):void {
+        let mark=Arena.mark();
+        for(i in 0..129){
+            let x=Check.call(a,"main",input,i);
+            let y=Check.call(b,"main",input,i);
+            Check.same(x,y,"loop view at fuel "+i);
+            Check.number(y.pc,x.pc,"view fault position");
+            Check.number(y.id,x.id,"view fault method");
+            Check.number(b.r.used,a.r.used,"view heap size");
+            Check.number(Allocator.memcmp(a.r.dataPtr,b.r.dataPtr,a.r.used*8),0,"view heap contents");
+            Arena.release(mark);
+        }
+    }
+    function cases(text:string,args:string[],expected:bool):void {
+        let mark=Arena.mark();
+        let p=Source.compile(text);
+        Check.ok((this.planned(p)>0)==expected,"loop view selection "+text);
+        let vm=Runtime.open(p,2,0,0,2);let jit=Runtime.open(p,2,1,0,2);
+        try{
+            for(input of args){this.compare(vm,jit,input);}
+        }finally{Runtime.close(vm);Runtime.close(jit);Arena.release(mark);}
+    }
+    function read():void {
+        let chase="function main(a:int[],x:int):int{let j=x;let s=0;while(j!= -1){j=a[j];s++;}return s;}";
+        this.cases(chase,["[[],-1]","[[],0]","[[0],0]","[[1,2,-1],0]","[[1],0]","[[-2],0]",
+            "[[7],2147483647]","[[0],-2147483648]"],true);
+        this.osr(Source.compile(chase));
+        let bounded="function main(a:int[]):int{let i=0;while(i<a.length && a[i]!=0){i++;}return i;}";
+        Check.number(this.planned(Source.compile(bounded)),2,"loop length and indexed read");
+        this.cases(bounded,["[[]]","[[0]]","[[1,2]]","[[3,0,1]]"],true);
+        this.cases("function main(a:int[],x:int):int{let j=x;while(j>=0){j=a[a[j]];}return j;}",
+            ["[[1,-1],0]","[[2],0]","[[-1],0]","[[],-1]"],true);
+        this.cases("function main(a:int[],b:int[],test:bool):int{let i=0;while((test?a:b)[i]>0){i++;}return i;}",
+            ["[[1,0],[0],true]","[[1,0],[0],false]","[[2],[],false]"],false);
+        this.cases("function main(a:int[],b:int[]):int{let i=0;while(i<a.length && a[i]==b[i]){i++;}return i;}",
+            ["[[],[]]","[[2,3],[2,4]]","[[1,2],[1]]","[[1],[1]]"],true);
+        this.cases("function main(a:int[][],i:int):int{let k=i;while(k>=0){k=a[k][0];}return k;}",
+            ["[[[1],[-1]],0]","[[[1],[]],0]","[[],-1]"],true);
+    }
+    function osr(p:Program):void {
+        let vm=Runtime.open(p,2,0,0,2);let osr=Runtime.open(p,2,100000,1,2);
+        try{
+            this.compare(vm,osr,"[[1,2,-1],0]");
+            this.compare(vm,osr,"[[1,2],0]");
+            Check.ok(osr.loops.entries>0,"loop continuation executed");
+        }finally{Runtime.close(vm);Runtime.close(osr);}
+    }
+    function changed():void {
+        this.cases("component P{function visit(a:int[],b:int[]):int{let j=0;let s=0;"+
+            "while(j<a.length && a[j]>0){s+=b[j];j++;}return s;}"+
+            "function main(a:int[]):int{let n=this.visit(a,a);a.push(3);return n+this.visit(a,a);}}",
+            ["[[]]","[[5]]","[[1,2]]"],true);
+        this.cases("function main(a:int[]):int{let i=0;while(a[i]>0){a[i]--;i++;}return i;}",
+            ["[[2,1,0]]","[[5]]"],false);
+        this.cases("function main(a:int[]):int{let i=0;while(a[i]>0){a.push(0);i++;}return i;}",
+            ["[[1]]","[[0]]"],false);
+        this.cases("function main(a:int[],n:int):int{let v=0;for(i in 0..n){v+=a[i];}return v;}",
+            ["[[2,3],2]","[[1],2]"],false);
+    }
+    // Unused reads must not fault even on invalid handles. A descriptor
+    // with a logical length shorter than its backing must hide that tail.
+    function probe(s:Session,h:long,index:int,status:int):void {
+        Runtime.begin(s,100);
+        let r=s.r;
+        r.used=9;r.cells[0]=h;r.cells[1]=bridgeZeroExtend(index);
+        r.data[0]=bridgeI64Bits(-2147483648,1);
+        r.data[1]=2;r.data[2]=2;r.data[3]=4;r.data[4]=4;
+        r.data[5]=1;r.data[6]=4294967295;r.data[7]=4294967295;r.data[8]= -1;
+        let n=Runtime.invoke(s,0);
+        Check.number(r.status,status,"conditional access");
+        if(status==0){Check.number(n,index<0?0:2,"conditional read result");}
+    }
+    function handles():void {
+        let p=Source.compile("function main(a:int[],x:int):int{let j=x;let n=0;while(j>=0){j=a[j];n++;}return n;}");
+        let guarded=Source.compile("function main(a:int[],x:int):int{let j=x;let n=0;"+
+            "while(j>=0 && j<a.length){j=a[j];n++;}return n;}");
+        for(mode in 0..2){
+            let s=Runtime.open(p,2,mode,0,2);
+            try{
+                for(h of [-1,8,9,2147483647]){this.probe(s,h,-1,0);this.probe(s,h,0,5);}
+                this.probe(s,0,0,0);this.probe(s,0,2,5);
+            }finally{Runtime.close(s);}
+            let short=Runtime.open(guarded,2,mode,0,2);
+            try{
+                this.probe(short,-1,-1,0);
+                this.probe(short,9,-1,0);
+                this.probe(short,0,0,0);
+            }finally{Runtime.close(short);}
+        }
+    }
+    function profile():void {
+        let p=Source.compile("function main(a:int[]):int{let i=0;\nwhile(a[i]>0){\ni++;\n}return i;}");
+        let a=Runtime.open(p,2,0,0,2);let b=Runtime.open(p,2,1,0,2);
+        try{
+            let vm=Profiler.open(a.r,true);let jit=Profiler.open(b.r,true);
+            for(input of ["[[5,4,0]]","[[5]]"]){
+                let x=Check.call(a,"main",input);let y=Check.call(b,"main",input);
+                Check.same(x,y,"profiled array access");
+                Check.number(y.pc,x.pc,"profiled fault site");
+            }
+            for(i in 0..vm.sites.length){Check.number(jit.sites[i].hits,vm.sites[i].hits,"profiled loop visits");}
+        }finally{Runtime.close(a);Runtime.close(b);}
+    }
+    function run():void {this.read();this.changed();this.handles();this.profile();}
+}
+export {ViewTests}
