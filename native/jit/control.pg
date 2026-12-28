@@ -1,3 +1,4 @@
+import {Fields} from "./fields.pg";
 import {Folds} from "./folds.pg";
 import {Tiles} from "./tiles.pg";
 import {Drain} from "./drain.pg";
@@ -227,7 +228,7 @@ component Control {
         IR.fmt(o,"  store i64 %v$, ptr %refund\n",next);
     }
     function span(c:Context,start:int,end:int):void {
-        let charged=0;
+        let charged=0;let group=0;
         for(pc in start..end){
             let q=c.f.code[pc];
             if(q.sp<0){continue;}
@@ -240,9 +241,11 @@ component Control {
             if(c.points.length!=0 && c.points[pc]!=0){
                 IR.fmt(c.o,"  call void @pg_profile_line(i64 %run, i32 $)\n",c.points[pc]);
             }
+            group=Fields.visit(c,q,end,charged,group);
             if(charged==0){charged=this.cost(c);Frame.charge(c,charged);}
             charged--;
             this.dispatch(c,q);
+            if(pc+1==group){IR.fmt(c.o,"  br label %doneFields$\ndoneFields$:\n",group);group=0;}
         }
     }
     function body(c:Context):void {

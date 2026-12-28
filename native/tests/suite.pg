@@ -1,3 +1,4 @@
+import {FieldTests} from "./fields.pg";
 import {GatherTests} from "./gather.pg";
 import {RegisterTests} from "./registers.pg";
 import {TimingTests} from "./timings.pg";
@@ -23,6 +24,7 @@ component Suite {
         Source.run("function main():int{return 6*7;}","42");
         Source.reject("function main():int{return false;}");
         ArrayTests.run();Arena.release(m);
+        FieldTests.run();Arena.release(m);
         GatherTests.run();Arena.release(m);
         VerifyTests.run();Arena.release(m);
         TypeTests.run();Arena.release(m);

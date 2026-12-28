@@ -156,6 +156,18 @@ backing capacity. Short append and pop paths reuse that validation. Allocation,
 growth, invalid descriptors, empty pops and insufficient fuel take the original
 helper path. An append without growth still costs one extra fuel unit.
 
+A sequence of at least three adjacent fields of the same indexed record can
+share one bounds check and one fuel check. The fields must all be reads or
+all be writes. They must have a common array, index, record size and
+logical limit, with consecutive offsets and no intervening branch targets.
+The JIT checks the largest possible address for integer overflow at compile
+time. At run time it checks the actual index, the backing array and the
+remaining budget. An indirect array descriptor or a failed check takes
+the original path from the first field. If a later field is out of bounds,
+earlier writes still take effect. The [field tests](../native/tests/fields.pg)
+compare the result, heap, fuel and fault location at every instruction boundary.
+The extra branch and direct access code can increase LLVM IR size.
+
 Simple counted loops can reserve an upper bound on fuel before entry. The JIT
 checks the initial index, limit and each relevant array span. The optimized body
 uses a wide induction variable and stable base pointers. An index with a

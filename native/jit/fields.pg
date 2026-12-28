@@ -1,0 +1,105 @@
+import {IR} from "../llvm/ir.pg";
+import {Context} from "./frame.pg";
+import {Op} from "../image/model.pg";
+
+// Consecutive fields of one record. The verifier marks each straight-line
+// load or store with Indexed.span. A group has no intervening local changes,
+// branch entries or calls. Reject possible i32 wrap at compile time.
+component Fields {
+    function visit(c:Context,q:Op,end:int,charged:int,group:int):int {
+        if(q.span<9 || charged!=0 || group!=0 || c.fastEnd!=0 || c.points.length!=0 || c.osr!=0){return group;}
+        return this.attempt(c,end);
+    }
+    function same(code:Op[],start:int,i:int,at:long):bool {
+        return code[i].x==code[start].x && code[i+1].x==code[start+1].x &&
+            code[i+2].bits==code[start+2].bits && code[i+4].bits==code[start+4].bits &&
+            code[i+6].bits==at+1;
+    }
+    function bad(x:long):bool {return x<=0 || x>2147483647;}
+    function allowed(n:int,limit:long,size:long,at:long):bool {
+        if(n!=9 && n!=10){return false;}
+        if(this.bad(limit) || this.bad(size) || at<0 || at>=2147483647){return false;}
+        return (limit-1)*size+at<2147483647;
+    }
+    function stop(code:Op[],start:int,end:int):int {
+        let n=code[start].span;
+        if(start+6>=end){return 0;}
+        let limit=code[start+2].bits;
+        let size=code[start+4].bits;
+        let at=code[start+6].bits;
+        if(!this.allowed(n,limit,size,at)){return 0;}
+        // The address includes one more cell for the array header.
+        let last=(limit-1)*size+at;
+        let i=start+n;
+        while(i<=end-n && last<2147483646 && code[i].span==n && !code[i].block){
+            if(!this.same(code,start,i,at)){break;}
+            at++;last++;i+=n;
+        }
+        if(i-start<3*n){return 0;}
+        return i;
+    }
+    function local(c:Context,q:Op):int {
+        let v=IR.expr(c.o,"load i64, ptr %l$",q.x);
+        if(c.f.locals[q.x]==1){return IR.expr(c.o,"and i64 %v$, 4294967295",v);}
+        return v;
+    }
+    function source(c:Context,q:Op):int {
+        if(q.tag==3){return this.local(c,q);}
+        let v=IR.assign(c.o);
+        IR.text(c.o,"add i64 0, "+StringUtils.longToString(q.bits)+"\n");
+        return v;
+    }
+    // A failed preflight branches to the original lowering at the first
+    // instruction. This preserves partial stores, fuel and the fault PC.
+    function attempt(c:Context,end:int):int {
+        let code=c.f.code;let start=c.pc;
+        let stop=this.stop(code,start,end);
+        if(stop==0){return 0;}
+        let o=c.o;
+        let n=code[start].span;
+        let h=this.local(c,code[start]);
+        let pos=this.local(c,code[start+1]);
+        let count=bridgeNarrow(code[start+2].bits);
+        let size=bridgeNarrow(code[start+4].bits);
+        let offset=bridgeNarrow(code[start+6].bits);
+        let left=IR.expr(o,"load i64, ptr %fuel");
+        let paid=IR.expr(o,"icmp uge i64 %v$, #",left,stop-start);
+        let valid=IR.expr(o,"icmp ult i64 %v$, #",pos,count);
+        let ready=IR.expr(o,"and i1 %v$, %v#",paid,valid);
+        let usedp=IR.expr(o,"getelementptr i64, ptr %r, i32 6");
+        let used=IR.expr(o,"load i64, ptr %v$",usedp);
+        let live=IR.expr(o,"icmp ult i64 %v$, %v#",h,used);
+        let ok=IR.expr(o,"and i1 %v$, %v#",ready,live);
+        IR.fmt(o,"  br i1 %v$, label %fields#, label %retry#\nfields#:\n",ok,stop);
+        let p=IR.expr(o,"getelementptr i64, ptr %data, i64 %v$",h);
+        let length=IR.expr(o,"load i64, ptr %v$",p);
+        let room=IR.expr(o,"sub i64 %v$, %v#",used,h);
+        // An indirect header is negative, so unsigned room also excludes
+        // all descriptors. Only a direct array cannot alias its own header.
+        let flat=IR.expr(o,"icmp ult i64 %v$, %v#",length,room);
+        let row=IR.expr(o,"mul i64 %v$, #",pos,size);
+        let last=IR.expr(o,"add i64 %v$, #",row,offset+(stop-start)/n-1);
+        let fits=IR.expr(o,"icmp ult i64 %v$, %v#",last,length);
+        let safe=IR.expr(o,"and i1 %v$, %v#",fits,flat);
+        IR.fmt(o,"  br i1 %v$, label %direct#, label %retry#\ndirect#:\n",safe,stop);
+        let after=IR.expr(o,"sub i64 %v$, #",left,stop-start);
+        IR.fmt(o,"  store i64 %v$, ptr %fuel\n",after);
+        let base=IR.expr(o,"getelementptr i64, ptr %v$, i64 %v#",p,row);
+        this.copy(c,stop,base,offset);
+        IR.fmt(o,"  br label %doneFields$\nretry$:\n",stop);
+        return stop;
+    }
+    function copy(c:Context,stop:int,base:int,first:int):void {
+        let code=c.f.code;let pc=c.pc;let n=code[pc].span;let o=c.o;let offset=first;
+        while(pc<stop){
+            let cell=IR.expr(o,"getelementptr i64, ptr %v$, i64 #",base,offset+1);
+            if(n==10){IR.fmt(o,"  store i64 %v$, ptr %v#\n",this.source(c,code[pc+8]),cell);}
+            else{
+                let v=IR.expr(o,"load i64, ptr %v$",cell);
+                IR.fmt(o,"  store i64 %v$, ptr %s#\n",v,code[pc].sp);
+            }
+            pc+=n;offset++;
+        }
+    }
+}
+export {Fields}
