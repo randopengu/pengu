@@ -1,0 +1,77 @@
+import {C, Context} from "./context.pg";
+import {Expr} from "./expr.pg";
+import {Locals} from "./locals.pg";
+import {Write} from "./write.pg";
+import {Instructions} from "./instructions.pg";
+
+component Contracts {
+    function condition(c:C,kind:int,compact:bool):void {
+        let at=c.pos;
+        if(compact){
+            Context.need(c,kind);
+            Context.need(c,40);
+            let ty=Expr.read(c,0);
+            if(ty!=2){
+                c.pos=at;
+                Context.mismatch(c,kind==229?398:399,2,ty);
+            }
+            Context.need(c,41);
+        }else{
+            if(Context.peek(c)==kind && c.tok[c.pos+1]==58){c.pos=c.pos+2;}
+            Expr.read(c,2);
+            if(Context.peek(c)!=44 && Context.peek(c)!=123){Context.fail(c,145);}
+        }
+        Write.op(c,23);
+    }
+    function checks(c:C,start:int,n:int,kind:int):void {
+        if(n==0){return;}
+        let save=c.pos;
+        let compact=c.tok[start+1]==40;
+        let i=0;
+        c.pos=start;
+        while(i<n){
+            if(i>0 && !compact){Context.need(c,44);}
+            this.condition(c,kind,compact);
+            i=i+1;
+        }
+        c.pos=save;
+    }
+    // A body that always throws has no return at which to check output.
+    // Type-check its clause once, discarding the unreachable instructions.
+    function validate(c:C):void {
+        let f=c.methods[c.current];
+        if(f.postCount==0){return;}
+        let p=f.ops;
+        while(p<c.used){
+            if(c.code[p]==21){return;}
+            p=Instructions.next(c,p);
+        }
+        let next=c.next;let last=c.last;
+        let pc=c.pc;let marks=c.marks.length;
+        this.exit(c);
+        c.used=p;c.pc=pc;c.next=next;c.last=last;
+        c.marks.resize(marks,0);
+    }
+    function exit(c:C):void {
+        let f=c.methods[c.current];
+        if(f.postCount>0){
+            let live=c.live;
+            c.live=f.params.length;
+            let prev=c.slots[c.live];
+            let slot=-1;
+            if(f.res!=3){
+                slot=Locals.alloc(c,f.res);
+                c.ids[slot]=231;
+                c.slots[c.live]=slot;
+                c.live=c.live+1;
+                Write.one(c,4,slot);
+            }
+            this.checks(c,f.post,f.postCount,230);
+            if(slot>=0){Write.one(c,3,slot);c.ids[slot]=0;}
+            c.slots[f.params.length]=prev;
+            c.live=live;
+        }
+        Write.op(c,21);
+    }
+}
+export {Contracts}

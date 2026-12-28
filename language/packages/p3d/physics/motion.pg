@@ -1,0 +1,29 @@
+import {Fixed} from "../math/fixed.pg";
+
+// Lengths are in world units, velocities in units per tick. The caller owns
+// body state, solver order and policy for stepping, input and damage.
+component Motion {
+    function approach(speed:int,goal:int,accel:int):int {
+        return speed+Fixed.clamp(goal-speed,-accel,accel);
+    }
+    function fall(speed:int,gravity:int,terminal:int):int {
+        return Fixed.max(-terminal,speed-gravity);
+    }
+    // Strict overlap keeps touching faces walkable.
+    function overlap(x:int,z:int,r:int,minX:int,minZ:int,maxX:int,maxZ:int):bool {
+        if(x+r<=minX || x-r>=maxX){return false;}
+        return z+r>minZ && z-r<maxZ;
+    }
+    // Sweep a vertical body from feet to next. Call on each overlapping box,
+    // passing the previous result as next. This also catches thin platforms.
+    function clipY(feet:int,height:int,next:int,lo:int,hi:int):int {
+        if(this.onTop(feet,next,hi)){return hi;}
+        if(this.hitsCeiling(feet,height,next,lo)){return lo-height;}
+        return next;
+    }
+    function onTop(feet:int,next:int,top:int):bool {return feet>=top && next<=top;}
+    function hitsCeiling(feet:int,height:int,next:int,bottom:int):bool {
+        return feet+height<=bottom && next+height>=bottom;
+    }
+}
+export {Motion}

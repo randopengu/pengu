@@ -1,0 +1,38 @@
+import {Assert,TestRunner} from "packages/test";
+import {CsvExample} from "./programs/packages/csv.pg";
+import {Csv} from "packages/csv";
+
+component CsvTests {
+    function main():void {
+        let suite=TestRunner.suite("Csv");
+        TestRunner.test(suite,"example",()=>{Assert.equal(CsvExample.main(),42);});
+        TestRunner.test(suite,"all split points",()=>{
+            let text="a,\"b\"\"c\",\r\n\"x\ny\",z,\r\n";
+            for(let i=0;i<=text.length;i++){
+                let r=Csv.reader();
+                let rows=Csv.feed(r,text.slice(0,i));
+                let tail=Csv.feed(r,text.slice(i));
+                Assert.equal(Csv.stringify(rows.concat(tail,Csv.finish(r))),text);
+            }
+        });
+        TestRunner.test(suite,"field boundaries and invalid quotes",()=>{
+            Assert.equal(Csv.parse("").length,0);
+            Assert.array(Csv.parse(",\"\",")[0],["","",""]);
+            Assert.array(Csv.parse("\n")[0],[""]);
+            Assert.throws(()=>{Csv.parse("a\"b");},"unquoted");
+            Assert.throws(()=>{Csv.parse("\"a\"b");},"after quote");
+            Assert.throws(()=>{Csv.parse("\"a");},"unterminated");
+            let r=Csv.reader();Csv.finish(r);
+            Assert.throws(()=>{Csv.feed(r,"x");},"finished");
+        });
+        TestRunner.test(suite,"initial BOM and literal U+FEFF",()=>{
+            let bom=StringUtils.fromUnits([65279]);let r=Csv.reader();
+            Assert.equal(Csv.feed(r,"").length,0);
+            Assert.equal(Csv.feed(r,bom).length,0);
+            Assert.array(Csv.feed(r,"x,"+bom+"y\n")[0],["x",bom+"y"]);
+            Assert.array(Csv.parse(Csv.record([bom+"text","z"]))[0],[bom+"text","z"]);
+        });
+        TestRunner.finish(suite);
+    }
+}
+export {CsvTests}

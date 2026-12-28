@@ -1,0 +1,80 @@
+import {IO} from "../../native/sys/io.pg";
+import {Wamr} from "./api.pg";
+import {Store} from "./store.pg";
+import {Program} from "./session.pg";
+import {Kernel} from "./parallel_kernel.pg";
+import {Workers,Job} from "./workers.pg";
+
+struct Scheduler {
+    program:Program,slots:Job[],submitted:int,joined:int,pending:int,peak:int,
+    batches:int,threads:int
+}
+component Pointer {
+    host function address(s:Scheduler):long;
+    host function scheduler(p:long):Scheduler;
+}
+component Tasks {
+    function attach(s:Store,p:Program):Scheduler {
+        let t:Scheduler={program:p,slots:[],submitted:0,joined:0,pending:0,peak:0,batches:0,threads:0};
+        for(i in 0..16){t.slots.push(Workers.job(p,"",0,[0],[0],0,1,0));}
+        s.extra=Pointer.address(t);
+        return t;
+    }
+    function get(s:Store):Scheduler {return Pointer.scheduler(s.extra);}
+    function budget(s:Store,count:int,asyncJob:bool):int {
+        let env=s.machine.env;
+        let left=Wamr.wasm_runtime_get_instruction_count_limit(env);
+        let budget=left/(asyncJob?4:2);
+        if(budget<count){
+            if(asyncJob){throw "native async task fuel budget exhausted";}
+            throw "parallel batch fuel budget is too small";
+        }
+        // Debit before dispatch, including jobs that subsequently trap.
+        Wamr.wasm_runtime_set_instruction_count_limit(env,left-budget);
+        return budget/count;
+    }
+    function submit(s:Store,index:int,value:int):int {
+        if(s.meta.ui){throw "native async tasks are not supported in UI mode";}
+        if(index<0 || index>=s.meta.mappers.length){throw "invalid native async kernel index";}
+        if(s.extra==0){throw "nested isolated native async scheduling is not supported";}
+        let t=this.get(s);
+        let kernel=Kernel.get(t.program,index);
+        let fuel=this.budget(s,1,true);
+        if(t.pending>=16){throw "native async outstanding task limit exceeded";}
+        if(t.submitted>=2147483646){throw "native async task handle overflow";}
+        let slot=this.freeSlot(t);
+        slot.name=s.meta.mappers[index];slot.inputs[0]=value;slot.fuel=fuel;
+        slot.kernel=kernel;slot.task=t.submitted+1;
+        Workers.start(slot);
+        t.submitted++;t.pending++;
+        if(t.pending>t.peak){t.peak=t.pending;}
+        return slot.task;
+    }
+    function freeSlot(t:Scheduler):Job {
+        for(job of t.slots){if(job.handle==0){return job;}}
+        throw "native async outstanding task limit exceeded";
+    }
+    function wait(s:Store,id:int):int {
+        if(s.extra==0 || id<=0){throw "unknown or already consumed native future";}
+        let t=this.get(s);
+        for(job of t.slots){
+            if(job.handle==0 || job.task!=id){continue;}
+            let message=Workers.finish(job);
+            t.joined++;t.pending--;
+            if(message.length>0){throw message;}
+            return job.outputs[0];
+        }
+        throw "unknown or already consumed native future";
+    }
+    function close(t:Scheduler):void {
+        for(job of t.slots){if(job.handle!=0){Workers.finish(job);}}
+    }
+    function report(t:Scheduler):void {
+        // One fresh OS thread per submitted future, never pooled. A
+        // pthread_t may be recycled by the OS after the corresponding join.
+        IO.err("PENGU_SCHEDULER {\"asyncJoined\":"+t.joined+",\"asyncSubmitted\":"+t.submitted+
+            ",\"asyncThreadCount\":"+t.joined+",\"joinedWorkerThreads\":"+t.threads+
+            ",\"peakPendingFutures\":"+t.peak+",\"workerBatches\":"+t.batches+"}");
+    }
+}
+export {Scheduler,Tasks}

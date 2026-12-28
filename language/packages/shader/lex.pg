@@ -1,0 +1,64 @@
+import {Source,Scan} from "packages/source";
+
+// Preserve gaps between tokens for comments, line numbers and driver logs.
+struct Token {file:Source,at:int,gap:string,key:string,kind:int}
+component Lex {
+    function gap(s:Source):string {
+        let begin=s.at;
+        while(true){
+            Scan.space(s);
+            if(Scan.starts(s,"//")){
+                s.at+=2;
+                while(s.at<s.data.length && Scan.peek(s)!=10){s.at++;}
+            }else if(Scan.starts(s,"/*")){s.at+=2;Scan.through(s,"*/");}
+            else{break;}
+        }
+        return Scan.since(s,begin);
+    }
+    function digits(s:Source):void {
+        while(Scan.digit(Scan.peek(s))){s.at++;}
+    }
+    function number(s:Source):int {
+        let kind=2;this.digits(s);
+        if(Scan.match(s,46)){kind=3;this.digits(s);}
+        if(Scan.match(s,101) || Scan.match(s,69)){
+            if(!Scan.match(s,43)){Scan.match(s,45);}
+            if(!Scan.digit(Scan.peek(s))){Scan.fail(s,"Expected exponent digits");}
+            this.digits(s);kind=3;
+        }
+        return kind;
+    }
+    function punct(s:Source):void {
+        let c=Scan.advance(s);let next=Scan.peek(s);
+        if(next==61 && c!=40 && c!=41){
+            if([61,33,60,62,43,45,42,47,37].includes(c)){s.at++;}
+        }else if(c==next && [43,45,60,62,38,124].includes(c)){s.at++;}
+    }
+    function read(s:Source):int {
+        let c=Scan.peek(s);
+        if(c<0){return 5;}
+        if(Scan.id(c)){Scan.name(s);return 1;}
+        if(Scan.digit(c) || (c==46 && Scan.digit(Scan.peek(s,1)))){return this.number(s);}
+        if(c==34){Scan.quote(s,false);return 4;}
+        this.punct(s);return 0;
+    }
+    function next(s:Source):Token {
+        let gap=this.gap(s);
+        let at=s.at;let kind=this.read(s);
+        return {file:s,at:at,gap:gap,key:Scan.since(s,at),kind:kind};
+    }
+    function fail(t:Token,why:string):void {
+        let s=Scan.open(t.file.name,t.file.data);s.at=t.at;Scan.fail(s,why);
+    }
+    function need(s:Source,key:string):Token {
+        let t=this.next(s);
+        if(t.key!=key){this.fail(t,"Expected '"+key+"'");}
+        return t;
+    }
+    function name(s:Source):string {
+        let t=this.next(s);
+        if(t.kind!=1){this.fail(t,"Expected identifier");}
+        return t.key;
+    }
+}
+export {Lex,Token}

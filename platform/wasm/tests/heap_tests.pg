@@ -1,0 +1,101 @@
+import {Arena} from "../../../native/sys/memory.pg";
+import {Blocks,GuestHeap} from "../heap.pg";
+import {Check} from "./assert.pg";
+
+component HeapTests {
+    function allocate(h:GuestHeap,n:int):int {
+        let mark=Arena.mark();let r=Blocks.plan(h,n);
+        Blocks.commit(h,r);let p=r.ptr;Arena.release(mark);return p;
+    }
+    function coalesce():void {
+        let h=Blocks.open(1024,4096);
+        let a=this.allocate(h,32);let b=this.allocate(h,40);
+        let c=this.allocate(h,48);let anchor=this.allocate(h,16);
+        Blocks.free(h,a);Blocks.free(h,c);Blocks.free(h,b);
+        Check.equal(this.allocate(h,112),a,"merge both neighbors");
+        Check.equal(this.allocate(h,8),a+112,"split best fit");
+        Check.equal(Blocks.size(h,anchor),16,"anchor");
+    }
+    function varyingLengths():void {
+        let h=Blocks.open(1048576,67108864);
+        let anchor=this.allocate(h,32);
+        let empty:int[]=[];
+        for(n in 1..100000){
+            let p=this.allocate(h,1+(n*7919)%65536);Blocks.markString(h,p);
+            Check.equal(Blocks.collect(h,empty),1,"collect varying size");
+            Check.equal(h.top-h.base,32,"no size buckets");Check.equal(h.live.length,1,"one object");
+        }
+        Check.equal(Blocks.size(h,anchor),32,"live object");
+    }
+    function aliases():void {
+        let h=Blocks.open(1024,4096);let p=this.allocate(h,24);
+        Blocks.markString(h,p);
+        Check.equal(Blocks.collect(h,[p,p]),0,"aliases");
+        Check.equal(Blocks.size(h,p),24,"aliased string");
+        Check.equal(Blocks.collect(h,[]),1,"last root gone");
+        Check.equal(h.top,h.base,"empty heap");
+    }
+    function rawStorage():void {
+        let h=Blocks.open(1024,4096);let raw=this.allocate(h,64);
+        let text=this.allocate(h,40);Blocks.markString(h,text);
+        Blocks.collect(h,[]);
+        Check.equal(Blocks.size(h,raw),64,"raw storage");
+        Check.equal(Blocks.size(h,text),0,"reclaimed string");
+    }
+    function badPlan(h:GuestHeap,n:int,why:string):void {
+        try{Blocks.plan(h,n);}catch(e){Check.contains(e,why);return;}
+        throw "bad allocation plan accepted";
+    }
+    function uncommittedGrowth():void {
+        let h=Blocks.open(1024,2048);let p=this.allocate(h,32);
+        Blocks.plan(h,64);
+        this.badPlan(h,-1,"size");this.badPlan(h,2048,"memory budget");
+        Check.equal(h.top-h.base,32,"uncommitted reservation");
+        Check.equal(Blocks.size(h,p),32,"existing range");
+        Check.equal(this.allocate(h,16),p+32,"next range");
+    }
+    function invalidFree():void {
+        let h=Blocks.open(1024,4096);let p=this.allocate(h,8);
+        Blocks.free(h,p);let errors=0;
+        try{Blocks.free(h,p);}catch(e){Check.contains(e,"double free");errors++;}
+        try{Blocks.markString(h,p);}catch(e){Check.contains(e,"owned allocation");errors++;}
+        Check.equal(errors,2,"invalid frees");Blocks.free(h,0);
+    }
+    function retained():void {
+        let h=Blocks.open(1024,65536);
+        let kept=this.allocate(h,128);Blocks.markString(h,kept);let roots=[kept];
+        for(n in 1..10000){
+            let p=this.allocate(h,n%1024+1);Blocks.markString(h,p);
+            Blocks.collect(h,roots);
+            Check.equal(h.strings,1,"retained string count");Check.equal(h.bytes,128,"retained bytes");
+        }
+    }
+    function randomRanges():void {
+        let h=Blocks.open(1024,1048576);
+        let live:int[]=[];let seed=17;
+        for(step in 0..20000){
+            seed=seed*1664525+1013904223;
+            if(live.length>0 && seed>=0){
+                let i=seed%live.length;let p=live[i];
+                live[i]=live[live.length-1];live.pop();Blocks.free(h,p);
+            }else{live.push(this.allocate(h,(seed&255)+1));}
+            for(i in 1..h.live.length){
+                Check.ok(h.live[i-1]+h.sizes[i-1]<=h.live[i],"live ranges overlap");
+            }
+            Check.equal(h.live.length,live.length,"random live count");
+        }
+    }
+    function boundedMetadata():void {
+        let h=Blocks.open(1024,1048576);
+        for(i in 0..65536){this.allocate(h,8);}
+        this.badPlan(h,8,"allocation count");Blocks.free(h,1024);
+        Check.equal(this.allocate(h,8),1024,"metadata reuse");
+    }
+    function run():void {
+        let m=Arena.mark();
+        this.coalesce();this.varyingLengths();this.aliases();Arena.release(m);
+        this.rawStorage();this.uncommittedGrowth();this.invalidFree();Arena.release(m);
+        this.retained();this.randomRanges();this.boundedMetadata();Arena.release(m);
+    }
+}
+export {HeapTests}

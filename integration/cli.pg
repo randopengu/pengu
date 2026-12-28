@@ -1,0 +1,81 @@
+import {System,IO,Path,Process} from "packages/node";
+import {Bootstrap} from "../frontend/bootstrap.pg";
+import {Web} from "../frontend/web.pg";
+import {Help} from "./help.pg";
+import {Args,Tools} from "./common.pg";
+import {Profile} from "./profile.pg";
+import {Debug} from "./debug.pg";
+import {Guard} from "./guard.pg";
+
+component Pengu {
+    function targets():string[] {return ["native","wasm-host","browser","node","c-host","glsl"];}
+    function image(command:string,file:string,args:string[]):void {
+        let flags=["--prove","--ownership","--incremental","--cache-dir","--pack"];
+        for(item of args){
+            let name=item.split("=")[0];
+            if(flags.includes(name)){System.fail(name+" requires the original .pg source");}
+        }
+        let native=[file];
+        if(command=="ir"){native.push("--emit-ir");}
+        if(command=="list"){native.push("--list");}
+        if(command=="check"){native.push("--check");}
+        Tools.forward("pengu-native",native.concat(args));
+    }
+    function source(command:string,file:string,args:string[]):void {
+        let cached=Args.flag(args,"--incremental");
+        let dir=Args.take(args,"--cache-dir");
+        if(cached || dir!=""){
+            if(dir==""){dir=System.env("PENGU_CACHE_DIR");}
+            args.push("--cache-dir");args.push(dir==""?Tools.file(".cache"):dir);
+        }
+        Guard.run(command,file,args);
+    }
+    function native(cmd:string,file:string,args:string[]):void {
+        let command=cmd;
+        if(cmd=="profile"){Profile.run(file,args);return;}
+        if(cmd=="debug"){Debug.run(file,args);return;}
+        if(["minimize","replay","fuzz"].includes(cmd)){
+            let runner=Tools.file("platform/node/task.mjs");
+            let options=[runner,Tools.file("reducer/command.pg"),cmd,file];
+            System.exit(System.inherit(Process.node(),options.concat(args)));return;
+        }
+        if(cmd=="ownership"){command="check";args.push("--ownership");}
+        let ext=Path.extension(file);
+        if(ext==".pgi" && ["run","ir","list","check"].includes(command)){
+            this.image(command,file,args);return;
+        }
+        let allowed=["check","build","run","prove","ir","list"];
+        System.require(ext==".pg" && allowed.includes(command),"expected a Pengu source operation, see pengu help");
+        this.source(command,file,args);
+    }
+    function dispatch(command:string,args:string[]):void {
+        let target=Args.take(args,"--target","native");
+        System.require(this.targets().includes(target),"unknown target "+target);
+        System.require(args.length>0,"missing input");
+        let file=args.shift();
+        let ext=Path.extension(file);
+        let frontend=Args.take(args,"--frontend","pengu");
+        System.require(frontend=="pengu","the installed compiler is written in Pengu, use --frontend pengu");
+        if(command=="run" && ext==".wasm"){
+            System.require(target=="native" || target=="wasm-host","run only accepts standalone WASM applications");
+            Tools.forward("pengu-wasm",[file].concat(args));return;
+        }
+        if(target=="glsl"){
+            let argv=[Tools.file("platform/node/task.mjs"),Tools.file("frontend/shader.pg"),command,file];
+            System.exit(System.inherit(Process.node(),argv.concat(args)));return;
+        }
+        if(target=="native"){this.native(command,file,args);return;}
+        let ok=(command=="build" || command=="check") && (ext==".pg" || ext==".pgx");
+        System.require(ok,"expected build/check with .pg or .pgx for "+target);
+        Web.build(command,target,file,args);
+    }
+    function main():void {
+        let args=Process.args();
+        if(args.length==0 || ["help","-h","--help"].includes(args[0])){Help.show();return;}
+        let command=args.shift();
+        if(command=="bootstrap"){Bootstrap.run(args);return;}
+        if(command=="targets"){IO.print(this.targets().join("\n"));return;}
+        this.dispatch(command,args);
+    }
+}
+export {Pengu}

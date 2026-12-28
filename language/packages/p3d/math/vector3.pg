@@ -1,0 +1,35 @@
+struct Vec {x:decimal,y:decimal,z:decimal}
+
+function v(x:decimal,y:decimal,z:decimal):Vec {
+    let p:Vec={x:x,y:y,z:z};
+    return p;
+}
+function add(a:Vec,b:Vec):Vec {return v(a.x+b.x,a.y+b.y,a.z+b.z);}
+function diff(a:Vec,b:Vec):Vec {return v(a.x-b.x,a.y-b.y,a.z-b.z);}
+function mul(a:Vec,t:decimal):Vec {return v(a.x*t,a.y*t,a.z*t);}
+function dot(a:Vec,b:Vec):decimal {return a.x*b.x+a.y*b.y+a.z*b.z;}
+function norm(a:Vec):decimal {return bridgeF64Sqrt(dot(a,a));}
+function unit(a:Vec):Vec {
+    let n=norm(a);
+    return mul(a,n<0.00000001?0.0:1.0/n);
+}
+function cross(a:Vec,b:Vec):Vec {
+    return v(a.y*b.z-a.z*b.y,a.z*b.x-a.x*b.z,a.x*b.y-a.y*b.x);
+}
+function white():Vec {return v(1,1,1);}
+
+component Vector3 {
+    function set(out:Vec,x:decimal,y:decimal,z:decimal):void {
+        out.x=x;out.y=y;out.z=z;
+    }
+    function length(point:Vec):decimal {return norm(point);}
+    function transform(point:Vec,m:decimal[]):Vec {
+        let x=point.x;let y=point.y;let z=point.z;
+        let w=m[3]*x+m[7]*y+m[11]*z+m[15];
+        if(w==0.0){throw "Point is on the projection plane";}
+        return v((m[0]*x+m[4]*y+m[8]*z+m[12])/w,
+                 (m[1]*x+m[5]*y+m[9]*z+m[13])/w,
+                 (m[2]*x+m[6]*y+m[10]*z+m[14])/w);
+    }
+}
+export {Vec,v,add,diff,mul,dot,norm,unit,cross,white,Vector3}

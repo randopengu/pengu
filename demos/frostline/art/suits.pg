@@ -1,0 +1,82 @@
+import {v} from "packages/p3d/math/vector3.pg";
+import {Geometry} from "packages/p3d/build/mesh.pg";
+import {Geo} from "packages/p3d/build/geo.pg";
+import {Forms} from "packages/p3d/build/forms.pg";
+import {Materials} from "./material.pg";
+
+// Pressure suits use a common rig and separate armor, visor and rifle finishes.
+component Suits {
+    function helmet(plate:int,lens:int,k:int):void {
+        let m=Materials.table();
+        Forms.tube(v(0,57,0),v(0,68,0),11,m.RUBBER,9);
+        Forms.beam(v(0,73,-16),v(0,72,16),36,36,plate,10,48,0.91);
+        Forms.beam(v(0,73,9),v(0,69,22),33,24,m.GUN,6,49,0.89);
+        Forms.beam(v(0,77,3),v(0,76,21),37,15,m.VOID,4);
+        Geo.rect(v(0,76,22),v(29,6,3),lens,41);
+        Geo.rect(v(0,76,24),v(10,2,2),m.LAMP,41);
+        Forms.beam(v(0,88,-14),v(0,84,24),32,11,plate,4,43);
+        for(let s= -1;s<=1;s=s+2){
+            Geo.rect(v(s*15,66,11),v(6,14,13),plate,45);
+            Forms.tube(v(s*14,72,-2),v(s*20,72,-2),8,m.DARK,8);
+            Geo.rect(v(s*20,74,-2),v(2,7,9),lens);
+        }
+        if(k==1){Forms.beam(v(-17,72,-7),v(-20,99,-13),3,3,m.DARK);}
+        if(k==2){Forms.beam(v(0,91,-15),v(0,90,13),11,10,m.WHITE,2);}
+    }
+    function torso(plate:int,lens:int):void {
+        let m=Materials.table();
+        Forms.beam(v(0,-5,0),v(0,57,0),35,30,m.CLOTH,6,49,1.27);
+        Forms.beam(v(0,25,2),v(0,53,1),42,38,plate,7,60,1.19);
+        Geo.rect(v(0,41,23),v(31,12,4),m.DARK,55);
+        Geo.rect(v(0,40,26),v(21,3,2),lens,45);
+        for(let y=6;y<=22;y=y+8){Geo.rect(v(0,y,14),v(29,6,8),m.GUN,45);}
+        Forms.tube(v(0,0,0),v(0,9,0),23,m.RUBBER,9,48);
+        for(let s= -1;s<=1;s=s+2){
+            Geo.rect(v(19*s,2,9),v(11,13,14),m.PLATE,47);
+            Forms.tube(v(15*s,10,-20),v(15*s,54,-20),8,m.GUN,9,54);
+            Forms.tube(v(15*s,12,-20),v(15*s,19,-20),8.5,lens,9);
+            Forms.beam(v(17*s,51,0),v(34*s,43,1),25,24,plate,6,39,0.89);
+            Geo.rect(v(s*32,46,12),v(10,5,4),lens);
+        }
+    }
+    function arms(plate:int,lens:int):void {
+        let m=Materials.table();
+        for(let s= -1;s<=1;s=s+2){
+            let hand=s>0?26:46;
+            Forms.tube(v(s*27,-3,0),v(s*32,-23,14),10,m.CLOTH,9,36);
+            Forms.beam(v(s*32,-23,14),v(11+s*3,-13,hand),18,16,plate,5,31,0.73);
+            Forms.octa(v(11+s*3,-13,hand),10,m.RUBBER);
+        }
+        Forms.beam(v(13,-5,7),v(12,-3,53),16,18,m.GUN,4,49);
+        Geo.rect(v(12,-4,36),v(17,9,26),plate,32);
+        Geo.rect(v(12,5,36),v(11,3,33),m.DARK,43);
+        Geo.rect(v(12,7,37),v(6,2,20),lens);
+        Forms.tube(v(12,9,24),v(12,9,35),6,m.RUBBER,8,37);
+        Forms.tube(v(12,9,35),v(12,9,36),4,lens,8);
+        Forms.tube(v(12,-3,52),v(12,-3,78),5,m.TRIM,8,35);
+        Forms.tube(v(12,-3,65),v(12,-3,78),7,m.DARK,8,34);
+        Forms.tube(v(12,-3,76),v(12,-3,79),5.4,lens,8);
+    }
+    function leg(plate:int,lens:int):void {
+        let m=Materials.table();
+        Forms.tube(v(0,4,0),v(0,-43,6),13,m.CLOTH,9,46,0.65);
+        Forms.beam(v(0,-7,3),v(0,-32,8),22,19,plate,5,45,0.81);
+        Forms.tube(v(0,-38,6),v(0,-83,-5),10,m.RUBBER,9,47,0.81);
+        Forms.beam(v(0,-42,11),v(0,-73,1),20,18,m.GUN,4,30,0.69);
+        Geo.rect(v(0,-43,17),v(15,14,9),plate,45);
+        Geo.rect(v(0,-57,14),v(9,4,3),lens);
+        Forms.beam(v(0,-82,-16),v(0,-83,19),22,17,m.DARK,4,30);
+        Geo.rect(v(0,-89,1),v(20,4,34),m.RUBBER,34);
+    }
+    function build():void {
+        let m=Materials.table();
+        let plates:int[]=[m.RED,m.WHITE,m.PAINT];
+        let lights:int[]=[m.HOT,m.ICE,m.LIME];
+        for(let k=0;k<3;k=k+1){
+            Geometry.use(31+k);this.torso(plates[k],lights[k]);this.helmet(plates[k],lights[k],k);
+            Geometry.use(34+k);this.arms(plates[k],lights[k]);
+            Geometry.use(37+k);this.leg(plates[k],lights[k]);
+        }
+    }
+}
+export {Suits}

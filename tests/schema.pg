@@ -1,0 +1,22 @@
+import {Schema} from "../frontend/layout/schema.pg";
+import {Json,IO} from "packages/node";
+import {Check} from "./check.pg";
+
+component SchemaTest {
+    function main():void {
+        let types=Schema.parse(Check.example("layouts/arena.pgl"));
+        let id=Schema.find(types,"SessionData");
+        let words=[99,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15];
+        let view=Schema.unpack(types,id,words,1);
+        Check.expect(Json.num(view,"round")==15,"inherited layout");
+        Check.expect(Json.num(Json.get(view,"player"),"armor")==2,"first nested record");
+        let second=Json.item(Json.get(view,"teams"),1);
+        let member=Json.item(Json.get(second,"members"),2);
+        Check.expect(Json.num(member,"health")==13,"nested record stride");
+        let caught=false;
+        try{Schema.unpack(types,id,words,2);}catch(e){caught=e=="truncated record";}
+        Check.expect(caught,"short buffer rejected");
+        IO.print("Compiler schema, nested arrays, inheritance and truncated buffers passed.");
+    }
+}
+export {SchemaTest}

@@ -1,0 +1,161 @@
+import {C, Context, Method} from "./context.pg";
+import {Types} from "./types.pg";
+import {Locals} from "./locals.pg";
+import {Block} from "./block.pg";
+import {Contracts} from "./contracts.pg";
+import {Write} from "./write.pg";
+import {Storage} from "./storage.pg";
+import {Bindings} from "./bindings.pg";
+import {UI} from "./ui.pg";
+import {Expr} from "./expr.pg";
+import {Metadata} from "./metadata.pg";
+import {Objects} from "./objects.pg";
+import {Tasks} from "./tasks.pg";
+import {Memo} from "./memo.pg";
+import {Checks} from "./checks.pg";
+import {Dependencies} from "./dependencies.pg";
+import {Ownership} from "./ownership/check.pg";
+component Emit {
+    function records(c:C,first:int):void {
+        Write.word(c,c.shapes.length-first);
+        let i=first;
+        while(i<c.shapes.length){
+            let s=c.shapes[i];
+            Write.full(c,s.unit,0,s.name);
+            Write.word(c,s.fields.length);
+            let j=0;
+            while(j<s.fields.length){
+                Write.name(c,s.fields[j].name);
+                Write.word(c,Write.physical(s.fields[j].ty));
+                j=j+1;
+            }
+            i=i+1;
+        }
+    }
+    function header(c:C):void {
+        let f=c.methods[c.current];
+        Write.full(c,f.unit,f.owner,f.name);
+        Write.word(c,Types.visible(c,c.current));
+        Write.word(c,Write.physical(f.res));
+        Write.word(c,f.params.length);
+        Write.word(c,f.line);
+        Write.word(c,f.preCount);
+        Write.word(c,f.postCount);
+        let i=0;
+        while(i<f.params.length){
+            Write.name(c,f.params[i]);
+            i=i+1;
+        }
+    }
+    function bindings(c:C):void {
+        let at=c.used;
+        Write.word(c,0);
+        let i=0;
+        while(i<c.next){
+            if(c.ids[i]!=0){
+                Write.word(c,i);
+                Write.word(c,c.modes[i]);
+                Write.name(c,c.ids[i]);
+                c.code[at]=c.code[at]+1;
+            }
+            i=i+1;
+        }
+        Write.word(c,c.lines.length/2);
+        Write.data(c,c.lines,0,c.lines.length);
+    }
+    function factory(c:C,f:Method):void {
+        let info=c.ext.instances[f.aux];
+        let fields=c.shapes[f.res-100].fields;
+        let i=0;
+        while(i<fields.length){
+            c.pos=info.defaults[i];
+            Expr.read(c,fields[i].ty);
+            i=i+1;
+        }
+        Objects.build(c,f);
+    }
+    function body(c:C,f:Method):bool {
+        let terminal=true;
+        if(f.flavor==6){this.factory(c,f);}
+        else if(f.host!=0){Bindings.invoke(c,f);}
+        else if(f.flavor==8){Tasks.wrapper(c,f);Contracts.exit(c);}
+        else if(f.flavor==7){Expr.read(c,f.res);Contracts.exit(c);}
+        else if(f.flavor==2){UI.renderTree(c);}
+        else if(f.flavor==1){
+            Context.need(c,123);
+            Expr.read(c,f.res);
+            Context.eat(c,59);
+            Context.need(c,125);
+            Contracts.exit(c);
+        }else{terminal=Block.body(c);}
+        return terminal;
+    }
+    function method(c:C):void {
+        let f=c.methods[c.current];
+        Locals.begin(c,f);
+        this.header(c);
+        if(Memo.copy(c,c.current*4)){return;}
+        let count=c.used;
+        Write.word(c,0);
+        f.ops=c.used;
+        Contracts.checks(c,f.clause,f.preCount,229);
+        let terminal=this.body(c,f);
+        if(c.ext.pending!=0){Context.fail(c,382);}
+        if(!terminal){
+            if(f.res!=3){Context.fail(c,178);}
+            Contracts.exit(c);
+        }
+        Contracts.validate(c);
+        Write.op(c,22);
+        c.code[count]=c.pc;
+        Write.word(c,c.next);
+        f.slots=c.used;
+        f.size=c.pc;
+        let i=0;
+        while(i<c.next){Write.word(c,Write.physical(c.types[i]));i=i+1;}
+        Storage.defaults(c);
+        if(c.strict){this.bindings(c);Ownership.validate(c,f);}
+    }
+    // Symbolize the exact slots allocated by Locals. Use the same identifier
+    // encoder as PGW, but keep the names out of the executable image.
+    function debugNames(c:C):void {
+        let at=c.used;
+        let i=0;
+        while(i<c.next){
+            if(c.ids[i]==0){c.profileMap.push(0);}
+            else{
+                Write.name(c,c.ids[i]);
+                let j=at;
+                while(j<c.used){c.profileMap.push(c.code[j]);j=j+1;}
+                c.used=at;
+            }
+            i=i+1;
+        }
+    }
+    function program(c:C):void {
+        Write.word(c,80117731);
+        Write.word(c,4);
+        if(c.strict){Write.word(c,1);}else{Write.word(c,0);}
+        this.records(c,0);
+        let shapes=c.shapes.length;
+        Storage.header(c);
+        let methods=c.used;
+        Write.word(c,c.methods.length);
+        c.current=0;
+        while(c.current<c.methods.length){
+            let start=c.profileMap.length;
+            if(start>0){c.profileMap.push(0);}
+            this.method(c);
+            if(start>0){c.profileMap[start]=(c.profileMap.length-start-1)/2;}
+            if(start>0 && c.profileMap[0]==1){this.debugNames(c);}
+            Memo.close(c,c.current*4);
+            c.current=c.current+1;
+        }
+        c.code[methods]=c.methods.length;
+        this.records(c,shapes);
+        Checks.validate(c);
+        Dependencies.validate(c);
+        Metadata.write(c);
+    }
+}
+export {Emit}

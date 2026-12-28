@@ -1,0 +1,78 @@
+{
+  "10 Typed console output": [
+    [
+      "component Probe { function run(): int { let n: int=42; log(n); log(true); log(1.5); log(\"yes\"==\"yes\"); return 7; } }",
+      "42\ntrue\n1.5\ntrue\n7",
+      {}
+    ]
+  ],
+  "17 Wide numeric arrays": [
+    [
+      "component Probe {function main():void{let a:long[]=[3000000000,4000000000];log(a[0]+a[1]);}}",
+      "7000000000",
+      {
+        "main": true
+      }
+    ],
+    [
+      "component Probe {function run():long{let a:long[]=[3000000000,4000000000];a[1]=5000000000;return a[0]+a[1];}}",
+      8000000000,
+      {}
+    ],
+    [
+      "component Probe {function run():decimal{let a:decimal[]=[1.25,2.5];a[1]=3.75;return a[0]+a[1];}}",
+      5,
+      {}
+    ],
+    [
+      "component Probe {function run():long{let a:long[]=[3000000000];return a[1];}}",
+      null,
+      {
+        "trap": "array index out of bounds"
+      }
+    ]
+  ],
+  "35 Generics": [
+    [
+      "component Probe {function identity<T>(x:T):T{return x;}function run():int{return this.identity<int>(42);}}",
+      42,
+      {}
+    ],
+    [
+      "component Probe {function identity<T>(x:T):T{return x;}function run():long{return this.identity<long>(3000000000)+this.identity<int>(42);}}",
+      3000000042,
+      {}
+    ],
+    [
+      "component Probe {function identity<T>(x:T):T{return x;}function main():void{log(this.identity<string>(\"North\"));}}",
+      "North",
+      {
+        "main": true
+      }
+    ],
+    [
+      "component Probe {function first<T>(a:T[]):T{return a[0];}function run():long{return this.first<long>([3000000000,4000000000]);}}",
+      3000000000,
+      {}
+    ],
+    [
+      "component Probe {function identity<T>(x:T):T{return x;}function run():int{return this.identity<int>(\"bad\");}}",
+      null,
+      {
+        "reject": "type mismatch"
+      }
+    ]
+  ],
+  "41 Module imports and exports": [
+    [
+      "import { Depot } from \"./depot.pg\"; component Probe {function main():void{log(Depot.count()+31);}}",
+      "42",
+      {
+        "files": {
+          "depot.pg": "component Depot {state{stock:int=10;} constructor(){this.stock=this.stock+1;}function count():int{return this.stock;}} export { Depot };"
+        },
+        "main": true
+      }
+    ]
+  ]
+}

@@ -1,0 +1,91 @@
+import {Assert,TestRunner} from "packages/test";
+import {TarExample} from "./programs/packages/tar.pg";
+import {Ustar} from "packages/tar";
+
+component TarTests {
+    function main():void {
+        let suite=TestRunner.suite("Tar");
+        TestRunner.test(suite,"example",()=>{Assert.equal(TarExample.main(),42);});
+        TestRunner.test(suite,"multiple entries across fragments",()=>{
+            let bytes=TarExample.archive();
+            let joined=bytes.slice(0,1024).concat(bytes);
+            let r=Ustar.reader();let count=0;
+            for(let i=0;i<joined.length;i+=37){count+=Ustar.feed(r,joined.slice(i,i+37)).length;}
+            Ustar.finish(r);Assert.equal(count,2);
+        });
+        TestRunner.test(suite,"list multi-block payloads without capture",()=>{
+            let header=TarExample.archive().slice(0,512);
+            TarExample.put(header,124,"00000001001");
+            TarExample.checksum(header);
+            let bytes=header.concat(arrayFill(1024,17),TarExample.archive());
+            let r=Ustar.reader(false,0);
+            Assert.equal(Ustar.feed(r,bytes.slice(0,1024)).length,0);
+            Assert.equal(r.remaining,1);
+            Assert.equal(r.block.length,0);
+            Assert.equal(r.pending[0].data.length,0);
+            let files=Ustar.feed(r,bytes.slice(1024,2048));
+            Assert.equal(files[0].size,513);Assert.equal(files[0].data.length,0);
+            let tail=Ustar.feed(r,bytes.slice(2048));
+            Ustar.finish(r);
+            Assert.equal(tail[0].size,2);Assert.equal(tail[0].data.length,0);
+            Assert.throws(()=>{Ustar.feed(Ustar.reader(true,512),header);},"limit");
+            let short=Ustar.reader(false);Ustar.feed(short,bytes.slice(0,1025));
+            Assert.throws(()=>{Ustar.finish(short);},"truncated");
+        });
+        TestRunner.test(suite,"writer path boundaries, links and numeric fields",()=>{
+            let prefix=StringUtils.fromUnits(arrayFill(155,112));
+            let name=StringUtils.fromUnits(arrayFill(98,97))+"é";
+            let file=Ustar.file(prefix+"/"+name,arrayFill(512,9));
+            file.uid=2097151;file.gid=2097151;file.mtime=8589934591;
+            let link=Ustar.entry("link",0);link.kind="2";link.link=name;
+            let archive=Ustar.write([file,link]);
+            Assert.equal(archive.length,2560);
+            let entries=Ustar.read(archive);
+            Assert.equal(entries[0].path,file.path);
+            Assert.equal(entries[0].uid,2097151);
+            Assert.isTrue(entries[0].mtime==8589934591);
+            Assert.equal(entries[1].link,name);
+            Assert.equal(Ustar.write([]).length,1024);
+        });
+        TestRunner.test(suite,"writer rejects unrepresentable metadata",()=>{
+            let w=Ustar.writer();
+            let longName=StringUtils.fromUnits(arrayFill(99,97))+"é";
+            Assert.throws(()=>{w.begin(Ustar.entry(longName,0));},"path");
+            let file=Ustar.file("a",[123]);
+            file.uid=2097152;Assert.throws(()=>{w.begin(file);},"overflow");
+            file.uid=0;file.mtime=8589934592;Assert.throws(()=>{w.begin(file);},"overflow");
+            file.mtime=0;file.gid=-1;Assert.throws(()=>{w.begin(file);},"negative");
+            let link=Ustar.entry("link",0);link.kind="2";
+            Assert.throws(()=>{w.begin(link);},"link");
+            link.link=longName;Assert.throws(()=>{w.begin(link);},"link");
+            link.kind="4";Assert.throws(()=>{w.begin(link);},"unsupported");
+        });
+        TestRunner.test(suite,"writer counts chunks and closes exactly once",()=>{
+            let w=Ustar.writer();
+            let file=Ustar.entry("a",2);
+            Assert.throws(()=>{Ustar.write([file]);},"mismatch");
+            Assert.throws(()=>{w.chunk([1]);},"pending");
+            Assert.equal(w.begin(file).length,512);
+            Assert.throws(()=>{w.chunk([256]);},"byte");
+            Assert.throws(()=>{w.chunk([1,2,3]);},"excess");
+            Assert.equal(w.chunk([1]).length,1);
+            Assert.throws(()=>{w.finish();},"incomplete");
+            Assert.throws(()=>{w.begin(file);},"incomplete");
+            Assert.equal(w.chunk([2]).length,511);
+            Assert.equal(w.finish().length,1024);
+            Assert.throws(()=>{w.finish();},"finished");
+        });
+        TestRunner.test(suite,"invalid archive",()=>{
+            let data=TarExample.archive();
+            Assert.throws(()=>{Ustar.read(data.slice(0,1536));},"truncated");
+            data[1]=99;
+            Assert.throws(()=>{Ustar.read(data);},"checksum");
+            data[124]=56;TarExample.checksum(data);
+            Assert.throws(()=>{Ustar.read(data);},"octal");
+            data[257]=65;
+            Assert.throws(()=>{Ustar.read(data);},"magic");
+        });
+        TestRunner.finish(suite);
+    }
+}
+export {TarTests}

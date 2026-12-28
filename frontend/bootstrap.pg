@@ -1,0 +1,71 @@
+import {Fs,Json,IO,Process,System} from "packages/node";
+import {Args,Tools} from "../integration/common.pg";
+import {SelfCheck} from "./selfcheck.pg";
+import {Build} from "./build.pg";
+import {Publish} from "./publish.pg";
+
+component Bootstrap {
+    function confirm(compiler:string,work:string):void {
+        let probe=work+"/probe.pgi";
+        Build.compile(compiler,Tools.file("bootstrap/check.pg"),probe);
+        let tiers=["--vm","--jit"];
+        for(tier of tiers){
+            let p=Process.run(Tools.native(),[probe,"increment","--args","[41]",tier]);
+            System.require(p.status==0 && Tools.trim(p.stdout)=="42","freshly compiled example failed "+tier+" "+p.stderr);
+        }
+    }
+    function first(work:string,stages:int):string {
+        let shipped=Tools.file("bootstrap/seed.pgi");
+        let expected="09d5e169ab2ecc09bd7251e08e0f70f5e292bdd0374ce10af878115e76b66e09";
+        System.require(Fs.hash(shipped)==expected,"unexpected Pengu compiler seed");
+        let file=work+"/stage0.pgi";
+        // The pinned seed predates StringUtils. Build the unchanged array ABI
+        // first, then use that compiler to build the new in-memory file loader.
+        Build.compile(shipped,Tools.file("compiler/engine.pg"),file);
+        let info=Json.parse("{\"stage\":0,\"frontend\":\"pengu\"}");
+        Json.set(info,"image_sha256",Fs.hash(file));
+        Json.push(stages,info);
+        return file;
+    }
+    function rebuild(work:string,jit:bool,report:int):string {
+        let stages=Json.array();
+        let last=this.first(work,stages);
+        // A new seed may cross a bytecode version. Only compare outputs of the new compiler.
+        for(i in 1..4){
+            let file=work+"/stage"+i+".pgi";
+            let tier=i==3 && jit?"jit":"vm";
+            let info=Json.object();
+            Json.setInt(info,"stage",i);Json.set(info,"frontend","pengu");
+            Build.compile(last,Tools.compilerSource(),file,"",false,tier,info);
+            let expected=tier=="jit"?"llvm":"vm";
+            let same=i==1 || Fs.same(file,last);
+            System.require(Json.str(info,"tier")==expected && same,"bootstrap failed to reach a fixed point at stage "+i);
+            Json.push(stages,info);last=file;
+        }
+        this.confirm(last,work);
+        Json.put(report,"stages",stages);Json.put(report,"byte_identical",Json.words([1,2,3]));
+        Json.setInt(report,"probe_vm",42);Json.setInt(report,"probe_llvm",42);
+        return last;
+    }
+    function run(args:string[]):void {
+        let dest=Args.output(args,"");
+        let install=Args.flag(args,"--install");
+        let jit=Args.flag(args,"--jit-check");
+        let wasm=Args.flag(args,"--wasm-check");
+        Args.done(args);
+        let work=dest;
+        if(dest==""){work=Fs.temp("");}else{Fs.mkdir(dest,true);}
+        let report=Json.object();
+        let candidate=this.rebuild(work,jit,report);
+        if(wasm){Json.put(report,"wasm",SelfCheck.verify(candidate,work));}
+        if(install){
+            if(wasm){Publish.install(work+"/compiler.wasm",Tools.file("bin/pengu-compiler.wasm"));}
+            Publish.install(candidate,Tools.compiler());
+            Json.set(report,"installed","pengu-compiler.pgi");
+        }
+        Json.put(report,"ok",Json.flag(true));
+        if(dest!=""){Fs.createLines(work+"/report.json",[Json.pretty(report)]);}
+        IO.print(Json.dump(report));
+    }
+}
+export {Bootstrap}

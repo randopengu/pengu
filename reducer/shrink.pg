@@ -1,0 +1,87 @@
+import {Json} from "packages/node";
+import {Cuts} from "./cuts.pg";
+import {Search,Trials} from "./trial.pg";
+import {Numbers} from "./numbers.pg";
+
+struct Step {key:string,index:int}
+
+component Shrink {
+    function edit(s:Search,path:Step[],replacement:int):bool {
+        let args=Json.clone(s.args);let parent=args;
+        for(i in 0..path.length-1){
+            let step=path[i];
+            parent=step.index<0?Json.get(parent,step.key):Json.item(parent,step.index);
+        }
+        let last=path[path.length-1];
+        if(last.index<0){Json.put(parent,last.key,replacement);}
+        else{Json.assign(parent,last.index,replacement);}
+        return Trials.input(s,args);
+    }
+    function elements(s:Search,path:Step[],value:int):bool {
+        let n=Json.count(value);let cut=Cuts.start(n);
+        while(!s.limited && Cuts.next(cut)){
+            let candidate=Json.array();
+            for(i in 0..cut.first){Json.push(candidate,Json.item(value,i));}
+            for(i in cut.end..n){Json.push(candidate,Json.item(value,i));}
+            if(this.edit(s,path,candidate)){return true;}
+        }
+        return false;
+    }
+    function offsets(text:string):int[] {
+        let indices:int[]=[0];
+        let i=0;
+        while(i<text.length){
+            let ch=text[i++];
+            if(ch>=55296 && ch<=56319 && i<text.length && text[i]>=56320 && text[i]<=57343){i++;}
+            indices.push(i);
+        }
+        return indices;
+    }
+    function shorten(s:Search,path:Step[],text:string):bool {
+        let spans=this.offsets(text);
+        let cut=Cuts.start(spans.length-1);
+        while(!s.limited && Cuts.next(cut)){
+            let head=StringUtils.substring(text,0,spans[cut.first]);
+            let tail=StringUtils.substring(text,spans[cut.end],text.length);
+            if(this.edit(s,path,Json.literal(head+tail))){return true;}
+        }
+        return false;
+    }
+    function nested(s:Search,path:Step[],v:int,kind:string):bool {
+        if(kind=="array" && this.elements(s,path,v)){return true;}
+        let i=0;
+        for(k of Json.keys(v)){
+            if(s.limited){break;}
+            let step:Step={key:k,index:kind=="object"?-1:i};
+            path.push(step);
+            let accepted=this.smaller(s,path,Json.get(v,k));
+            path.pop();i++;
+            if(accepted){return true;}
+        }
+        return false;
+    }
+    function smaller(s:Search,path:Step[],v:int):bool {
+        let kind=Json.kind(v);
+        if(kind=="boolean"){return Json.truth(v) && this.edit(s,path,Json.flag(false));}
+        if(kind=="number"){
+            for(n of Numbers.smaller(v)){
+                if(s.limited){break;}
+                if(this.edit(s,path,n)){return true;}
+            }
+        }
+        if(kind=="string"){return this.shorten(s,path,Json.text(v));}
+        if(kind=="array" || kind=="object"){return this.nested(s,path,v,kind);}
+        return false;
+    }
+    function run(s:Search):void {
+        let changed=true;
+        while(changed && !s.limited){
+            changed=false;
+            for(i in 0..Json.count(s.args)){
+                let step:Step={key:"",index:i};
+                if(this.smaller(s,[step],Json.item(s.args,i))){changed=true;}
+            }
+        }
+    }
+}
+export {Shrink}

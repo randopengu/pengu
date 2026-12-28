@@ -1,0 +1,29 @@
+import {Call} from "./call.pg";
+import {Blocks} from "./heap.pg";
+import {Metadata} from "./manifest.pg";
+import {Store} from "./store.pg";
+
+// Only collect after the guest returns and every declared root was read.
+// In particular a setter and the render that follows it are one lifetime.
+component Roots {
+    function lookup(s:Store,name:string):long {
+        return Call.require(s.machine,name,0,1,"missing/incorrect string root export ");
+    }
+    function validate(s:Store):void {
+        for(name of s.meta.roots){this.lookup(s,name);}
+    }
+    function collect(s:Store):void {
+        let roots:int[]=[];
+        for(name of s.meta.roots){
+            let ptr=Call.word(s.machine,this.lookup(s,name),name,0,0,1);
+            if(ptr<0){throw "negative native string root";}
+            if(ptr==0){continue;}
+            if(Metadata.literalSize(s.meta,ptr)==0 && !Blocks.isString(s.heap,ptr)){
+                throw "persistent string root is not a static or managed string";
+            }
+            roots.push(ptr);
+        }
+        Blocks.collect(s.heap,roots);
+    }
+}
+export {Roots}

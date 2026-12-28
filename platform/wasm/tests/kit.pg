@@ -1,0 +1,54 @@
+import {Arena,Memory} from "../../../native/sys/memory.pg";
+import {Buffer} from "../../../native/sys/io.pg";
+import {Call,Imports} from "../call.pg";
+import {Session} from "../session.pg";
+import {Workers} from "../workers.pg";
+import {Tasks} from "../async_tasks.pg";
+import {Engine} from "../engine.pg";
+import {Check} from "./assert.pg";
+
+// Every probe goes through validation, real instantiation, lifecycle and
+// imported callbacks. A failed probe must fail for the expected reason.
+component Kit {
+    function invoke(imports:Imports,b:Buffer,name:string,args:int[]):int {
+        let p=Session.load(b,imports,false);
+        try{
+            let s=Session.open(p,500000);
+            let t=Tasks.attach(s,p);
+            try{
+                Session.initialize(s);
+                let r=Call.invoke(s.machine,name,args);
+                if(t.pending!=0){throw "native export returned with unawaited tasks";}
+                if(r.n!=1 || Memory.get8(r.data)!=0){throw "test expects one i32";}
+                return Memory.get32(r.data+8);
+            }finally{Tasks.close(t);Engine.close(s.machine);}
+        }finally{Session.unload(p);}
+    }
+    function value(imports:Imports,b:Buffer,name:string,args:int[],expected:int):void {
+        let m=Arena.mark();
+        Check.equal(this.invoke(imports,b,name,args),expected,name);
+        Arena.release(m);
+    }
+    function reject(imports:Imports,b:Buffer,name:string,args:int[],part:string):void {
+        let m=Arena.mark();
+        try{this.invoke(imports,b,name,args);}
+        catch(e){Check.contains(e,part);Arena.release(m);return;}
+        throw "accepted invalid guest, expected "+part;
+    }
+    function parallel(imports:Imports,b:Buffer,name:string,args:int[],workers:int):int[] {
+        let p=Session.load(b,imports,false);
+        try{return Workers.invoke(p,name,args,workers,20000);}
+        finally{Session.unload(p);}
+    }
+    function badBatch(imports:Imports,b:Buffer,name:string,args:int[],workers:int,part:string):void {
+        let m=Arena.mark();
+        try{this.parallel(imports,b,name,args,workers);}
+        catch(e){Check.contains(e,part);Arena.release(m);return;}
+        throw "accepted invalid parallel batch, expected "+part;
+    }
+    function sequence(actual:int[],expected:int[]):void {
+        Check.equal(actual.length,expected.length,"result length");
+        for(i in 0..actual.length){Check.equal(actual[i],expected[i],"input "+i);}
+    }
+}
+export {Kit}

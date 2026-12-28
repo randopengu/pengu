@@ -1,0 +1,78 @@
+import {IO,Json,Fs} from "packages/node";
+import {Check} from "./check.pg";
+
+component OwnershipTest {
+    function call(work:string,args:string[],error:string=""):string {
+        args.push("--frontend");args.push("pengu");
+        if(error==""){return Check.run(work,args);}
+        let r=Check.call(work,args,-1);
+        Check.expect(StringUtils.contains(r.stderr,error),error+" "+r.stderr);
+        return r.stdout;
+    }
+    function fixture(work:string,data:int,body:string):string {
+        let path=work+"/test.pg";
+        Fs.write(path,Json.str(data,"prefix")+body+"\n}}\n");return path;
+    }
+    function valid(work:string,data:int):void {
+        let cases=Json.strings(Json.get(data,"valid"));
+        Check.expect(cases.length==18,"valid ownership fixtures");
+        for(body of cases){
+            let src=this.fixture(work,data,body);
+            for(tier of Check.tiers()){
+                Check.equal(this.call(work,["run",src,tier,"--cache-dir",work+"/cache"]),"42",body);
+            }
+            this.call(work,["check",src,"--target=node"]);
+        }
+        IO.print("Accepted on VM, LLVM and WASM: "+cases.length);
+    }
+    function invalid(work:string,data:int):void {
+        let bad=Json.get(data,"reject");
+        let n=0;
+        for(code of Json.keys(bad)){
+            for(body of Json.strings(Json.get(bad,code))){
+                let file=this.fixture(work,data,body);
+                this.call(work,["check",file],code);
+                this.call(work,["check",file,"--target=browser"],code);n++;
+            }
+        }
+        for(row of Json.values(Json.get(data,"additional"))){
+            let pair=Json.strings(row);
+            let file=work+"/bad.pg";Fs.write(file,"component A {"+pair[0]+"}");
+            this.call(work,["ownership",file],pair[1]);
+            this.call(work,["check",file,"--target=node","--ownership"],pair[1]);n++;
+        }
+        Check.expect(n==29,"negative ownership fixtures");
+        IO.print("Rejected unsafe or unsupported programs: "+n);
+    }
+    function modes(work:string):void {
+        let src=work+"/legacy.pg";let cache=work+"/cache";
+        let dir=Check.example("ownership/");
+        Fs.write(src,"component A{function main():int{let a:int[]=[42];let b=a;return a[0];}}");
+        Check.equal(this.call(work,["run",src,"--cache-dir",cache]),"42","legacy alias");
+        this.call(work,["run",src,"--cache-dir",cache,"--ownership"],"PGO1001");
+        let legacy=Json.parse(this.call(work,["check",src,"--cache-dir",cache]));
+        Check.expect(!Json.yes(legacy,"ownership"),"legacy mode");
+        let base=work+"/bad";
+        this.call(work,["build",dir+"moved.pg","-o",base+".pgi"],"PGO1001");
+        Check.expect(!Fs.file(base+".pgi"),"no invalid image");
+        this.call(work,["build",dir+"moved.pg","--target=node","-o",base+".wasm"],"PGO1001");
+        Check.expect(!Fs.file(base+".wasm") && !Fs.file(base+".mjs"),"no invalid web artifacts");
+        this.call(work,["check",src,"--target=browser"]);
+        this.call(work,["check",src,"--target=browser","--ownership"],"PGO1001");
+        let strict=Json.parse(this.call(work,["check",dir+"valid.pg"]));
+        Check.expect(Json.yes(strict,"ownership"),"source ownership");
+        for(tier of Check.tiers()){
+            Check.equal(this.call(work,["run",dir+"valid.pg",tier,"--cache-dir",cache]),"42",tier);
+        }
+        let args=["run",Check.example("contracts/safe.pg"),"pick","--ownership","--prove",
+                  "--args","[[42],0]","--cache-dir",cache];
+        Check.equal(this.call(work,args),"42","ownership with proof gate");
+        IO.print("Checked legacy aliases, inter-module loans and proof gate.");
+    }
+    function main():void {
+        let dir=Check.temp();
+        let data=Json.parse(Fs.utf8(Check.file("tests/data/ownership.json")));
+        this.valid(dir,data);this.invalid(dir,data);this.modes(dir);
+    }
+}
+export {OwnershipTest}

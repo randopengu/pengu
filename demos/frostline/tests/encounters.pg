@@ -1,0 +1,70 @@
+import layout "../src/frame.pgl";
+import {Fixed} from "packages/p3d/physics";
+import {IO} from "packages/node";
+import {Inputs} from "./inputs.pg";
+import {Port,Replay} from "./port.pg";
+
+component Encounters {
+    function retaliation():void {
+        let keys=Inputs.through("gate");
+        Inputs.hold(keys,115,16);
+        let id=Replay.play("--node",keys);
+        let g=Frame.create();
+        let alert=false;let x=0;let shots=0;let bolt=false;
+        for(i in 0..Port.size(id)){
+            Port.copy(id,i,g);
+            if(g.bossHealth>=1180){continue;}
+            if(!alert){
+                IO.check(g.objective==2 && g.player.z<2820,"Warden alerted after the trigger");
+                alert=true;x=g.robots[8].x;shots=g.nextShot;
+            }
+            for(j in 0..g.shots.length){if(g.shots[j].kind==2){bolt=true;}}
+        }
+        IO.check(alert && bolt,"Warden never fired");
+        IO.check(g.robots[8].x!=x && g.nextShot>shots,"Warden did not move");
+        Port.close(id);
+    }
+    function contact():void {
+        let keys=Inputs.through("boss");
+        Inputs.hold(keys,1,65,-282,0);Inputs.hold(keys,135,65);
+        let id=Replay.play("--vm",keys);
+        let g=Frame.create();
+        let gap=2147483647;
+        let start=Inputs.index("boss");
+        for(i in start..Port.size(id)){
+            Port.copy(id,i,g);
+            let dx=g.player.x-g.robots[8].x;
+            let dz=g.player.z-g.robots[8].z;
+            gap=Fixed.min(gap,dx*dx+dz*dz);
+        }
+        IO.check(gap>=187*187 && gap<=202*202,"Clipping at Warden core");
+        Port.close(id);
+    }
+    function recover(side:int,mode:string):void {
+        let keys=Inputs.through("sentry");
+        Inputs.hold(keys,1,0,618,137);
+        Inputs.hold(keys,22,65);
+        Inputs.hold(keys,99,side);
+        let start=keys.length/3;
+        Inputs.hold(keys,207,65);
+        let id=Replay.play(mode,keys);
+        let g=Frame.create();
+        Port.copy(id,start+80,g);
+        IO.check(g.boosts==1 && g.player.y==400,"Side launch");
+        Port.copy(id,start+143,g);
+        IO.check(g.player.y==0 && g.player.z>9000,"Fell off the bridge");
+        Port.copy(id,start+180,g);
+        IO.check(g.boosts==2 && g.player.vz<0 && g.player.y>500,"Reverse launch");
+        Port.copy(id,Port.size(id)-1,g);
+        IO.check(g.mode==2 && g.player.y==400,
+            "Missed a return pad on the lower level");
+        Port.close(id);
+    }
+    function check():void {
+        this.recover(72,"--node");this.recover(68,"--vm");
+        IO.print("Both flank pads returned the player to the bridge.");
+        this.retaliation();this.contact();
+        IO.print("Warden retaliation and body collision passed.");
+    }
+}
+export {Encounters}

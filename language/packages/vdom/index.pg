@@ -1,0 +1,8 @@
+// VDOM package index — re-exports split modules (ticket #57/#58)
+import { VNode } from './VNode.pg';
+import { Patch } from './Patch.pg';
+import { VDOMDiff } from './vdom-diff.pg';
+
+export { VNode };
+export { Patch };
+export { VDOMDiff };

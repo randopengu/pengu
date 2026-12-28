@@ -1,0 +1,64 @@
+import {Fs,Path,System,Process} from "packages/node";
+
+component Llvm {
+    function inDir(folder:string):string {
+        for(suffix of [".so",".dylib"]){
+            if(Fs.file(folder+"/libLLVM"+suffix)){return folder+"/libLLVM"+suffix;}
+        }
+        for(i in 0..8){
+            let name=folder+"/libLLVM-"+(22-i);
+            for(ext of [".so",".so.1",".dylib"]){if(Fs.file(name+ext)){return name+ext;}}
+        }
+        return "";
+    }
+    function config(name:string):string {
+        for(dir of StringUtils.split(System.env("PATH"),":")){
+            let tool=dir+"/"+name;
+            if(dir=="" || !Fs.executable(tool)){continue;}
+            let ver=Process.run(tool,["--version"]);
+            if(ver.status!=0){continue;}
+            let first=StringUtils.split(ver.stdout.trim(),".")[0];
+            if(first.length<2 || (first[0]==49 && first[1]<53)){continue;}
+            let found=Process.run(tool,["--libdir"]);
+            if(found.status==0){return this.inDir(found.stdout.trim());}
+        }
+        return "";
+    }
+    function library():string {
+        let lib=System.env("PENGU_LLVM");
+        if(lib!=""){
+            System.require(lib[0]==47 && Fs.file(lib),"PENGU_LLVM must name an absolute LLVM library path: "+lib);
+            return lib;
+        }
+        let local=this.inDir(Path.absolute(".tools/llvm/lib"));
+        if(local!=""){return local;}
+        for(i in 0..9){
+            let cmd=i==0?"llvm-config":"llvm-config-"+(23-i);
+            let value=this.config(cmd);
+            if(value!=""){return value;}
+        }
+        return this.distro();
+    }
+    function distro():string {
+        let dirs=["/opt/homebrew/opt/llvm/lib","/usr/local/opt/llvm/lib"];
+        for(i in 0..8){dirs.push("/usr/lib/llvm-"+(22-i)+"/lib");}
+        if(Fs.directory("/usr/lib")){
+            for(child of Fs.list("/usr/lib")){
+                if(StringUtils.endsWith(child,"-linux-gnu")){dirs.push("/usr/lib/"+child);}
+            }
+        }
+        for(dir of dirs.concat(["/usr/lib","/usr/lib64"])){
+            let path=this.inDir(dir);
+            if(path!=""){return path;}
+        }
+        System.fail("Install LLVM 15 or later or set PENGU_LLVM to the absolute path of libLLVM.");
+        return "";
+    }
+    function link():string[] {
+        let lib=this.library();
+        let flags=[lib,"-Wl,-rpath,"+Path.parent(lib)];
+        if(System.os()=="darwin"){flags.push("-Wl,-rpath,/usr/lib");}
+        return flags;
+    }
+}
+export {Llvm}

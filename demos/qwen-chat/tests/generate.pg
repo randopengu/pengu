@@ -1,0 +1,25 @@
+import {Session,Verify} from "./session.pg";
+import {Generate} from "../generate.pg";
+import {Guest} from "packages/node/instance.pg";
+import {Process,IO,Json,System} from "packages/node";
+
+component GenerationTest {
+    function main():void {
+        let args=Process.args();
+        System.require(args.length>=2,"Supply MODEL PROMPT [COUNT WORKERS MODE CONTEXT]");
+        let count=Verify.number(args,2,8);
+        let workers=Verify.number(args,3,12);
+        let mode=args.length>4?args[4]:"direct";
+        let id=Session.open(args[0],workers);let width=Session.call(id,"initModel",[]);
+        let tokens=Session.prompt(id,args[1],mode);
+        Session.action(id,"begin",[Verify.number(args,5,128)]);
+        let meta=Json.object();Json.setInt(meta,"width",width);
+        Json.setInt(meta,"threads",workers);Json.setInt(meta,"bytes",Guest.memory(id));
+        Json.put(meta,"ids",Json.words(Guest.array(id,tokens)));IO.print(Json.dump(meta));
+        let result=Generate.run(id,tokens,count,false,false,true);
+        let summary=Generate.json(result,width,workers);
+        for(k of ["input","workers","backend","tokensPerSecond"]){Json.erase(summary,k);}
+        IO.print(Json.dump(summary));Guest.close(id);
+    }
+}
+export {GenerationTest}

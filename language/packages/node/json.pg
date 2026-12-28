@@ -1,0 +1,48 @@
+// JSON values belong to this program. 0 denotes a missing field or invalid document.
+component Json {
+    wasm function read(text:string):int;
+    wasm function same(a:int,b:int):bool;
+    wasm function dump(value:int):string;
+    wasm function pretty(value:int):string;
+    wasm function quote(text:string):string;
+    wasm function kind(value:int):string;
+    wasm function object():int;
+    wasm function array():int;
+    wasm function keys(value:int):string[];
+    wasm function count(value:int):int;
+    wasm function item(value:int,i:int):int;
+    wasm function get(value:int,key:string):int;
+    wasm function put(value:int,key:string,entry:int):void;
+    wasm function push(value:int,entry:int):void;
+    wasm function text(value:int):string;
+    wasm function number(value:int):int;
+    wasm function truth(value:int):bool;
+    wasm function ints(value:int):int[];
+    wasm function strings(value:int):string[];
+    wasm function literal(text:string):int;
+    wasm function integer(n:int):int;
+    wasm function words(data:int[]):int;
+    wasm function list(items:string[]):int;
+    wasm function numeric(value:int):decimal;
+    wasm function real(value:decimal):int;
+    wasm function assign(array:int,index:int,value:int):void;
+    wasm function erase(obj:int,key:string):void;
+    wasm function clone(value:int):int;
+    function parse(text:string):int {
+        let value=this.read(text);
+        if(value==0){throw "Invalid JSON";}
+        return value;
+    }
+    function flag(yes:bool):int {return this.read(yes?"true":"false");}
+    function set(obj:int,key:string,s:string):void {this.put(obj,key,this.literal(s));}
+    function setInt(obj:int,key:string,n:int):void {this.put(obj,key,this.integer(n));}
+    function str(obj:int,key:string):string {return this.text(this.get(obj,key));}
+    function num(obj:int,key:string):int {return this.number(this.get(obj,key));}
+    function yes(obj:int,key:string):bool {return this.truth(this.get(obj,key));}
+    function values(arr:int):int[] {
+        let result:int[]=[];
+        for(i in 0..this.count(arr)){result.push(this.item(arr,i));}
+        return result;
+    }
+}
+export {Json}

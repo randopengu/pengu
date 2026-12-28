@@ -1,0 +1,42 @@
+// Both the native launcher and the portable CLI use the same game options.
+struct GameOptions { mode:string,tier:string,headless:bool,format:string,trace:string,folder:string }
+component GameArgs {
+    function usage():string {
+        return "Usage: pengu demo frostline [--native|--jit|--vm|--self|--node|--browser] [--frontend pengu] [--headless [--json|--raw-json] | --replay TRACE --captures DIR]";
+    }
+    function stream(o:GameOptions,args:string[]):void {
+        o.headless=true;
+        if(args.length==0){return;}
+        if(args.length!=1 || (args[0]!="--json" && args[0]!="--raw-json")){throw this.usage();}
+        o.format=args[0];
+    }
+    function view(o:GameOptions,args:string[]):void {
+        if(args.length==0){return;}
+        let action=args.shift();
+        if(action=="--headless"){this.stream(o,args);return;}
+        if(action!="--replay" || args.length!=3 || args[1]!="--captures"){throw this.usage();}
+        if(args[0]=="" || args[2]==""){throw this.usage();}
+        o.trace=args[0];o.folder=args[2];
+    }
+    function tier(mode:string,args:string[]):string {
+        if(mode=="--node"){return "";}
+        if(!["--native","--vm","--jit","--self"].includes(mode)){throw this.usage();}
+        if(args.length>0 && args[0]=="--frontend"){
+            args.shift();
+            if(args.length==0 || args.shift()!="pengu"){throw this.usage();}
+        }
+        if(mode=="--vm" || mode=="--self"){return "--vm";}
+        return "--jit";
+    }
+    function parse(args:string[],fallback:string):GameOptions {
+        let mode=args.length>0?args.shift():fallback;
+        let o:GameOptions={mode:mode,tier:"",headless:false,format:"",trace:"",folder:""};
+        if(mode=="--browser" || mode=="--help" || mode=="-h"){
+            if(args.length>0){throw this.usage();}
+            return o;
+        }
+        o.tier=this.tier(mode,args);
+        this.view(o,args);return o;
+    }
+}
+export {GameOptions,GameArgs}

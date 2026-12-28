@@ -1,0 +1,4 @@
+struct TarEntry {
+    path:string, kind:string, link:string, size:int, mode:int, uid:int, gid:int, mtime:long, data:int[]
+}
+export {TarEntry}

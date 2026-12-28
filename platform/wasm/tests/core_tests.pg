@@ -1,0 +1,232 @@
+import {Arena} from "../../../native/sys/memory.pg";
+import {IO} from "../../../native/sys/io.pg";
+import {Imports} from "../call.pg";
+import {Wamr} from "../api.pg";
+import {Build} from "./fixture.pg";
+import {Kit} from "./kit.pg";
+import {Wire} from "../binary.pg";
+import {Check} from "./assert.pg";
+import {NativeMath} from "../native_math.pg";
+
+component CoreTests {
+    function arithmetic(symbols:Imports):void {
+        let f=Build.begin();
+        Build.fn(f,"main","","i",[65,6,65,7,108]);
+        Kit.value(symbols,Build.normal(f),"main",[],42);
+    }
+    function limits(symbols:Imports):void {
+        let f=Build.begin();
+        // memory.grow with a request of 1100 pages, and a spinning loop.
+        Build.fn(f,"grow","","i",[65,204,8,64,0]);
+        Build.fn(f,"unreachableAfterLimit","","i",[65,204,8,64,0,26,0]);
+        Build.fn(f,"spin","","i",[3,64,12,0,11,65,0]);
+        Build.fn(f,"initial","","i",[63,0]);
+        let bytes=Build.normal(f);
+        Kit.reject(symbols,bytes,"grow",[],"memory grow");
+        Kit.reject(symbols,bytes,"unreachableAfterLimit",[],"memory grow exceeds limit");
+        Wamr.wasm_runtime_set_growth_limit_traps(0);
+        try{Kit.value(symbols,bytes,"grow",[],-1);}
+        finally{Wamr.wasm_runtime_set_growth_limit_traps(1);}
+        Kit.reject(symbols,bytes,"spin",[],"fuel");
+        Kit.value(symbols,bytes,"initial",[],1);
+    }
+    function table(symbols:Imports):void {
+        let f=Build.begin();Build.tableImport(f,[0,1]);
+        let grow=[208,112,32,0,252,15,0];
+        Build.fn(f,"grow","i","i",grow);
+        let bytes=Build.normal(f);
+        Kit.value(symbols,bytes,"grow",[0],1);
+        Kit.value(symbols,bytes,"grow",[4095],1);
+        Kit.reject(symbols,bytes,"grow",[4096],"table grow exceeds limit");
+        Kit.reject(symbols,bytes,"grow",[-1],"table grow exceeds limit");
+        let small=Build.begin();Build.tableImport(small,[1,1,2]);
+        Build.fn(small,"grow","i","i",grow);
+        let declared=Build.normal(small);
+        Kit.value(symbols,declared,"grow",[1],1);
+        Kit.reject(symbols,declared,"grow",[2],"table grow exceeds limit");
+        // Ordinary embeddings retain the standard Wasm failure result.
+        Wamr.wasm_runtime_set_growth_limit_traps(0);
+        try{Kit.value(symbols,declared,"grow",[2],-1);}
+        finally{Wamr.wasm_runtime_set_growth_limit_traps(1);}
+    }
+    function unsupported(symbols:Imports):void {
+        let f=Build.begin();
+        Build.env(f,"pretendToWork","","i");
+        Build.fn(f,"unused","","i",[65,42]);
+        Kit.reject(symbols,Build.normal(f),"unused",[],"pretendToWork");
+        let bad=Build.begin();
+        Build.env(bad,"___pengu_malloc","i","i");
+        Kit.reject(symbols,Build.normal(bad),"unused",[],"native ABI import mismatch");
+        let multi=Build.begin();
+        Build.env(multi,"__pengu_malloc","i","ii");
+        Kit.reject(symbols,Build.normal(multi),"unused",[],"native ABI import mismatch");
+    }
+    function explicitLifecycle(symbols:Imports):void {
+        let init=Build.begin();
+        Build.fn(init,"__wasm_call_ctors","","",[3,64,12,0,11]);
+        Build.fn(init,"__post_instantiate","","i",[65,42]);
+        Build.fn(init,"@__post_instantiate","","i",[65,7]);
+        Build.fn(init,"main","","i",[65,11]);
+        let bytes=Build.normal(init);
+        Kit.value(symbols,bytes,"main",[],11);
+        Kit.value(symbols,bytes,"__post_instantiate",[],42);
+        Kit.value(symbols,bytes,"@__post_instantiate",[],7);
+        Kit.reject(symbols,bytes,"__wasm_call_ctors",[],"fuel");
+    }
+    function manifest(symbols:Imports):void {
+        let f=Build.begin();
+        Build.fn(f,"main","","i",[65,0]);
+        let out=Build.module(f);
+        Kit.reject(symbols,Wire.view(out),"main",[],"missing pengu.host.v1");
+        Build.meta(out,"{\"abi\":2}");
+        Kit.reject(symbols,Wire.view(out),"main",[],"unsupported Pengu host ABI");
+        Build.meta(out,"{}");
+        Kit.reject(symbols,Wire.view(out),"main",[],"duplicate Pengu ABI");
+        let overlap="\"strings\":[{\"offset\":4096,\"value\":\"hello\"},{\"offset\":4097,\"value\":\"world\"}]";
+        Kit.reject(symbols,Build.pack(f,overlap),"main",[],"overlapping static strings");
+        Kit.reject(symbols,Build.pack(f,"\"strings\":[],\"extra\":1"),"main",[],"unknown field");
+        let start=Build.module(f);
+        Wire.bytes(start,[8,1,0]);
+        Kit.reject(symbols,Wire.view(start),"main",[],"WASM start section");
+    }
+    function strings(symbols:Imports):void {
+        let f=Build.begin();
+        Build.env(f,"__pengu_string_literal","i","i");
+        Build.env(f,"__pengu_str_concat","ii","i");
+        Build.env(f,"__pengu_str_length","i","i");
+        Build.env(f,"__pengu_str_char_at","ii","i");
+        Build.fn(f,"main","","i",[65,0,16,0,65,1,16,0,16,1,16,2]);
+        Build.fn(f,"length","i","i",[32,0,16,2]);
+        Build.fn(f,"unit","i","i",[65,1,16,0,32,0,16,3]);
+        // Literal order is distinct from the index sorted by memory address.
+        let doc="\"strings\":[{\"offset\":4200,\"value\":\"Привет\"},{\"offset\":4096,\"value\":\"🐧\"}]";
+        let b=Build.pack(f,doc);
+        Kit.value(symbols,b,"main",[],8);
+        Kit.value(symbols,b,"unit",[0],55357);
+        Kit.value(symbols,b,"unit",[1],56359);
+        Kit.value(symbols,b,"unit",[-1],0);
+        Kit.reject(symbols,b,"length",[2147483647],"out of bounds");
+        Kit.reject(symbols,Build.normal(f),"main",[],"unknown string literal");
+    }
+    function dataOrder(symbols:Imports):void {
+        let f=Build.begin();
+        Build.segment(f,4096,[88,89,90]);
+        Wire.bytes(f.data,[1,1,123]);f.segments++;
+        Wire.bytes(f.data,[2,0,65,129,32,11,1,27]);f.segments++;
+        Build.fn(f,"byte","i","i",[32,0,45,0,0]);
+        let b=Build.pack(f,"\"strings\":[{\"offset\":4096,\"value\":\"hello\"}]");
+        Kit.value(symbols,b,"byte",[4096],88);
+        Kit.value(symbols,b,"byte",[4097],27);
+        Kit.value(symbols,b,"byte",[4099],108);
+        Kit.value(symbols,b,"byte",[0],0);
+    }
+    function transforms(symbols:Imports):void {
+        let f=Build.begin();
+        Build.env(f,"__pengu_str_replace_all","iii","i");
+        Build.env(f,"__pengu_str_split","ii","i");
+        Build.env(f,"__pengu_str_join","ii","i");
+        Build.env(f,"__pengu_str_equal","ii","i");
+        Build.env(f,"__pengu_str_substring","iii","i");
+        // Compare replacing all commas to joining the comma split with '|'.
+        Build.fn(f,"same","iii","i",[32,0,32,1,32,2,16,0,32,0,32,1,16,1,32,2,16,2,16,3]);
+        Build.fn(f,"slice","iii","i",[32,0,32,1,32,2,16,4,32,0,16,3]);
+        let doc="\"strings\":[{\"offset\":4096,\"value\":\"a,b,,c,\"},"+
+            "{\"offset\":4200,\"value\":\",\"},{\"offset\":4300,\"value\":\"|\"}]";
+        let b=Build.pack(f,doc);
+        Kit.value(symbols,b,"same",[4096,4200,4300],1);
+        Kit.value(symbols,b,"slice",[4096,-1,100],1);
+        Kit.value(symbols,b,"slice",[4096,1,2],0);
+    }
+    function allocator(symbols:Imports):void {
+        let f=Build.begin();
+        Build.env(f,"__pengu_malloc","i","i");
+        Build.env(f,"__pengu_free","i","");
+        Build.env(f,"__pengu_realloc","ii","i");
+        Build.env(f,"__pengu_memset","iii","");
+        Build.env(f,"__pengu_memcpy","iii","");
+        Build.code(f,"reuse","","i",1,[65,32,16,0,34,0,16,1,65,32,16,0,32,0,70]);
+        Build.code(f,"double","","i",1,[65,32,16,0,34,0,16,1,32,0,16,1,65,0]);
+        // Allocate, write 42, reallocate, then copy a byte to address 100.
+        Build.code(f,"move","","i",1,[65,16,16,0,34,0,65,42,65,1,16,3,
+            65,228,0,32,0,65,32,16,2,65,1,16,4,65,228,0,45,0,0]);
+        let b=Build.normal(f);
+        Kit.value(symbols,b,"reuse",[],1);
+        Kit.value(symbols,b,"move",[],42);
+        Kit.reject(symbols,b,"double",[],"double free");
+    }
+    function arrays(symbols:Imports):void {
+        let f=Build.begin();
+        Build.env(f,"__pengu_create_array","iii","i");
+        Build.env(f,"__pengu_array_get","iii","i");
+        Build.env(f,"__pengu_array_set","iiii","");
+        Build.segment(f,1024,[251,255,255,255,7,0,0,0]);
+        Build.code(f,"probe","i","i",1,[65,128,8,65,2,65,4,16,0,34,1,
+            65,1,65,19,65,4,16,2,32,1,32,0,65,4,16,1]);
+        Build.fn(f,"create","iii","i",[32,0,32,1,32,2,16,0]);
+        let b=Build.normal(f);
+        Kit.value(symbols,b,"probe",[0],-5);Kit.value(symbols,b,"probe",[1],19);
+        let indices=[-1,2,100];
+        for(i of indices){Kit.reject(symbols,b,"probe",[i],"array index out of bounds");}
+        Kit.reject(symbols,b,"create",[1024,1,8],"invalid native array");
+        Kit.reject(symbols,b,"create",[-4,1,4],"invalid native array");
+        Kit.reject(symbols,b,"create",[1024,-1,4],"invalid native array");
+        Kit.reject(symbols,b,"create",[2147483644,2,4],"source exceeds");
+    }
+    function wide(symbols:Imports):void {
+        let f=Build.begin();
+        Build.env(f,"__pengu_malloc","i","i");
+        Build.env(f,"__pengu_array_set_i64","iiI","");
+        Build.env(f,"__pengu_array_get_i64","ii","I");
+        Build.env(f,"__pengu_array_get_f64","ii","F");
+        Build.env(f,"__pengu_array_set_f64","iiF","");
+        // Write signed i64, read through f64, then round-trip the raw bits.
+        Build.code(f,"roundTrip","i","i",1,[65,24,16,0,34,1,65,2,54,2,0,
+            32,1,65,0,66,86,16,1,32,1,65,1,32,1,65,0,16,3,16,4,
+            32,1,32,0,16,2,167]);
+        Build.fn(f,"raw","","i",[65,128,8,65,0,16,2,167]);
+        let b=Build.normal(f);
+        Kit.value(symbols,b,"roundTrip",[1],-42);
+        Kit.reject(symbols,b,"roundTrip",[2],"array index");
+        Kit.reject(symbols,b,"raw",[],"not a live allocation");
+    }
+    function math(symbols:Imports):void {
+        let f=Build.begin();Build.host(f,"pengu.math.v1","gcd","ii","i");
+        Build.fn(f,"run","ii","i",[32,0,32,1,16,0]);
+        let b=Build.normal(f);
+        Kit.value(symbols,b,"run",[42,30],6);
+        Kit.reject(symbols,b,"run",[-1,2],"nonnegative");
+        this.badMath(symbols,"pengu.math.v1","unknown","");
+        this.badMath(symbols,"pengu.math.v1","gcd","i");
+        this.badMath(symbols,"pengu.math.v2","gcd","ii");
+        Check.equal(NativeMath.gcd(0,0),0,"gcd(0,0)");
+        Check.equal(NativeMath.gcd(2147483647,2147483647),2147483647,"maximum gcd");
+        Check.equal(NativeMath.ceilDiv(2147483647,2),1073741824,"rounded division");
+        Check.equal(NativeMath.ceilDiv(0,3),0,"zero numerator");
+        Check.ok(NativeMath.sqrt(6.25)==2.5,"sqrt");
+        Check.ok(NativeMath.hypot(3.0,4.0)==5.0,"hypot");
+        this.invalidDomains();
+    }
+    function invalidDomains():void {
+        let max=bridgeF64Bits(2146435071,-1);let nan=bridgeF64Bits(2146959360,0);
+        let errors=0;
+        try{NativeMath.ceilDiv(1,0);}catch(e){Check.contains(e,"divisor");errors++;}
+        try{NativeMath.sqrt(-1.0);}catch(e){Check.contains(e,"nonnegative");errors++;}
+        try{NativeMath.sqrt(nan);}catch(e){Check.contains(e,"finite");errors++;}
+        try{NativeMath.hypot(max,max);}catch(e){Check.contains(e,"range");errors++;}
+        Check.equal(errors,4,"invalid domains rejected");
+    }
+    function badMath(symbols:Imports,mod:string,name:string,params:string):void {
+        let f=Build.begin();Build.host(f,mod,name,params,"i");
+        Kit.reject(symbols,Build.normal(f),"main",[],"native ABI import mismatch");
+    }
+    function run(symbols:Imports):void {
+        let m=Arena.mark();
+        this.arithmetic(symbols);this.limits(symbols);this.table(symbols);
+        this.unsupported(symbols);this.explicitLifecycle(symbols);this.manifest(symbols);
+        this.strings(symbols);this.dataOrder(symbols);this.transforms(symbols);this.allocator(symbols);
+        this.arrays(symbols);this.wide(symbols);this.math(symbols);
+        Arena.release(m);
+        IO.out("Wasm arithmetic, ABI, limits, arrays, strings and numerical domains passed");
+    }
+}
+export {CoreTests}

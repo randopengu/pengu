@@ -1,0 +1,59 @@
+import {Source,Scan} from "packages/source";
+import {Bind} from "packages/pgx";
+
+component Highlight {
+    function identifier(s:Source):string {
+        let first=Scan.peek(s);let word=Scan.name(s);
+        if(first>=65 && first<=90){return "t";}
+        if(["int","f32","bool","decimal","long","string"].includes(word)){return "t";}
+        if(["import","from","export","component","function","return","let","const","for","of","in"].includes(word)){return "k";}
+        if(["if","else","this","true","false","break","continue","while","void","state","relation"].includes(word)){return "k";}
+        return "";
+    }
+    function token(s:Source):string {
+        let c=Scan.peek(s);
+        if(Scan.id(c)){return this.identifier(s);}
+        if(Scan.digit(c)){
+            this.number(s);
+            return "n";
+        }
+        if(Scan.starts(s,"//")){
+            while(s.at<s.data.length && Scan.peek(s)!=10){s.at++;}
+            return "c";
+        }
+        if(c==34 || c==39){this.quoted(s,c);return "s";}
+        s.at++;return "";
+    }
+    function number(s:Source):void {
+        while(Scan.digit(Scan.peek(s))){s.at++;}
+        if(Scan.peek(s)==46 && Scan.digit(Scan.peek(s,1))){
+            s.at++;while(Scan.digit(Scan.peek(s))){s.at++;}
+        }
+    }
+    function quoted(s:Source,q:int):void {
+        s.at++;
+        while(s.at<s.data.length){
+            let c=Scan.advance(s);
+            if(c==q || c==10){return;}
+            if(c==92 && Scan.peek(s)>=0){s.at++;}
+        }
+    }
+    function markup(text:string,editor:bool):string {
+        let scan=Scan.open("sample",text);let start=0;let out:string[]=[];
+        while(scan.at<text.length){
+            let at=scan.at;let kind=this.token(scan);
+            if(kind==""){continue;}
+            out.push(Bind.escape(StringUtils.substring(text,start,at)));
+            let value=Bind.escape(Scan.since(scan,at));
+            if(editor){value="<span class=\""+kind+"\">"+value+"</span>";}
+            else if(kind=="n"){value="<em>"+value+"</em>";}
+            else if(kind=="k" || value=="int"){value="<b>"+value+"</b>";}
+            out.push(value);start=scan.at;
+        }
+        out.push(Bind.escape(Scan.since(scan,start)));
+        return out.join("");
+    }
+    function sample(text:string):string {return this.markup(text,false);}
+    function editor(text:string):string {return this.markup(text,true)+"\n";}
+}
+export {Highlight}

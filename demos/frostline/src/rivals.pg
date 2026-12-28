@@ -1,0 +1,77 @@
+import layout "./frame.pgl";
+import {Events} from "./events.pg";
+import {Fixed} from "packages/p3d/math/fixed.pg";
+import {Trace} from "./trace.pg";
+import {Shots} from "./shots.pg";
+import {Runner} from "./runner.pg";
+
+component Rivals {
+    // An opponent below the bridge can head for a pad on either flank.
+    function climb(game:Frame,i:int,k:int):bool {
+        if(game.robots[i].y>92 || game.squad[k].boost>0){return false;}
+        if(game.player.y<300 && k!=1 && game.robots[i].z<8600){return false;}
+        let pad=4;
+        if(game.robots[i].x>=0){pad=5;}
+        if(game.robots[i].z>8080){pad=pad+2;}
+        let x=game.pads[pad].x-game.robots[i].x;
+        let z=game.pads[pad].z-game.robots[i].z;
+        let d=Fixed.divisor(x,0,z);
+        Runner.run(game,i,k,x*9/d,z*9/d);
+        return true;
+    }
+    function evade(game:Frame,i:int,k:int,x:int,z:int,d:int):void {
+        if(this.climb(game,i,k)){return;}
+        let until=game.squad[k].strafe;
+        if(until<=1){
+            game.robots[i].side= -game.robots[i].side;
+            until=32+(game.robots[i].age*29)%39;
+        }
+        game.squad[k].strafe=until-1;
+        let range=610+k*330;
+        let approach=Fixed.clamp((d-range)/75,-5,6);
+        let side=game.robots[i].side*(9-k);
+        let vx=(x*approach+z*side)/d;
+        let vz=(z*approach-x*side)/d;
+        let edge=game.robots[i].z+vz;
+        if(game.robots[i].y>810 && edge<9400){vz=5;}
+        if(game.robots[i].y>400 && edge<7620){vz=6;}
+        if(game.squad[k].boost>0){vx=vx/2;}
+        Runner.run(game,i,k,vx,vz);
+    }
+    function burst(game:Frame,i:int,k:int):void {
+        let x=game.robots[i].x;
+        let y=game.robots[i].y+45;
+        let z=game.robots[i].z;
+        if(!Trace.visible(game,x,y,z)){
+            game.robots[i].cooldown=12;
+            game.squad[k].burst=0;
+            return;
+        }
+        let lead=3+k;
+        let dx=game.player.x+game.player.vx*lead-x;
+        let dz=game.player.z+game.player.vz*lead-z;
+        let dy=game.player.y+108-y;
+        let length=Fixed.divisor(dx,dy,dz);
+        let jitter=(game.robots[i].age*47)%67-33;
+        Shots.launch(game,4,x,y,z,(dx*1024+dz*jitter)/length,dy*1024/length,(dz*1024-dx*jitter)/length);
+        game.squad[k].attack=5;
+        Events.sound(game,32768);
+        game.squad[k].burst=game.squad[k].burst+1;
+        game.robots[i].cooldown=7;
+        if(game.squad[k].burst>=3){
+            game.squad[k].burst=0;
+            game.robots[i].cooldown=78+13*k;
+        }
+    }
+    function update(game:Frame,i:int,x:int,z:int,d:int):void {
+        let k=i-11;
+        if(game.player.z<5690 && game.robots[i].alert==0){return;}
+        game.robots[i].alert=1;
+        game.robots[i].pitch=Fixed.clamp((game.player.y+108-game.robots[i].y-45)*630/d,-430,430);
+        game.squad[k].attack=Fixed.max(0,game.squad[k].attack-1);
+        this.evade(game,i,k,x,z,d);
+        if(game.robots[i].cooldown>0){game.robots[i].cooldown=game.robots[i].cooldown-1;}
+        else if(d<2650){this.burst(game,i,k);}
+    }
+}
+export {Rivals}

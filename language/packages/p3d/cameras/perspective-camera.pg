@@ -1,0 +1,16 @@
+import {Matrix4} from "../math/matrix4.pg";
+
+component PerspectiveCamera {
+    function updateProjectionMatrix(out:decimal[],fovy:decimal,aspect:decimal,near:decimal,far:decimal):void {
+        Matrix4.perspective(out,fovy,aspect,near,far);
+    }
+    function viewMatrix(out:decimal[],x:decimal,y:decimal,z:decimal):void {
+        Matrix4.translation(out,-x,-y,-z);
+    }
+    function fitWidth(w:int,h:int,across:int,down:int):int {
+        if(w<=0 || h<=0 || across<=0 || down<=0){return 0;}
+        let maxWidth=h*across/down;
+        return w>maxWidth?maxWidth:w;
+    }
+}
+export {PerspectiveCamera}

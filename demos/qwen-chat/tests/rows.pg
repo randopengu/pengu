@@ -1,0 +1,50 @@
+import {System,IO,MathLib} from "packages/node";
+import {Assert} from "packages/test";
+import {Rows} from "../rows.pg";
+
+component RowChecks {
+    function weight(block:int,j:int):int {return (j*137+block)%256-128;}
+    function byteAt(i:int):int {
+        let offset=i%34;let start=i-offset;
+        if(offset==0){return 0;}
+        if(offset==1){return start%3==0?188:52;}
+        return this.weight(start,offset-2)&255;
+    }
+    function word(i:int):int {
+        return this.byteAt(i)|(this.byteAt(i+1)<<8)|(this.byteAt(i+2)<<16)|(this.byteAt(i+3)<<24);
+    }
+    function reference(row:int,stride:int,x:decimal[]):decimal {
+        let sum=0.0;
+        for(i in 0..(x.length/32)){
+            let offset=row*stride+i*34;
+            let lanes=[0.0,0.0,0.0,0.0];
+            for(k in 0..32){
+                let product=bridgeF32Mul(x[i*32+k],this.weight(offset,k));
+                lanes[k%4]=bridgeF32Add(lanes[k%4],product);
+            }
+            let dot=bridgeF32Add(bridgeF32Add(lanes[0],lanes[1]),bridgeF32Add(lanes[2],lanes[3]));
+            sum=bridgeF32Add(sum,bridgeF32Mul(dot,offset%3==0?-1.0:0.25));
+        }
+        return sum;
+    }
+    function main():void {
+        Rows.prepare();
+        let n=6144;let cols=2048;let stride=cols/32*34;
+        let weights=arrayFill(n*stride/8,bridgeI64Bits(0,0));
+        let x=arrayFill(cols,0.0);let out=arrayFill(n,0.0);
+        for(i in 0..cols){x[i]=bridgeF32Bits(bridgeF32ToBits(MathLib.sin(i*57)));}
+        for(i in 0..weights.length){weights[i]=bridgeI64Bits(this.word(i*8+4),this.word(i*8));}
+        for(k in 0..3){
+            let t=System.now();
+            Assert.equal(Rows.run(weights,stride,n,x,out),0);
+            let ns=System.now()-t;
+            if(ns>0){IO.print("Million weights/sec "+((bridgeI64Bits(0,n*cols)*1000)/ns));}
+        }
+        for(r of [0,1,n-1]){Assert.equal(bridgeF32ToBits(out[r]),bridgeF32ToBits(this.reference(r,stride,x)),"row "+r);}
+        Assert.equal(Rows.run(weights,stride,n+1,x,out),2);
+        weights[0]=bridgeI64Bits(0,32257);
+        Assert.equal(Rows.run(weights,stride,n,x,out),3);
+        IO.print("Q8_0 row checks passed.");
+    }
+}
+export {RowChecks}

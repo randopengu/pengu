@@ -1,0 +1,46 @@
+shader library Fiber {
+// Expand a guide into a group of tapered filaments in view-facing strips.
+// Both sample points on a cross-section get the same center and tangent.
+function p3Fiber(root:vec3,axis:vec3,shape:vec3,attr:vec3,guide:vec4,
+             camera:vec3,layer:f32,seconds:f32,pixel:f32,
+             out tangent:vec3,out detail:vec3):vec3{
+    let seed:f32=attr.x, t:f32=shape.y;
+    let h:vec3=fract((seed+.241*layer)*vec3(134.21,89.431,279.74));
+    let silk:bool=layer>.5;
+    let k:f32=silk?1.:0.;
+    let fray:f32=.65+1.25*h.y;
+    let phase:f32=seed*31.4159+attr.y;
+    let turn:f32=sin(phase+t*8.27);
+    let wave:f32=cos(phase+seconds*(3.8+seed*2.3)-t*7.3);
+    let loose:f32=smoothstep(.62,1.,t);
+    let gain:f32=attr.z*(.83+.24*h.x);
+    let mid:vec2=guide.xy*gain;
+    let tip:vec2=guide.zw*gain;
+    // Quadratic through the simulated midpoint and tip with a pinned root.
+    let q:vec2=2.*mid-.5*tip;
+    let delta:vec2=t*(2.*(1.-t)*q+t*tip);
+    let slope:vec2=(2.-4.*t)*q+2.*t*tip;
+    let stray:vec3=(h.zyx-.5)*k*fray*(.23+.34*t);
+    let flow:f32=sin(2.7*attr.y+seed*1.3+seconds*2.1-t*4.76);
+    let curl:f32=sin(t*(8.4+seed*3.2)+attr.y*1.28+seed*1.51);
+    let flutter:f32=(.17*wave+.095*sin(14.*t+phase)+.44*flow)*gain+turn*.21+curl*.36;
+    let offset:vec3=vec3(delta,abs(delta.x)*.086)+stray;
+    offset+=vec3(flutter*.62,flutter,-.166*turn)*(t+.37*loose);
+    offset-=axis*dot(axis,offset)*(.42*t);
+    tangent=normalize(axis*max(shape.z,1.)+vec3(slope,0.));
+    let edge:vec3=normalize(cross(tangent,camera));
+    let taper:f32=1.-smoothstep(.47,1.015,t);
+    let width:f32=mix(.071+.041*seed,.008+.007*h.x,k);
+    let radius:f32=width*taper;
+    let threshold:f32=pixel*.69;
+    let alpha:f32=clamp(radius/max(.0001,threshold),.0,1.);
+    let halfWidth:f32=max(radius,threshold);
+    detail=vec3(fract(seed*37.3+h.x*.23),alpha,turn);
+    return root+offset+edge*(shape.x*halfWidth);
+}
+
+function p3Lobe(tangent:vec3,halfAngle:vec3,shift:f32,power:f32):f32{
+    let d:f32=dot(tangent,halfAngle)+shift;
+    return pow(max(0.,1.-d*d),power);
+}
+}

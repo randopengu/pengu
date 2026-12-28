@@ -1,0 +1,80 @@
+import {Out} from "../../../native/sys/writer.pg";
+import {Utf} from "../../../native/sys/utf8.pg";
+import {Arena} from "../../../native/sys/memory.pg";
+import {IO} from "../../../native/sys/io.pg";
+import {Builder,Frame} from "../ui.pg";
+import {UI} from "../ui_session.pg";
+import {Metadata} from "../manifest.pg";
+import {Binary} from "../binary.pg";
+import {Check} from "./assert.pg";
+import {Build} from "./fixture.pg";
+import {Lifetime} from "./ui_lifetime_tests.pg";
+
+component FrameTests {
+    function unicode():void {
+        let b=Builder.open(["click","input"],4);
+        Builder.node(b,1,0,1,0);Builder.node(b,2,1,4,1);Builder.text(b,2,0,"🐧");
+        Builder.node(b,3,1,5,2);Builder.text(b,3,1,"Привет");
+        Builder.finish(b);
+        Check.ok(b.seq==4,"frame sequence");
+        Check.ok(b.nodes[2].value=="Привет","UTF-16 input");
+        let out=Builder.encode(b);let text=Utf.decode(out.data,out.n);
+        Check.contains(text,"🐧");Check.contains(text,"Привет");
+    }
+    function controls():void {
+        let b=Builder.open([],0);
+        Builder.node(b,1,0,1,0);Builder.node(b,2,1,3,0);
+        Builder.text(b,2,0,StringUtils.fromUnits([8,9,10,12,13,1,31,34,92]));
+        Builder.finish(b);
+        let out=Builder.encode(b);
+        Check.contains(Utf.decode(out.data,out.n),"\\b\\t\\n\\f\\r\\u0001\\u001f\\\"\\\\");
+    }
+    function badNode(b:Frame,id:int,parent:int,kind:int,event:int,part:string):void {
+        try{Builder.node(b,id,parent,kind,event);}catch(e){Check.contains(e,part);return;}
+        throw "invalid UI node accepted: "+part;
+    }
+    function nodes():void {
+        let b=Builder.open([],0);Builder.node(b,1,0,1,0);
+        this.badNode(b,1,1,3,0,"duplicate");
+        Builder.node(b,2,1,3,0);
+        this.badNode(b,3,2,3,0,"container");
+        this.badNode(b,3,7,3,0,"parent");
+        let f=Builder.open(["click"],0);Builder.node(f,1,0,1,0);
+        this.badNode(f,2,1,5,1,"event type mismatch");
+        Builder.node(f,2,1,4,1);
+        this.badNode(f,3,1,4,1,"duplicate UI event");
+        let d=Builder.open([],0);
+        for(i in 1..26){Builder.node(d,i,i-1,1,0);}
+        this.badNode(d,26,25,3,0,"depth");
+    }
+    function finish():void {
+        let b=Builder.open(["click"],0);let errors=0;
+        try{Builder.finish(b);}catch(e){Check.contains(e,"empty");errors++;}
+        Builder.node(b,1,0,1,0);
+        try{Builder.finish(b);}catch(e){Check.contains(e,"omitted");errors++;}
+        try{Builder.text(b,1,0,"x");}catch(e){Check.contains(e,"property");errors++;}
+        Builder.node(b,2,1,3,0);
+        let text=StringUtils.fromUnits(arrayFill(1048577,97));
+        try{Builder.text(b,2,0,text);}catch(e){Check.contains(e,"budget");errors++;}
+        Check.equal(errors,4,"invalid UI properties and frames");
+    }
+    function request():void {
+        let line=Out.make(128);Out.raw(line,"{\"event\":1,\"export\":\"arbitrary\"}");
+        try{UI.decode(line);}catch(e){Check.contains(e,"invalid native UI request");return;}
+        throw "extra request field accepted";
+    }
+    function invalidEvents():void {
+        let events="[{\"id\":2,\"kind\":\"click\",\"export\":\"__pengu_ui_event_2\"}]";
+        let fields="\"strings\":[],"+Lifetime.doc(2,"[]",events);
+        let bytes=Build.pack(Build.begin(),fields);
+        try{Metadata.read(Binary.scan(bytes));}catch(e){Check.contains(e,"invalid native UI event");return;}
+        throw "invalid event declaration accepted";
+    }
+    function run():void {
+        let mark=Arena.mark();
+        this.unicode();this.controls();this.nodes();this.finish();this.request();this.invalidEvents();
+        Arena.release(mark);
+        IO.out("Native UI tree, events, Unicode and protocol validation passed");
+    }
+}
+export {FrameTests}

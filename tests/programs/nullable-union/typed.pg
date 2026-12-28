@@ -1,0 +1,19 @@
+struct Reading { value:int|string|null }
+
+component Probe {
+    state { previous:int?=null; }
+    function defaultValue():int { return this.previous ?? 42; }
+
+    function classify(input:int|string|null):int {
+        if (input is int) { return input; }
+        if (input is string) { return input.length; }
+        return this.defaultValue();
+    }
+
+    function run():int {
+        let readings:Reading[]=[{value:null},{value:42}];
+        let payload=readings[1].value;
+        this.previous=payload as int;
+        return this.classify(readings[0].value);
+    }
+}

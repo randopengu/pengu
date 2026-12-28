@@ -1,0 +1,64 @@
+import {Fs,IO,Json} from "packages/node";
+import {CounterChecks} from "./counter/test.pg";
+import {Bindings} from "../tests/bindings.pg";
+import {Check} from "../tests/check.pg";
+
+component DemoChecks {
+    function station(dir:string):void {
+        let src=Check.file("demos/station/station-v12.pg");let wasm=dir+"/station.wasm";
+        Check.run(dir,["build",src,"--target=wasm-host","-o",wasm]);
+        let data=Json.parse(Fs.utf8(Check.file("demos/station/stress-128.json")));
+        let args=["run",wasm,"--parallel-invoke","PenguStation_scenario","4"];
+        let seeds=Json.values(Json.get(data,"seeds"));
+        for(seed of seeds){args.push(Json.dump(seed));}
+        let text=StringUtils.replaceAll(Check.run(dir,args),"\n"," ");
+        let actual=Json.array();
+        for(line of StringUtils.split(text," ")){if(line!=""){Json.push(actual,Json.parse(line));}}
+        Check.same(actual,Json.get(data,"expected"),"independent scenarios");
+        Check.expect(StringUtils.contains(Check.run(dir,["run",wasm]),"Conservation: PASS"),"Station");
+        IO.print("Station matched "+seeds.length+" saved independent scenarios.");
+    }
+    function browser(dir:string):void {
+        let names=["Counter","TypedCounter"];
+        for(name of names){Check.run(dir,["build",Check.file("demos/counter/"+name+".pgx"),"--target=browser","-o",dir+"/"+name+".wasm"]);}
+        CounterChecks.verify(dir,names);
+    }
+    function verify(dir:string,src:string,expected:string,sqlite:bool):void {
+        let module=dir+"/check-"+(sqlite?"sql":"pixels")+".pgi";
+        Check.run(dir,["build",src,"-o",module]);
+        for(file of [src,module]){
+            for(tier of Check.tiers()){
+                let args=["run",file,"main",tier];
+                if(sqlite){args.push("--sqlite");}
+                Check.equal(Check.trim(Check.run(dir,args)),expected,src+" "+tier);
+            }
+        }
+        Check.equal(Check.trim(Check.run(dir,["node",src])),expected,"Node "+src);
+    }
+    function workers(dir:string):void {
+        let pixels=Check.file("demos/workers/pixels.pg");
+        this.verify(dir,pixels,"404",false);
+        Check.run(dir,["build",pixels,"--target","c-host","-o",dir+"/pixels.wasm"]);
+        Bindings.plain(dir+"/pixels.wasm","Pixels_main",404);
+        let wasm=dir+"/workers.wasm";
+        Check.run(dir,["build",pixels,"--target","wasm-host","-o",wasm]);
+        let job=Check.command(dir,Check.file("bin/pengu-wasm"),[wasm,"--invoke","Pixels_main"]);
+        Check.equal(Check.trim(job.stdout),"404","parallel pixels");
+        let batch=Check.file("demos/workers/reduction.pg");
+        let p=Check.call(dir,["node",batch,"--stats"]);
+        Check.equal(Check.trim(p.stdout),"198347187","threaded reduction");
+        let stats=Json.parse(p.stderr);
+        Check.expect(Json.num(stats,"threadsStarted")==4 && Json.num(stats,"items")==65536,"worker dispatch");
+        IO.print("Worker results and SQLite scores agree across runtimes.");
+    }
+    function main():void {
+        let dir=Check.temp();
+        this.station(dir);
+        this.browser(dir);
+        this.verify(dir,Check.file("demos/sqlite/main.pg"),"O'Neil 🐧 scored 42",true);
+        this.workers(dir);
+        Check.equal(Check.trim(Check.run(dir,["run",Check.file("demos/lab/main.pg"),"main","--vm"])),"42","Lab VM");
+        Check.equal(Check.trim(Check.run(dir,["run",Check.file("demos/lab/main.pg"),"main","--jit"])),"42","Lab JIT");
+    }
+}
+export {DemoChecks}

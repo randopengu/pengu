@@ -1,0 +1,79 @@
+import {IO} from "packages/node";
+import {MathLib} from "packages/node";
+import {Vec,v,white} from "packages/p3d/math/vector3.pg";
+import {Geometry} from "packages/p3d/build/mesh.pg";
+import {Type} from "packages/p3d/text/typeset.pg";
+import {Ink,rgba} from "packages/p3d/text/ink.pg";
+
+struct Sprite {key:int,w:int,h:int,data:int[],left:int,top:int}
+struct Theme {orange:int,white:int,ice:int,pale:int,dark:int,green:int,alert:int}
+function theme():Theme {
+    let c:Theme={orange:rgba(255,122,52),white:rgba(244,248,246),ice:rgba(72,228,251),
+        pale:rgba(179,202,211),dark:rgba(6,16,25,230),green:rgba(54,238,170),alert:rgba(255,70,54)};
+    return c;
+}
+
+component Atlas {
+    state {sprites:Sprite[]=[];}
+    function tile(key:int,w:int,h:int):void {
+        let s:Sprite={key:key,w:w,h:h,data:arrayFill(w*h,0),left:0,top:0};
+        let i=0;
+        while(i<this.sprites.length && this.sprites[i].h>=h){i=i+1;}
+        this.sprites.insert(i,s);
+        Ink.use(s.data,0,w,h);
+    }
+    function label(id:int,w:int,h:int,text:string,sz:int,color:int,face:int=0,align:int=0,outline:int=0):void {
+        this.tile(id,w,h);
+        Type.label(text,sz,color,face,align);
+        if(outline>0){Ink.outline(outline,rgba(4,12,21,195));}
+    }
+    function shade(id:int):void {
+        this.tile(id,384,150);
+        for(let y=0;y<150;y=y+1){
+            let v=y/149.0;
+            for(let x=0;x<384;x=x+1){
+                let a=1.0-v;
+                let opacity=a*a*0.73;
+                if(id==128){opacity=MathLib.pow(MathLib.min(0.96,MathLib.max(0,1.31-1.47*x/383.0+0.11*v)),1.12);}
+                if(id==129){opacity=v*v*0.9;}
+                Ink.pixel(x,y,rgba(2,9,16,MathLib.byte(255*opacity)));
+            }
+        }
+    }
+    function base():void {
+        let c=theme();
+        for(let i=128;i<=130;i=i+1){this.shade(i);}
+        let colors:int[]=[c.white,c.ice,c.orange,c.dark,rgba(9,16,23,168),c.alert,c.green];
+        for(let i=0;i<colors.length;i=i+1){
+            this.tile(131+i,16,16);
+            Ink.rect(0,0,16,16,colors[i]);
+        }
+    }
+    function pack():void {
+        let x=4;let y=4;let row=0;
+        for(let i=0;i<this.sprites.length;i=i+1){
+            let s=this.sprites[i];
+            if(x+s.w+4>2048){x=4;y=y+row+8;row=0;}
+            IO.check(y+s.h+4<=2048,"HUD atlas overflow at "+StringUtils.intToString(s.key));
+            s.left=x;s.top=y;
+            Geometry.use(s.key);
+            Geometry.uvQuad(v(0,0,0),v(1,0,0),v(1,1,0),v(0,1,0),-1,white(),v(0,0,1),
+                (x+0.5)/2048,(y+0.5)/2048,(x+s.w-0.5)/2048,(y+s.h-0.5)/2048);
+            x=x+s.w+8;
+            if(s.h>row){row=s.h;}
+        }
+        IO.print("HUD sprites "+StringUtils.intToString(this.sprites.length)+", height "+StringUtils.intToString(y+row));
+    }
+    function append(target:int[]):void {
+        let offset=target.length;
+        target.resize(offset+2048*2048,0);
+        for(let i=0;i<this.sprites.length;i=i+1){
+            let s=this.sprites[i];
+            for(let y=0;y<s.h;y=y+1){
+                let line=offset+(s.top+y)*2048+s.left;
+                for(let x=0;x<s.w;x=x+1){target[line+x]=s.data[y*s.w+x];}
+            }
+        }
+    }
+}
+export {Atlas,theme,Theme}

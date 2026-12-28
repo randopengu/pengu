@@ -1,0 +1,180 @@
+import {Guards} from "./guards.pg";
+import {Branches} from "./branches.pg";
+import {C, Context} from "./context.pg";
+import {Write} from "./write.pg";
+import {Locals} from "./locals.pg";
+import {Types} from "./types.pg";
+// Single characters are ASCII. A two-character operator is a*256+b.
+import {Layouts} from "./layouts.pg";
+import {Unions} from "./unions.pg";
+import {ModelTable} from "./model.pg";
+component Operators {
+    function compare(k:int):int {
+        if(k==15677 || k==8509){return 7;}
+        if(k==60 || k==62 || k==15421 || k==15933){return 8;}
+        return 0;
+    }
+    function arithmetic(k:int):int {
+        if(k==15420 || k==15934){return 9;}
+        if(k==43 || k==45){return 10;}
+        if(k==42 || k==47 || k==37){return 11;}
+        return 0;
+    }
+    function priority(k:int):int {
+        if(k==31868){return 2;}
+        if(k==9766){return 3;}
+        if(k==124){return 4;}
+        if(k==94){return 5;}
+        if(k==38){return 6;}
+        return this.compare(k)+this.arithmetic(k);
+    }
+    function unarySign(k:int):bool {return k==33 || k==43 || k==45;}
+    function unary(c:C,k:int,ty:int):int {
+        if(k==33){Types.need(c,2,ty);}
+        else if(!this.number(ty)){Context.fail(c,162);}
+        let guard=Guards.current(c);
+        Write.two(c,16,k,ty);
+        if(k==33){Guards.remember(c,-guard);}
+        return ty;
+    }
+    function text(c:C,k:int):int {
+        if(k==43){Write.one(c,11,0);return 4;}
+        if(k==15677){Write.one(c,11,1);return 2;}
+        if(k==8509){Write.one(c,11,2);return 2;}
+        Context.fail(c,163);
+        return 0;
+    }
+    function boolText(c:C):void {
+        let no=Branches.begin(c,4);Write.literal(c,"true");
+        let end=Branches.otherwise(c,no);Write.literal(c,"false");
+        Branches.close(c,end);
+    }
+    function convert(c:C,t:int,to:int):void {
+        if(to==4){
+            if(t==1){Write.one(c,11,10);}
+            else if(t==5){Write.one(c,11,11);}
+            else if(t==2){this.boolText(c);}
+            else{Context.fail(c,163);}
+        }else{this.widen(c,to,t);}
+    }
+    function common(c:C,k:int,a:int,b:int):int {
+        if(k==43 && (a==4 || b==4)){return 4;}
+        if(a==1 && this.number(b)){return b;}
+        if(b==1 && this.number(a)){return a;}
+        if(this.floatPair(a,b)){return 8;}
+        Context.mismatch(c,132,a,b);
+        return 0;
+    }
+    function number(t:int):bool {return t==1 || t==5 || t==6 || t==8;}
+    function floatPair(a:int,b:int):bool {
+        return (a==8 && b==6) || (b==8 && a==6);
+    }
+    function binary(c:C,k:int,a:int,b:int):int {
+        if(ModelTable.unionType(a)){return this.variants(c,k,a,b);}
+        if(a==b){return this.sameType(c,k,a,b);}
+        let t=this.common(c,k,a,b);
+        if(a!=t){
+            let slot=Locals.alloc(c,b);
+            Write.one(c,4,slot);
+            this.convert(c,a,t);
+            Write.one(c,3,slot);
+        }else{this.convert(c,b,t);}
+        return this.sameType(c,k,t,t);
+    }
+    function pair(c:C,l:int,r:int,i:int):void {
+        let a=c.types[l];
+        let b=c.types[r];
+        let members=c.ext.sums[a-30000];
+        if(i==members.length){Write.one(c,2,0);return;}
+        let t=members[i];
+        if(Unions.member(c.ext.sums[b-30000],t)<0){this.pair(c,l,r,i+1);return;}
+        Write.one(c,3,l);Unions.convert(c,a,t,38);
+        let no=Branches.begin(c,2);
+        Write.one(c,3,r);Unions.convert(c,b,t,38);
+        if(t!=7){
+            let miss=Branches.begin(c,2);
+            Write.one(c,3,l);Unions.convert(c,a,t,39);
+            Write.one(c,3,r);Unions.convert(c,b,t,39);
+            this.sameType(c,15677,t,t);
+            let end=Branches.otherwise(c,miss);
+            Write.one(c,2,0);
+            Branches.close(c,end);
+        }
+        let finish=Branches.otherwise(c,no);
+        this.pair(c,l,r,i+1);
+        Branches.close(c,finish);
+    }
+    function both(c:C,k:int,a:int,b:int):int {
+        if(this.compare(k)!=7){Context.fail(c,163);}
+        let r=Locals.alloc(c,b);
+        let l=Locals.alloc(c,a);
+        Write.one(c,4,r);Write.one(c,4,l);
+        this.pair(c,l,r,0);
+        if(k==8509){Write.two(c,16,33,2);}
+        return 2;
+    }
+    function variants(c:C,k:int,a:int,b:int):int {
+        if(ModelTable.unionType(b)){return this.both(c,k,a,b);}
+        if(b==7){return Unions.compareNull(c,a,k);}
+        if(this.compare(k)!=7){Context.fail(c,163);}
+        let right=Locals.alloc(c,b);
+        let left=Locals.alloc(c,a);
+        Write.one(c,4,right);Write.one(c,4,left);Write.one(c,3,left);
+        Unions.convert(c,a,b,38);
+        Write.mark(c,4,2);let no=Write.branch(c,19);
+        Write.one(c,3,left);Unions.convert(c,a,b,39);Write.one(c,3,right);
+        this.sameType(c,k,b,b);
+        Write.mark(c,5,0);let end=Write.branch(c,18);
+        Write.patch(c,no);Write.one(c,2,k==8509?1:0);
+        Write.patch(c,end);Write.mark(c,11,0);c.last=-1;
+        return 2;
+    }
+    function sameType(c:C,k:int,a:int,b:int):int {
+        Types.need(c,a,b);
+        if(a==4){return this.text(c,k);}
+        if(((a>=100 && a<1000) || ModelTable.enumeration(a)) && this.compare(k)==7){Write.two(c,15,k,a);return 2;}
+        return this.numeric(c,k,a);
+    }
+    function numeric(c:C,k:int,a:int):int {
+        let level=this.compare(k);
+        if(a==2 && level!=7){Context.fail(c,163);}
+        if(a!=2 && !this.number(a)){Context.fail(c,163);}
+        if(a==8 && level==0 && !this.floatOp(k)){Context.fail(c,163);}
+        Write.two(c,15,k,a);
+        if(level!=0){return 2;}
+        return a;
+    }
+    function floatOp(k:int):bool {return k==43 || k==45 || k==42 || k==47;}
+    function conversion(c:C,want:int,ty:int):int {
+        if(ty==1 && (want==5 || want==6 || want==8)){Write.one(c,25,want);return want;}
+        if((ty==8 && want==6) || (ty==6 && want==8)){Write.two(c,45,ty,want);return want;}
+        Context.mismatch(c,132,want,ty);
+        return 0;
+    }
+    function widen(c:C,want:int,ty:int):int {
+        if(want==0 || want==ty){return ty;}
+        if(ModelTable.unionType(want)){
+            if(ModelTable.unionType(ty)){Branches.widen(c,want,ty);}
+            else{Unions.convert(c,want,ty,37);}
+            return want;
+        }
+        if(ModelTable.packed(ty) && Layouts.accepts(c,ty,want)){return want;}
+        return this.conversion(c,want,ty);
+    }
+    function call(c:C,id:int):void {
+        if(c.catcher==-1){Write.one(c,17,id);}
+        else{
+            Write.two(c,28,id,c.catcher);
+            c.catcher=c.used-1;
+        }
+    }
+    function arrayMethod(k:int):int {
+        if(k==222){return 1;}
+        if(k==223){return 2;}
+        if(k==234){return 3;}
+        if(k==235){return 4;}
+        if(k==221){return 5;}
+        return 0;
+    }
+}
+export {Operators}

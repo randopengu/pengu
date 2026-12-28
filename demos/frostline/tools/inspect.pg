@@ -1,0 +1,89 @@
+import layout "../src/frame.pgl";
+import {Reflection,Shape,Column} from "packages/layout";
+
+// Expose the valid portions of the frame, in declaration order, as JSON.
+// The stream adapter supplies two views of the same input buffer.
+component Inspect {
+    state { types:Shape[]=[]; root:int= -1; solids:int=0; commands:int=0; }
+    function configure(schema:int[]):int {
+        this.types=Reflection.read(schema);
+        for(let i=0;i<this.types.length;i=i+1){
+            if(Reflection.same(this.types[i].name,"Frame")){this.root=i;}
+        }
+        if(this.root<0 || this.types[this.root].size!=Frame.words){throw "Invalid frame schema";}
+        return Frame.words;
+    }
+    function text(out:int[],s:string):void {
+        for(let i=0;i<s.length;i=i+1){out.push(s[i]);}
+    }
+    function digits(out:int[],n:int):void {
+        if(n<= -10){this.digits(out,n/10);}
+        out.push(48-n%10);
+    }
+    function number(out:int[],value:int):void {
+        if(value<0){out.push(45);this.digits(out,value);}
+        else{this.digits(out,-value);}
+    }
+    function cursor(out:int[],offset:int,start:int,stride:int,count:int):void {
+        if(offset==0){this.text(out,"null");return;}
+        let n=offset-start;
+        if(offset<start || n%stride!=0 || n/stride>=count){throw "Invalid frame cursor";}
+        this.number(out,n/stride);
+    }
+    function hide(key:int[]):bool {
+        return Reflection.same(key,"drawEnd") || Reflection.same(key,"solidEnd") ||
+               Reflection.same(key,"gateOffset") || Reflection.same(key,"relayOffset") || Reflection.same(key,"lightOffset");
+    }
+    function property(out:int[],key:int[]):void {
+        out.push(34);
+        for(let j=0;j<key.length;j=j+1){out.push(key[j]);}
+        out.push(34);out.push(58);
+    }
+    function value(out:int[],raw:int[],pos:int,kind:int):void {
+        if(kind<0){this.number(out,raw[pos]);return;}
+        let fields=this.types[kind].fields;
+        out.push(123);
+        let first=true;
+        for(let i=0;i<fields.length;i=i+1){
+            let col=fields[i];
+            if(kind==this.root && this.hide(col.name)){continue;}
+            if(!first){out.push(44);}
+            first=false;
+            this.property(out,col.name);
+            if(col.count==0){this.value(out,raw,pos+col.pos,col.kind);}
+            else{this.list(out,raw,pos,col);}
+        }
+        if(kind!=this.root){out.push(125);}
+    }
+    function list(out:int[],raw:int[],pos:int,col:Column):void {
+        let n=col.count;
+        if(Reflection.same(col.name,"solids")){n=this.solids;}
+        if(Reflection.same(col.name,"commands")){n=this.commands;}
+        out.push(91);
+        for(let i=0;i<n;i=i+1){
+            if(i>0){out.push(44);}
+            this.value(out,raw,pos+col.pos+i*col.stride,col.kind);
+        }
+        out.push(93);
+    }
+    function span(stop:int,start:int,stride:int,limit:int):int {
+        if(stop<start || stop>start+limit*stride || (stop-start)%stride!=0){throw "Invalid span";}
+        return (stop-start)/stride;
+    }
+    function json(raw:int[],game:Frame,out:int[]):int {
+        if(raw.length!=Frame.words){throw "Invalid frame length";}
+        this.solids=this.span(game.solidEnd,game.solids.start,game.solids.stride,game.solids.length);
+        this.commands=this.span(game.drawEnd,game.commands.start,game.commands.stride,game.commands.length);
+        out.resize(0,0);
+        this.value(out,raw,0,this.root);
+        this.text(out,",\"gate\":");
+        this.cursor(out,game.gateOffset,game.solids.start,game.solids.stride,this.solids);
+        this.text(out,",\"relayGate\":");
+        this.cursor(out,game.relayOffset,game.solids.start,game.solids.stride,game.solids.length);
+        this.text(out,",\"light\":");
+        this.cursor(out,game.lightOffset,game.shots.start,game.shots.stride,game.shots.length);
+        out.push(125);
+        return out.length;
+    }
+}
+export {Inspect}

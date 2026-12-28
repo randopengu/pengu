@@ -1,0 +1,7 @@
+component Rules {
+    state {n:int=0;}
+    constructor(){this.n+=10;}
+    function init():void {this.n++;}
+    function value():int {return this.n;}
+}
+export {Rules}

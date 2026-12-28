@@ -1,0 +1,54 @@
+import {Fs,IO,Path,Process} from "packages/node";
+
+struct Count {language:string,core:int,demos:int,files:int,bytes:int}
+
+component Inventory {
+    function language(file:string):string {
+        if(file=="bin/pengu" || file.endsWith("/play")){return "Shell";}
+        let ext=Path.extension(file);
+        let groups=[".pg .pgl .pgx",".js .mjs .cjs",".sh",".cmd",".c",".cc .cpp .h .hpp",".css",".html .htm",
+                    ".glsl .vert .frag",".py",".rs",".ll",".ts .tsx"];
+        let names=["Pengu","JavaScript","Shell","Windows batch","C","C++","CSS","HTML","GLSL","Python","Rust","LLVM IR","TypeScript"];
+        for(i in 0..groups.length){if(groups[i].split(" ").includes(ext)){return names[i];}}
+        return "";
+    }
+    function bucket(all:Count[],key:string):Count {
+        for(t of all){if(t.language==key){return t;}}
+        let row:Count={language:key,core:0,demos:0,files:0,bytes:0};
+        all.push(row);return row;
+    }
+    function measure(all:Count[],path:string,file:string,detail:bool):void {
+        let lang=this.language(file);if(lang==""){return;}
+        let data=IO.bytes(path);let lines=0;
+        for(b of data){if(b==10){lines++;}}
+        if(data.length>0 && data[data.length-1]!=10){lines++;}
+        let t=this.bucket(all,lang);t.files++;t.bytes+=data.length;
+        let demos=file.startsWith("demos/");
+        if(demos){t.demos+=lines;}else{t.core+=lines;}
+        if(detail){
+            let area=demos?"Demos":"Core";
+            IO.print(area+"\t"+file+"\t"+lang+"\t"+lines+"\t"+data.length);
+        }
+    }
+    function scan(all:Count[],dir:string,prefix:string,detail:bool):void {
+        for(name of Fs.list(dir)){
+            if(name.startsWith(".") || ["node_modules","dist","target","logs"].includes(name)){continue;}
+            let path=dir+"/"+name;
+            if(Fs.isLink(path)){continue;}
+            if(Fs.directory(path)){this.scan(all,path,prefix+name+"/",detail);}
+            else if(Fs.file(path)){this.measure(all,path,prefix+name,detail);}
+        }
+    }
+    function main():void {
+        let args=Process.args();
+        let detail=args.length>0 && args[0]=="--files";
+        if(args.length>1 || (args.length>0 && !detail)){throw "pengu make inventory [--files]";}
+        if(detail){IO.print("Area\tPath\tLanguage\tLines\tBytes");}
+        let totals:Count[]=[];
+        this.scan(totals,".","",detail);
+        if(detail){return;}
+        IO.print("Language\tCore lines\tDemo lines\tFiles\tBytes");
+        for(t of totals){IO.print(t.language+"\t"+t.core+"\t"+t.demos+"\t"+t.files+"\t"+t.bytes);}
+    }
+}
+export {Inventory}

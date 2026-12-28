@@ -1,0 +1,230 @@
+shader fragment Hero {
+uniform scene:highp texture2D;
+uniform uMode:int;
+uniform uEye:vec4;
+input vLocal:vec3,vN:vec3,vView:vec3,vUV:vec3,vAux:vec3,vAxis:vec3;
+input vScreen:vec2;
+output color:vec4;
+
+function sat(v:f32):f32{return clamp(v,0.,1.);}
+function hash(p:vec2):f32{
+    let a:vec3=fract(vec3(p.xyx)*vec3(.1031,.103,.0973));
+    a+=dot(a,a.yzx+33.33);
+    return fract((a.x+a.y)*a.z);
+}
+function surfaceNoise(p:vec2):f32{
+    let a:vec2=floor(p),w:vec2=fract(p);
+    w=w*w*(3.-2.*w);
+    return mix(mix(hash(a),hash(a+vec2(1.,0.)),w.x),
+        mix(hash(a+vec2(0.,1.)),hash(a+1.),w.x),w.y);
+}
+function fall(d:f32,r:f32):f32{return exp(-d*d/(r*r));}
+function blob(at:vec2,w:vec2):f32{
+    let p:vec2=at/w;
+    return exp(-dot(p,p));
+}
+function finish(c:vec3):vec3{
+    c=max(c,vec3(.0));
+    c=c*(2.51*c+.03)/(c*(2.43*c+.59)+.14);
+    c=sqrt(c);
+    c=mix(vec3(dot(c,vec3(.25,.62,.13))),c,1.03);
+    let st:vec2=(gpu.pixel.xy-uEye.yz*.5)/uEye.z;
+    return c*(1.-.26*dot(st,st))+.012*(hash(gpu.pixel.xy)-.5);
+}
+function background(uv:vec2):vec3{
+    let c:vec3=vec3(0.);
+    let disk:vec2=vec2(.025,0.);
+    for(let i:int=0;i<16;i++){
+        let r:f32=sqrt(f32(i)/16.);
+        let p:vec2=uv*.83+vec2(.08,.17)+r*disk*vec2(.5625,1.);
+        let b:vec3=textureLod(scene,p,3.).rgb;
+        c+=b*b/16.;
+        disk=mat2(-.7374,.6755,-.6755,-.7374)*disk;
+    }
+    let s:vec3=mix(vec3(.009,.024,.048),vec3(.052,.149,.217),uv.y);
+    s+=c*vec3(.38,.61,.94);
+    s+=vec3(1.3,.38,.065)*blob(uv-vec2(.106,.68),vec2(.158,.31));
+    s+=vec3(.07,.21,.39)*blob(uv-vec2(.82,.51),vec2(.19,.5));
+    let center:vec2=vec2(.157,.564)+vec2(.033,.021)*cos(vec2(.3,.53)*uEye.x/60.);
+    let p:vec2=uv-center;
+    s*=.39;
+    s+=vec3(.84,.221,.042)*blob(p,vec2(.159,.248));
+    for(let i:int=0;i<11;i++){
+        let f:f32=f32(i);
+        let d:vec2=(p-vec2((fract(f*.821)-.47)*.159,(fract(f*.235)-.51)*.61))*vec2(1.778,1.);
+        let r:f32=.026+.017*sin(f*25.71);
+        let a:f32=1.-smoothstep(.35*r,1.12*r,length(d));
+        s+=vec3(1.,.387,.097)*a*(.62+.34*cos(f*91.17));
+    }
+    let line:vec2=uv-vec2(.828,.59);
+    s+=vec3(.012,.059,.22)*blob(line,vec2(.087,.43));
+    s+=vec3(.143,.469,1.04)*blob(line,vec2(.016,.24));
+    return s;
+}
+const key:vec3=vec3(.594,.655,.467);
+const rim:vec3=vec3(-.801,.335,-.494);
+const amber:vec3=vec3(2.35,.74,.23);
+const frost:vec3=vec3(.44,.86,1.32);
+function eye(p:vec3,n:vec3,v:vec3):vec3{
+    let side:vec3=p-vec3(sign(p.x)*3.214,0.,0.);
+    let t:f32=uEye.x/60.;
+    let glance:f32=smoothstep(1.26,1.37,t)-smoothstep(3.06,3.19,t);
+    let d:vec2=side.xy-vec2(.062-.043*sign(p.x)+.185*glance-.148*smoothstep(4.04,4.19,t),
+        -.067+.072*smoothstep(1.34,1.69,t)-.045*glance);
+    let r:f32=length(d);
+    let a:f32=atan(d.y,d.x);
+    let edge:f32=smoothstep(.44,.575,r);
+    let fibers:f32=surfaceNoise(vec2(46.*a,9.*r))+.6*surfaceNoise(vec2(13.*a,r*8.));
+    let iris:vec3=mix(vec3(.015,.033,.037),vec3(.077,.212,.218),smoothstep(.28,.44,r)*(.38+.68*fibers));
+    iris=mix(iris,vec3(.006,.012,.018),edge);
+    iris=mix(iris,vec3(.0007,.002,.003),1.-smoothstep(.207,.232,r+.005*fibers));
+    iris+=vec3(.1,.059,.017)*fall(r-.275,.063)*fibers;
+    let cornea:f32=smoothstep(.56,.593,r);
+    let albedo:vec3=mix(iris,vec3(.46,.379,.334)*(.9-.39*r),cornea);
+    let shade:f32=1.-smoothstep(.12,.57,side.y+.36*r*r);
+    let c:vec3=albedo*mix(vec3(.083,.121,.17),vec3(.68,.83,1.06),shade*shade);
+    let light:vec3=reflect(-v,normalize(side));
+    let glint:f32=pow(max(0.,dot(light,key)),520.)+.4*pow(max(0.,dot(light,key)),67.);
+    let xy:vec2=light.xy;
+    glint+=.54*blob(xy-vec2(-.76,.25),vec2(.074,.16));
+    let sheen:vec3=frost*blob(d-vec2(.217,.165),vec2(.099,.055))*.83+
+        vec3(.901,.482,.21)*blob(d+vec2(.37,-.13),vec2(.031,.096));
+    return .47*c+sheen+.5*frost*glint*shade+vec3(.18,.22,.25)*pow(max(0.,light.y),11.)*shade;
+}
+function gear(p:vec3,n:vec3,id:int):vec3{
+    if(!gpu.frontFacing)n=-n;
+    if(n.z<0.)n=-n;
+    if(id==8)return vec3(2.8,.298,.026);
+    if(id==9)return vec3(.044,2.15,4.2);
+    let uv:vec2=p.xy+p.z*vec2(.51,.34);
+    let dust:f32=surfaceNoise(uv*13.7);
+    let grime:f32=surfaceNoise(uv*2.8);
+    let coat:f32=surfaceNoise(uv*42.51);
+    let erosion:f32=smoothstep(.74,.97,dust*.44+grime*.55);
+    let dye:vec3=vec3(.012,.018,.021);
+    let gloss:f32=.11;
+    if(id==4){dye=vec3(.041,.06,.071);gloss=.38;}
+    if(id==5){dye=vec3(.182,.206,.217);gloss=.72;}
+    if(id==6){dye=vec3(.512,.543,.523);gloss=.45;}
+    if(id==7){dye=vec3(.86,.153,.019);gloss=.49;}
+    if(id==11){dye=vec3(.0021,.003,.004);gloss=.013;}
+    if(id>=12){
+        let cloth:f32=sin(39.*uv.x)*sin(39.*uv.y);
+        dye=vec3(.026,.038,.044)*(.92+.38*cloth)*(id==12?1.:3.9);
+        gloss=.09;
+    }
+    dye=mix(dye,vec3(.32,.34,.34),erosion*.82);
+    dye*=.61+.35*coat+.42*grime;
+    let view:vec3=vec3(0.,0.,1.);
+    let shine:f32=pow(sat(dot(normalize(view+key),n)),gloss*55.+7.);
+    let edge:f32=pow(1.-abs(n.z),3.);
+    let occlusion:f32=smoothstep(-11.,1.,p.z)*.42+.58;
+    let ambient:vec3=mix(vec3(.034,.063,.12),vec3(.28,.37,.49),.55+.43*n.y);
+    let light:vec3=ambient+frost*.78*sat(dot(key,n));
+    light+=amber*1.54*sat(dot(n,rim));
+    let c:vec3=light*dye+frost*gloss*shine*.53;
+    c+=edge*gloss*(frost*.19+amber*.91*sat(dot(n,rim)));
+    c+=vec3(.018,.11,.151)*blob(vec2(p.x,p.y+5.6),vec2(1.,.48))*smoothstep(6.12,6.57,p.z);
+    return c*occlusion;
+}
+function face(p:vec3,n:vec3,v:vec3):vec3{
+    let uv:vec2=p.xy+vec2(0.,p.z*.16);
+    let low:f32=surfaceNoise(uv*1.72);
+    let grain:f32=surfaceNoise(uv*17.5);
+    let pore:f32=surfaceNoise(uv*38.);
+    n=normalize(n+.048*vec3(grain-pore,pore-.51,.0));
+    let q:vec2=vec2(abs(p.x),p.y);
+    let front:f32=smoothstep(-4.,.45,p.z);
+    let socket:f32=blob(q-vec2(3.17,.15),vec2(1.88,1.18))*front;
+    let cheek:f32=blob(q-vec2(4.32,-2.7),vec2(1.85,1.76))*front;
+    let browHeight:f32=1.4+.23*(q.x-2.8)-.157*(q.x-3.65)*(q.x-3.65)+.04*low;
+    browHeight-=.115+.14*fall(q.x-1.67,.89);
+    let b:f32=abs(q.y-browHeight);
+    let arch:f32=smoothstep(.97,1.64,q.x)*(1.-smoothstep(4.88,5.89,q.x));
+    let brow:f32=arch*(1.-smoothstep(.15,.34,b+.036*grain+.029*sin(73.*q.x-57.*q.y)))*front;
+    let line:f32=abs(q.y+.61+.126*(q.x-2.7)-.16*(q.x-2.6)*(q.x-2.6));
+    let under:f32=fall(line,.045)*fall(q.x-3.16,1.28)*front;
+    let skin:vec3=mix(vec3(.395,.154,.084),vec3(.56,.287,.177),.44*low+.31*grain+.24*pore);
+    skin=mix(skin,vec3(.52,.113,.084),.21*cheek);
+    let lid:f32=fall(q.y-.355+.28*pow(abs(q.x-3.38),2.),.098)*fall(q.x-3.36,1.4)*front;
+    skin*=1.-.58*socket-.17*under-.23*lid;
+    let cut:f32=abs(p.x-4.53-.34*q.y+.03*grain+.04*low);
+    let scar:f32=fall(cut,.067)*fall(q.y-1.43,1.65)*front;
+    brow*=1.-smoothstep(.24,.5,scar);
+    skin=mix(skin,vec3(.35,.082,.041),.79*scar);
+    skin+=vec3(.173,.075,.044)*fall(cut-.105,.041)*fall(q.y-1.53,1.68)*front;
+    let grease:f32=smoothstep(-2.56,-2.28,p.y-.117*(q.x-4.)+.41*low)*
+        (1.-smoothstep(-1.18,-.88,p.y-.145*(q.x-4.)+.16*grain+.41*low));
+    grease*=smoothstep(2.12,3.51,q.x+.39*grain)*(1.-smoothstep(5.69,6.06,q.x))*front;
+    skin=mix(skin,vec3(.019,.026,.034),grease*(.49+.49*grain));
+    skin=mix(skin,vec3(.036,.017,.009)*(.24+1.2*grain),brow);
+    let ao:f32=(.55+.45*front)*(1.-.52*socket);
+    let scalp:f32=smoothstep(4.93,5.66,p.y+max(0.,q.x-3.6)*.89+grain*.28+.31*low);
+    skin=mix(skin,vec3(.041,.017,.006)*(.39+.62*grain),scalp);
+    ao*=1.-.72*smoothstep(1.6,6.4,p.y+.12*p.x);
+    let fringe:f32=3.29+.3*p.x+.56*vAux.y+vAux.x*.07;
+    let bangShadow:f32=smoothstep(fringe-1.51,fringe+.714,p.y+.13*low);
+    bangShadow*=1.-smoothstep(2.77,6.81,p.x);
+    let proximity:f32=1.-.32*fall(p.y+3.72,1.1);
+    ao*=proximity*(1.-.56*bangShadow);
+    let lam:f32=dot(n,key);
+    let sss:vec3=vec3(sat(.53+.6*lam),sat(.37+.73*lam),sat(.32+.75*lam));
+    let lamps:vec3=vec3(.095,.141,.216)*(.87+.44*n.y)+vec3(.81,.94,1.12)*sss;
+    let glint:f32=pow(max(0.,dot(n,normalize(key+vec3(0.,0.,1.)))),26.);
+    let c:vec3=skin*ao*lamps+(1.-brow)*ao*glint*vec3(.069,.072,.079)*(.36+pore);
+    c+=skin*amber*pow(max(0.,dot(n,rim)),2.)*3.;
+    c+=frost*.38*pow(max(0.,dot(n,vec3(.83,.15,-.54))),2.);
+    return c;
+}
+import "packages/p3d/shaders/fiber.pg";
+function hair(p:vec3,axis:vec3,eye:vec3):vec4{
+    let seed:f32=vAux.x;
+    let stroke:f32=vUV.x;
+    let u:f32=vUV.y;
+    let body:f32=smoothstep(-5.,2.,p.z);
+    let cap:f32=smoothstep(1.,11.,p.y);
+    let soft:f32=mix(1.,.53,smoothstep(.61,.98,u));
+    let fine:f32=hash(vec2(floor(11.*stroke+vAux.z),seed));
+    let tone:f32=mix(.31,.94,seed);
+    if(uMode==2)tone*=.36+.52*fine;
+    let dye:vec3=mix(vec3(.041,.023,.013),vec3(.263,.177,.095),tone);
+    let shade:f32=clamp(.16+.61*cap+.27*body+vAux.z*.08,.08,1.);
+    shade*=.67+.33*smoothstep(.0,.34,u);
+    let cloud:vec3=normalize(vec3(p.x,p.y*.87-1.,p.z+7.));
+    let lamp:vec3=normalize(key),back:vec3=normalize(rim);
+    let sheen:f32=p3Lobe(axis,normalize(eye+lamp),-.11,34.)*max(0.,dot(cloud,lamp));
+    let edge:f32=p3Lobe(axis,normalize(eye+back),.16,8.);
+    let glow:f32=smoothstep(.38,.84,dot(back,cloud))+.65*smoothstep(9.,13.,p.y);
+    glow+=.72*smoothstep(5.5,10.4,-p.x);
+    let c:vec3=dye*(vec3(.36,.48,.61)*shade+amber*glow*(.58+edge*1.66));
+    c+=shade*frost*(.012+.26*sheen)*tone;
+    c+=amber*.19*glow*edge*seed;
+    let alpha:f32=(1.-smoothstep(.48,1.,abs(stroke)))*vAux.y;
+    alpha*=smoothstep(0.,.115,u);
+    return vec4(c,uMode==2?mix(alpha,.98*alpha,soft):alpha);
+}
+function main():void{
+    if(uMode>=9){
+        let d:f32=dot(vScreen,vScreen);
+        let a:f32=uMode==9?exp(-3.4*d):exp(-4.45*d);
+        let snow:vec3=mix(vec3(.644,.855,1.),vec3(.976,.994,1.),vAux.z);
+        color=vec4(snow,a*vAux.y);
+        return;
+    }
+    if(uMode>=2){
+        let h:vec4=hair(vLocal,normalize(vN),vec3(0.,0.,1.));
+        if(h.a<.035)discard;
+        color=vec4(finish(h.rgb),h.a);
+        return;
+    }
+    let c:vec3;
+    if(uMode==0)c=background(vScreen);
+    else{
+        let p:vec3=vLocal,n:vec3=normalize(vN),v:vec3=normalize(vView);
+        if(vUV.z<1.5)c=face(p,n,v);
+        else if(vUV.z<2.5)c=eye(p,n,v);
+        else c=gear(p,n,int(vUV.z+.5));
+    }
+    color=vec4(finish(c),1.);
+}
+}

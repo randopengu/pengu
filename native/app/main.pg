@@ -1,0 +1,81 @@
+import {Devices} from "../devices/cli.pg";
+import {IO} from "../sys/io.pg";
+import {Arena} from "../sys/memory.pg";
+import {Out} from "../sys/writer.pg";
+import {Model} from "../image/model.pg";
+import {Load} from "../image/load.pg";
+import {Runtime,Session} from "../vm/runtime.pg";
+import {Text} from "../vm/text.pg";
+import {Wire} from "../vm/wire.pg";
+import {Options,OptionsAPI} from "./options.pg";
+import {Reactivity} from "./reactivity.pg";
+import {ProfileReport} from "./profile.pg";
+import {Report} from "./report.pg";
+import {Trace} from "../debug/state.pg";
+import {DebugReport} from "../debug/report.pg";
+import {Console} from "../debug/console.pg";
+
+component Runner {
+    function debug(o:Options,rt:Session):void {
+        if(o.debugJson){DebugReport.write(rt.r,o.rank);}
+        else if(o.debugMap!=""){Console.report(rt.r,o.stepMode,o.rank);}
+    }
+    function invoke(o:Options,rt:Session,id:int,last:bool):void {
+        let r=rt.r;
+        let f=r.p.methods[id];
+        Runtime.begin(rt,o.fuel);
+        Wire.arguments(r,f,o.args,o.compilerInput);
+        let value=Runtime.invoke(rt,id);
+        this.debug(o,rt);
+        if(r.status!=0){
+            if(o.debugMap!=""){return;}
+            if(o.profile!=""){ProfileReport.write(rt,id);}
+            let message=Text.failure(r);
+            if(o.diagnose){Report.failure(r,message);}
+            throw "PGR5002: "+message;
+        }
+        let w=Out.make(16777216);
+        r.wire=262144;
+        if(f.result!=3){Wire.write(w,r,f.result,value);}
+        Runtime.commit(rt);
+        for(line of r.logs){IO.out(line);}
+        if(last && f.result!=3){Out.line(w,1);}
+    }
+    function execute(o:Options):int {
+        let context=Devices.open(o.sqlite,o.files,o.stdio);
+        try{return this.withDevice(o,Devices.service(),context);}
+        finally{Devices.close(context);}
+    }
+    function withDevice(o:Options,service:long,context:long):int {
+        let start=IO.nanos();
+        let p=Load.file(o.file);
+        let ns=IO.nanos()-start;
+        if(o.mode!=""){Report.inspect(p,o.mode,ns);return 0;}
+        let rt=Runtime.open(p,o.arena,o.threshold,o.osr,o.irLimit,service,context);
+        try{
+            for(line of rt.startup){IO.out(line);}
+            let id=Model.resolve(p,o.name);
+            if(o.profile!=""){ProfileReport.open(rt.r,o.profile,o.functionsOnly==false);}
+            if(o.debugMap!=""){ProfileReport.load(p,o.debugMap,true);Trace.open(rt.r,o.stepMode,o.debugMap);}
+            let mark=Arena.mark();
+            for(i in 0..o.repeat){
+                this.invoke(o,rt,id,i==o.repeat-1);
+                Arena.release(mark);
+            }
+            if(o.profile!=""){ProfileReport.write(rt,id);}
+            if(o.stats){Report.stats(rt,id,ns);}
+            if(o.graph){Reactivity.show(rt);}
+            return rt.r.status==0?0:1;
+        }finally{Runtime.close(rt);}
+    }
+}
+component Export {
+    function main(argc:int,argv:long):int {
+        try{return Runner.execute(OptionsAPI.parse(IO.args(argc,argv)));}
+        catch(e){
+            if(e=="pengu debugger quit"){IO.err("Debug session ended.");return 0;}
+            IO.err("PGR5001: "+e);return 1;
+        }
+        finally{Arena.release(0);}
+    }
+}

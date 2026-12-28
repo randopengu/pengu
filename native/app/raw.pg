@@ -1,0 +1,56 @@
+import {Run} from "../vm/state.pg";
+import {Arrays} from "../vm/arrays.pg";
+import {Text} from "../vm/text.pg";
+import {Wire} from "../vm/wire.pg";
+import {Ty,Program,Func} from "../image/model.pg";
+import {Operation} from "../image/operation.pg";
+import {JsonValues} from "../image/json_values.pg";
+import {Json} from "../sys/json.pg";
+import {Out,Writer} from "../sys/writer.pg";
+
+// Version-one request frames expose unsigned bits to the language frontend.
+// This preserves NaN payloads, signed zero, exact i64 cells and union tags.
+component Raw {
+    function arguments(r:Run,f:Func,args:Json[]):void {
+        if(args.length!=f.params){throw "argument count mismatch";}
+        for(i in 0..f.params){
+            let t=f.locals[i];
+            r.cells[i]=Wire.initial(r,t,JsonValues.read(r.p,t,args[i]));
+        }
+        if(r.status!=0){throw Text.failure(r);}
+    }
+    function variant(w:Writer,r:Run,t:int,base:int):void {
+        let tag=r.data[base];
+        let members=r.p.sums[Ty.ordinal(t)];
+        if(tag<0 || tag>=members.length){throw "invalid union tag";}
+        Out.byte(w,91);Operation.bits(w,tag);Out.byte(w,44);
+        this.write(w,r,members[bridgeNarrow(tag)],r.data[base+1]);
+        Out.byte(w,93);
+    }
+    function record(w:Writer,r:Run,t:int,base:int,n:int):void {
+        let layout=r.p.records[Ty.ordinal(t)];
+        if(layout.opaque || n!=layout.types.length){throw "invalid record extent";}
+        Out.byte(w,123);
+        for(i in 0..n){
+            Out.comma(w,i);Out.key(w,layout.names[i]);
+            this.write(w,r,layout.types[i],r.data[base+i]);
+        }
+        Out.byte(w,125);
+    }
+    function write(w:Writer,r:Run,t:int,v:long):void {
+        Wire.budget(r,1);
+        if(Ty.scalar(t)){Operation.bits(w,Wire.validateBits(r,t,v));return;}
+        if(!Arrays.valid(r,v)){throw "invalid wire reference";}
+        let n=Arrays.size(r,v);let base=Arrays.base(r,v);
+        if(t==4){Wire.budget(r,n);Out.text(w,Text.view(r,v));return;}
+        if(Ty.sum(t)){this.variant(w,r,t,base);return;}
+        if(Ty.record(t)){this.record(w,r,t,base,n);return;}
+        Out.byte(w,91);
+        for(i in 0..n){
+            Out.comma(w,i);
+            this.write(w,r,t-1000,r.data[base+i]);
+        }
+        Out.byte(w,93);
+    }
+}
+export {Raw}

@@ -1,0 +1,9 @@
+import { Expression } from './Expression.pg';
+
+component RelationDeclaration {
+    @instance
+    state {
+        name: string;
+        body: Expression;
+    }
+}

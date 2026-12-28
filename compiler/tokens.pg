@@ -1,0 +1,51 @@
+import {C, Context} from "./context.pg";
+import {Chars} from "./chars.pg";
+import {Lexer} from "./lexer.pg";
+import {Names} from "./names.pg";
+import {Imports} from "./imports.pg";
+import {Write} from "./write.pg";
+
+component Tokens {
+    function index(src:int[]):int[] {
+        let empty:int[][]=[];
+        let c=Context.create(src,[src.length],empty,empty);
+        try {
+            Lexer.scan(c);
+            Write.word(c,0);
+            Imports.requests(c);
+            c.code[0]=c.used-1;
+            let i=0;
+            while(i<c.count){
+                Write.word(c,c.tok[i]);
+                Write.word(c,c.at[i]);
+                i=i+1;
+            }
+            return Context.done(c);
+        }catch(e){return Context.problem(c);}
+    }
+    function key(c:C,k:int,local:int,source:int):int {
+        if(k<100000){return k;}
+        let ix=k-100000;
+        if(ix<local){return c.tok[c.first[c.unit]+ix];}
+        if(ix!=local){Context.fail(c,390);}
+        return Names.id(c,source,Chars.word(c.src,source,c.ends[c.unit]));
+    }
+    function restore(c:C,streams:int[][]):void {
+        let unit=0;
+        let offset=0;
+        while(unit<streams.length){
+            c.unit=unit;
+            c.first[unit]=c.count;
+            let pairs=streams[unit];
+            let i=0;
+            while(i<pairs.length){
+                let source=pairs[i+1]+offset;
+                Lexer.token(c,source,this.key(c,pairs[i],i/2,source));
+                i=i+2;
+            }
+            offset=c.ends[unit];
+            unit=unit+1;
+        }
+    }
+}
+export {Tokens}

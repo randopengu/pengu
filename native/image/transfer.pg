@@ -1,0 +1,207 @@
+import {Owned} from "./owned.pg";
+import {Program,Func,Op,Ty} from "./model.pg";
+import {Stack,Check} from "./stack.pg";
+
+component Transfer {
+    function local(f:Func,a:Stack,k:int,i:int):void {
+        if(!bridgeU32Lt(i,f.locals.length)){throw "invalid local slot";}
+        if(k==3){
+            if(!Check.ready(a,i)){throw "uninitialized local "+i;}
+            Check.push(a,f.locals[i]);
+        }else{
+            if(i<f.params){throw "assignment to immutable parameter";}
+            Check.pop(a,f.locals[i]);Check.set(a,i);
+        }
+    }
+    function arrayOp(a:Stack,t:int,k:int):void {
+        if(!bridgeU32Lt(k,7)){throw "invalid PGW1 array method";}
+        let e=t-1000;
+        if(k==0){Check.pop(a,e);Check.pop(a,1);Check.push(a,t);return;}
+        if((k&1)==1){Check.pop(a,e);}
+        if(k==6){Check.pop(a,1);}
+        if(k>=3){Check.pop(a,1);}
+        Check.pop(a,t);
+        if(k==2 || k==4){Check.push(a,e);}
+        if(k==6){Check.push(a,t);}
+    }
+    function array(p:Program,a:Stack,q:Op):void {
+        let t=q.x;let k=q.tag;
+        if(!Ty.vector(t) || !Ty.known(p,t)){throw "expected array type";}
+        if(k==5){
+            if(!bridgeU32Le(q.y,256)){throw "array literal exceeds 256 elements";}
+            for(i in 0..q.y){Check.pop(a,t-1000);}
+            Check.push(a,t);return;
+        }
+        if(k==6){this.arrayOp(a,t,q.y);return;}
+        this.access(a,k,t);
+    }
+    function access(a:Stack,k:int,t:int):void {
+        if(k==9){Check.pop(a,t-1000);}
+        if(k!=7){Check.pop(a,1);}
+        Check.pop(a,t);
+        if(k==7){Check.push(a,1);}
+        if(k==8){Check.push(a,t-1000);}
+    }
+    function field(p:Program,f:Func,t:int,i:int):int {
+        if(!Ty.record(t) || !Ty.known(p,t)){throw "unknown record type";}
+        if(Ty.opaque(p,t) && f.owner!=t){throw "private instance field";}
+        let fields=p.records[Ty.ordinal(t)].types;
+        if(!bridgeU32Lt(i,fields.length)){throw "unknown record field";}
+        return fields[i];
+    }
+    function record(p:Program,f:Func,a:Stack,q:Op):void {
+        let t=q.x;
+        if(q.tag==12){
+            if(!Ty.record(t) || !Ty.known(p,t)){throw "unknown record type";}
+            if(Ty.opaque(p,t) && (!f.factory || f.owner!=t)){throw "instance allocation requires its factory";}
+            let types=p.records[Ty.ordinal(t)].types;
+            Check.params(a,types,types.length);Check.push(a,t);return;
+        }
+        let value=this.field(p,f,t,q.y);
+        if(q.tag==14){Check.pop(a,value);}
+        Check.pop(a,t);
+        if(q.tag==13){Check.push(a,value);}
+    }
+    function readUpdate(p:Program,f:Func,a:Stack,q:Op):void {
+        let t=q.x;let value=0;
+        if(q.y<0){
+            if(!Ty.vector(t) || Check.peek(a,0)!=1 || Check.peek(a,1)!=t){throw "invalid update operands";}
+            value=t-1000;
+        }else{
+            value=this.field(p,f,t,q.y);
+            if(Check.peek(a,0)!=t){throw "invalid update operands";}
+        }
+        if(!Ty.number(value) && value!=4){throw "expected mutable scalar";}
+        Check.push(a,value);
+    }
+    function variant(p:Program,a:Stack,q:Op):void {
+        let t=q.x;
+        if(!Ty.sum(t) || !Ty.known(p,t)){throw "unknown union type";}
+        let members=p.sums[Ty.ordinal(t)];
+        if(!bridgeU32Lt(q.y,members.length)){throw "unknown union member";}
+        let member=members[q.y];
+        if(q.tag==37){Check.pop(a,member);Check.push(a,t);return;}
+        Check.pop(a,t);Check.push(a,q.tag==38?2:member);
+    }
+    function call(p:Program,a:Stack,id:int):void {
+        if(!bridgeU32Lt(id,p.methods.length)){throw "unknown callee";}
+        let f=p.methods[id];
+        if(f.tasks){throw "async coordinator is a host entry, not a nested call";}
+        Check.params(a,f.locals,f.params);
+        if(f.result!=3){Check.push(a,f.result);}
+    }
+    function closure(p:Program,a:Stack,q:Op):void {
+        if(q.tag==40){
+            if(!bridgeU32Lt(q.x,p.closures.length)){throw "unknown closure target";}
+            let c=p.closures[q.x];
+            Check.params(a,c.captures,c.captures.length);
+            Check.push(a,c.ty);
+        }else{
+            if(!Ty.callable(q.x) || !Ty.known(p,q.x)){throw "unknown callable signature";}
+            let sig=p.signatures[Ty.ordinal(q.x)];
+            Check.params(a,sig.types,sig.types.length);
+            Check.pop(a,q.x);
+            if(sig.result!=3){Check.push(a,sig.result);}
+        }
+    }
+    function task(p:Program,f:Func,a:Stack,q:Op):void {
+        let k=q.tag;
+        if(k!=44 && !f.tasks){throw "await requires a native async coordinator";}
+        if(k==43){
+            if(!bridgeU32Lt(q.x,16)){throw "future slot limit";}
+            Check.push(a,1);return;
+        }
+        if(!bridgeU32Lt(q.x,p.methods.length)){throw "unknown task kernel";}
+        let target=p.methods[q.x];target.kernel=true;
+        if(k==42){
+            if(!bridgeU32Lt(q.y,16)){throw "future slot limit";}
+            Check.params(a,target.locals,target.params);return;
+        }
+        if(!bridgeU32Lt(q.y-1,16) || target.params!=1){throw "invalid worker mapper or count";}
+        this.worker(a,q.z);
+    }
+    function worker(a:Stack,sum:int):void {
+        if(sum!=0){Check.pop(a,1);}
+        Check.pop(a,1001);Check.push(a,sum==0?1001:1);
+    }
+    function vector(a:Stack,t:int):void {
+        Check.pop(a,1);Check.pop(a,t);Check.pop(a,1);Check.pop(a,t);
+        Check.push(a,6);
+    }
+    function intrinsic(a:Stack,id:int):void {
+        if(id==24 || id==35){this.vector(a,id==24?1001:1005);return;}
+        if(id>=25){this.port(a,id);return;}
+        if(id<0){throw "invalid numeric intrinsic";}
+        let sigs=[106,116,115,105,105,501,606,606,606,606,601,601,601,666,666,666,666,111,111,111,112,112,112,112];
+        let sig=sigs[id];let b=(sig/10)%10;
+        if(b!=0){Check.pop(a,b);}
+        Check.pop(a,sig/100);
+        Check.push(a,sig%10);
+    }
+    function port(a:Stack,id:int):void {
+        if(id>=35){throw "invalid numeric intrinsic";}
+        let ports:int[][]=[[1],[1,6],[1,6],[1,1001],[1,1006],[1,2,4],[1,6,1,1001],
+            [1,6,1,1,1006,1006],[1,1,1,1006,1006],[1,6,1,1005]];
+        let args=ports[id-25];
+        Check.params(a,args,args.length);Check.push(a,id<27?6:1);
+    }
+    function integerCall(a:Stack,k:int):void {
+        let n=k==33?6:2;
+        for(i in 0..n){Check.pop(a,1);}
+        Check.push(a,1);
+    }
+    function value(p:Program,f:Func,a:Stack,q:Op):void {
+        let k=q.tag;
+        if(k<=2){Check.constant(p,a,q);return;}
+        if(k<=4){this.local(f,a,k,q.x);return;}
+        if(k<=9){this.array(p,a,q);return;}
+        if(k==10){Check.push(a,4);return;}
+        if(k==11){Check.text(a,q.x);return;}
+        if(k<=14){this.record(p,f,a,q);return;}
+        Check.calc(p,a,q);
+    }
+    function global(p:Program,a:Stack,q:Op):void {
+        if(!bridgeU32Lt(q.x,p.globals.length)){throw "invalid state slot";}
+        let t=p.globals[q.x].ty;
+        if(q.tag==31){Check.push(a,t);}
+        else{Check.pop(a,t);}
+    }
+    function flow(p:Program,f:Func,a:Stack,q:Op):void {
+        let k=q.tag;
+        if(k==17){this.call(p,a,q.x);}
+        if(k==19 || k==23){Check.pop(a,2);}
+        if(k==20){Check.pop(a,0);}
+        if(k==21){
+            if(f.result!=3){Check.pop(a,f.result);}
+            if(a.n!=0){throw "nonempty return stack";}
+        }
+        if(k==24){this.console(a,q);}
+    }
+    function console(a:Stack,q:Op):void {
+            if(q.x<1 || q.x>6 || q.x==3){throw "invalid console value type";}
+            Check.pop(a,q.x);
+    }
+    function mid(p:Program,a:Stack,q:Op):void {
+        let k=q.tag;
+        if(k==25){Check.cast(a,1,q.x);return;}
+        if(k==28){this.call(p,a,q.x);return;}
+        if(k==29){Check.pop(a,4);return;}
+        if(k==31 || k==32){this.global(p,a,q);return;}
+        if(k==33 || k==34){this.integerCall(a,k);return;}
+        if(k==35){this.intrinsic(a,q.x);return;}
+        Check.constant(p,a,q);
+    }
+    function step(p:Program,f:Func,a:Stack,q:Op):void {
+        let k=q.tag;
+        if(k<=16){this.value(p,f,a,q);return;}
+        if(k<=24){this.flow(p,f,a,q);return;}
+        if(k<=36){this.mid(p,a,q);return;}
+        if(k<=39){this.variant(p,a,q);return;}
+        if(k<=41){this.closure(p,a,q);return;}
+        if(k<=44){this.task(p,f,a,q);return;}
+        if(k==45){Check.cast(a,q.x,q.y);return;}
+        if(k==47){Owned.transfer(a,q.x);return;}
+        this.readUpdate(p,f,a,q);
+    }
+}
+export {Transfer}

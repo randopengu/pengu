@@ -1,0 +1,6 @@
+component Callback {
+    function square(x:int,unused:int):int {return x*x;}
+    function scale(x:int,factor:int):int {return x*factor;}
+    function triple(x:decimal):decimal {return x*3.0;}
+}
+export {Callback}

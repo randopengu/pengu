@@ -1,0 +1,11 @@
+import {Fuzzy} from "packages/fuzzy";
+
+component FuzzyExample {
+    function main():int {
+        let hits=Fuzzy.rank("app",["src/a_pp","app.pg","app.js","unrelated"]);
+        if(hits.length!=3 || hits[0].index!=1 || hits[1].index!=2){return 1;}
+        if(hits[2].positions.join(",")!="4,6,7"){return 2;}
+        return 42;
+    }
+}
+export {FuzzyExample}

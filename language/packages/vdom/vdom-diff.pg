@@ -1,0 +1,247 @@
+// VDOM diff — pure logic (DOM apply stays in TypeScript)
+import { HashMap } from 'packages/stdlib/hashmap.cg';
+import { Set } from 'packages/stdlib/set.cg';
+import { VNode } from './VNode.pg';
+import { Patch } from './Patch.pg';
+import { VDOMDiffProps } from './vdom-diff-props.pg';
+
+component VDOMDiff {
+    @instance
+    state {
+        lastPatchCount: int = 0;
+    }
+
+    function getLastPatchCount(): int {
+        return this.lastPatchCount;
+    }
+
+    function diff(oldVNode: VNode?, newVNode: VNode): Patch[] {
+        this.lastPatchCount = 0;
+        return this.diffInternal(oldVNode, newVNode);
+    }
+
+    /** Glue bridge (#61): patch type names for JS applyPatches (index always 0 at root). */
+    function diffPatchTypes(oldVNode: VNode?, newVNode: VNode): string[] {
+        const patches: Patch[] = this.diff(oldVNode, newVNode);
+        const types: string[] = [];
+        let i = 0;
+        while (i < patches.length) {
+            types[types.length] = patches[i].patchType;
+            i = i + 1;
+        }
+        return types;
+    }
+
+    /** Glue bridge (#66): child indices parallel to diffPatchTypes. */
+    function diffPatchIndices(oldVNode: VNode?, newVNode: VNode): int[] {
+        const patches: Patch[] = this.diff(oldVNode, newVNode);
+        const indices: int[] = [];
+        let i = 0;
+        while (i < patches.length) {
+            indices[indices.length] = patches[i].index;
+            i = i + 1;
+        }
+        return indices;
+    }
+
+    function diffAgainst(
+        oldType: string,
+        oldText: string?,
+        oldProps: HashMap<string, any>,
+        newVNode: VNode
+    ): Patch[] {
+        this.lastPatchCount = 0;
+        let patches: Patch[] = [];
+        const propsHelper: VDOMDiffProps = VDOMDiffProps();
+
+        if (newVNode.type != oldType) {
+            patches[patches.length] = Patch.create("REPLACE", newVNode, null, 0);
+            this.lastPatchCount = this.lastPatchCount + 1;
+            return patches;
+        }
+
+        if (newVNode.text != null || oldText != null) {
+            if (newVNode.text != oldText) {
+                patches[patches.length] = Patch.create("UPDATE", newVNode, null, 0);
+                this.lastPatchCount = this.lastPatchCount + 1;
+            }
+            return patches;
+        }
+
+        if (propsHelper.countPropsDiff(oldProps, newVNode.props) > 0) {
+            patches[patches.length] = Patch.create("UPDATE", newVNode, null, 0);
+            this.lastPatchCount = this.lastPatchCount + 1;
+        }
+        return patches;
+    }
+
+    function diffAgainstIntProp(
+        oldType: string,
+        oldPropVal: int,
+        newPropVal: int,
+        newVNode: VNode
+    ): Patch[] {
+        this.lastPatchCount = 0;
+        let patches: Patch[] = [];
+        const propsHelper: VDOMDiffProps = VDOMDiffProps();
+
+        if (newVNode.type != oldType) {
+            patches[patches.length] = Patch.create("REPLACE", newVNode, null, 0);
+            this.lastPatchCount = this.lastPatchCount + 1;
+            return patches;
+        }
+
+        if (newVNode.text != null) {
+            patches[patches.length] = Patch.create("UPDATE", newVNode, null, 0);
+            this.lastPatchCount = this.lastPatchCount + 1;
+            return patches;
+        }
+
+        if (!propsHelper.isEqualValue(oldPropVal, newPropVal)) {
+            patches[patches.length] = Patch.create("UPDATE", newVNode, null, 0);
+            this.lastPatchCount = this.lastPatchCount + 1;
+        }
+        return patches;
+    }
+
+    function diffInternal(oldVNode: VNode?, newVNode: VNode): Patch[] {
+        let patches: Patch[] = [];
+        const propsHelper: VDOMDiffProps = VDOMDiffProps();
+
+        if (oldVNode == null) {
+            patches[patches.length] = Patch.create("CREATE", newVNode, null, 0);
+            this.lastPatchCount = this.lastPatchCount + 1;
+            return patches;
+        }
+
+        if (newVNode.type != oldVNode.type) {
+            patches[patches.length] = Patch.create("REPLACE", newVNode, oldVNode, 0);
+            this.lastPatchCount = this.lastPatchCount + 1;
+            return patches;
+        }
+
+        if (newVNode.text != null || oldVNode.text != null) {
+            if (newVNode.text != oldVNode.text) {
+                patches[patches.length] = Patch.create("UPDATE", newVNode, oldVNode, 0);
+                this.lastPatchCount = this.lastPatchCount + 1;
+            }
+            return patches;
+        }
+
+        if (propsHelper.countPropsDiff(oldVNode.props, newVNode.props) > 0) {
+            patches[patches.length] = Patch.create("UPDATE", newVNode, oldVNode, 0);
+            this.lastPatchCount = this.lastPatchCount + 1;
+        }
+
+        const childrenDiff = this.diffChildren(oldVNode.children, newVNode.children);
+        let i = 0;
+        while (i < childrenDiff.length) {
+            patches[patches.length] = childrenDiff[i];
+            i = i + 1;
+        }
+
+        return patches;
+    }
+
+    function diffChildren(oldChildren: VNode[], newChildren: VNode[]): Patch[] {
+        const hasKeys = this.hasKeys(oldChildren) || this.hasKeys(newChildren);
+        if (hasKeys) {
+            return this.diffChildrenWithKeys(oldChildren, newChildren);
+        }
+        return this.diffChildrenByIndex(oldChildren, newChildren);
+    }
+
+    function diffChildrenWithKeys(oldChildren: VNode[], newChildren: VNode[]): Patch[] {
+        let patches: Patch[] = [];
+        const oldKeyMap: HashMap<string, VNode> = HashMap();
+        const processedKeys: Set<string> = Set();
+        oldKeyMap.init();
+        processedKeys.init();
+
+        let i = 0;
+        while (i < oldChildren.length) {
+            const child = oldChildren[i];
+            if (child.key != null) {
+                oldKeyMap.put(child.key, child);
+            }
+            i = i + 1;
+        }
+
+        i = 0;
+        while (i < newChildren.length) {
+            const newChild = newChildren[i];
+            if (newChild.key != null) {
+                const oldChild = oldKeyMap.get(newChild.key);
+                if (oldChild != null) {
+                    const childPatches = this.diffInternal(oldChild, newChild);
+                    let j = 0;
+                    while (j < childPatches.length) {
+                        patches[patches.length] = childPatches[j];
+                        j = j + 1;
+                    }
+                    processedKeys.add(newChild.key);
+                } else {
+                    patches[patches.length] = Patch.create("CREATE", newChild, null, i);
+                    this.lastPatchCount = this.lastPatchCount + 1;
+                }
+            } else if (i < oldChildren.length) {
+                const childPatches = this.diffInternal(oldChildren[i], newChild);
+                let j = 0;
+                while (j < childPatches.length) {
+                    patches[patches.length] = childPatches[j];
+                    j = j + 1;
+                }
+            } else {
+                patches[patches.length] = Patch.create("CREATE", newChild, null, i);
+                this.lastPatchCount = this.lastPatchCount + 1;
+            }
+            i = i + 1;
+        }
+
+        i = 0;
+        while (i < oldChildren.length) {
+            const oldChild = oldChildren[i];
+            if (oldChild.key != null && !processedKeys.contains(oldChild.key)) {
+                patches[patches.length] = Patch.create("DELETE", null, oldChild, i);
+                this.lastPatchCount = this.lastPatchCount + 1;
+            }
+            i = i + 1;
+        }
+        return patches;
+    }
+
+    function diffChildrenByIndex(oldChildren: VNode[], newChildren: VNode[]): Patch[] {
+        let patches: Patch[] = [];
+        const maxLen = oldChildren.length > newChildren.length ? oldChildren.length : newChildren.length;
+        let i = 0;
+        while (i < maxLen) {
+            if (i >= oldChildren.length) {
+                patches[patches.length] = Patch.create("CREATE", newChildren[i], null, i);
+                this.lastPatchCount = this.lastPatchCount + 1;
+            } else if (i >= newChildren.length) {
+                patches[patches.length] = Patch.create("DELETE", null, oldChildren[i], i);
+                this.lastPatchCount = this.lastPatchCount + 1;
+            } else {
+                const childPatches = this.diffInternal(oldChildren[i], newChildren[i]);
+                let j = 0;
+                while (j < childPatches.length) {
+                    patches[patches.length] = childPatches[j];
+                    j = j + 1;
+                }
+            }
+            i = i + 1;
+        }
+        return patches;
+    }
+
+    function hasKeys(children: VNode[]): bool {
+        let i = 0;
+        while (i < children.length) {
+            if (children[i].key != null) {
+                return true;
+            }
+            i = i + 1;
+        }
+        return false;
+    }
+}

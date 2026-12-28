@@ -1,0 +1,23 @@
+{
+  "title": "FROSTLINE  /  Pengu 3D",
+  "payload": "sector.fst",
+  "programs": ["scene", "post", "hero"],
+  "uniforms": ["uEye", "uView", "uA", "uB", "uFx", "uMode", "uLight", "tiles", "interfaceMap", "scene","uTrace","uBoss","uRook","uKite","uVex","uTargetA","uTargetB","uEnv",
+    "uWind[0]","uWind[1]","uWind[2]","uWind[3]","uWind[4]","uWind[5]","uWind[6]","uWind[7]"],
+  "module": "client.wasm",
+  "image": "client.pgi",
+  "notices": ["NOTICE.txt"],
+  "web": {
+    "label": "Frostline. Press Enter or click to start",
+    "loading": "F R O S T L I N E   /   Loading Sector 07…",
+    "activate": ["Enter","KeyE","Space","KeyP"],
+    "routes": {"intro":"KeyC"},
+    "stick": ["KeyA","KeyD","KeyW","KeyS","ShiftLeft"],
+    "buttons": [
+      {"key":"Space","label":"Jump","text":"↑"},
+      {"key":"KeyQ","label":"Switch weapon","text":"1/2"},
+      {"key":"KeyR","label":"Reload","text":"R"},
+      {"key":"KeyP","label":"Pause","text":"Ⅱ"}
+    ]
+  }
+}

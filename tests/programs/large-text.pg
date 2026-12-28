@@ -1,0 +1,38 @@
+component LongText {
+    function length(n:int):int {
+        let str=StringUtils.fromUnits(arrayFill(n,97));
+        return str.length;
+    }
+    function unicode():bool {
+        let prefix=StringUtils.fromUnits(arrayFill(32767,65));
+        let text=prefix+"🐧"+"Б";
+        let tail=StringUtils.substring(text,32767,text.length);
+        let transformed=text.replaceAll("A","αβ");
+        return tail=="🐧Б" && transformed.length==65537 && transformed.endsWith("αβ🐧Б");
+    }
+    function pieces():bool {
+        let line=StringUtils.fromUnits(arrayFill(16384,105));
+        let x=[line,line,line].join("::");
+        let parts=x.split("::");
+        return parts.length==3 && parts.join("")==line+line+line && line.split("").join("")==line;
+    }
+    function main():int {
+        if(!this.unicode() || !this.pieces()){return -1;}
+        return this.length(32767)+this.length(32768)+this.length(32769);
+    }
+    function large():int {
+        let text=StringUtils.fromUnits(arrayFill(1048576,88))+"🐧";
+        let body=text.replaceAll("XX","Y");
+        return [text,body].join("-").length;
+    }
+    function replaceOverflow():int {
+        let s=StringUtils.fromUnits(arrayFill(65536,97));
+        return s.replaceAll("a",s+"a").length;
+    }
+    function joinOverflow():int {
+        let s=StringUtils.fromUnits(arrayFill(1048576,97));
+        let words:string[]=arrayFill(4096,s);
+        return words.join("").length;
+    }
+}
+export {LongText}

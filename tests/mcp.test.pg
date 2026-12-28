@@ -1,0 +1,41 @@
+import {Assert,TestRunner} from "packages/test";
+import {JsonData,Process,System} from "packages/node";
+
+// The client speaks newline-delimited JSON directly and shares no server code.
+component McpTests {
+    function exchange(messages:string[]):string[] {
+        let sdk=System.sdk();
+        let args=[sdk+"/tools/portable.mjs","node",sdk+"/tests/programs/services/mcp.pg"];
+        let result=Process.lines(Process.node(),args,messages,10000);
+        Assert.equal(result.status,0,result.stderr);
+        return result.stdout.trim().split("\n");
+    }
+    function initialize():string {
+        return "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-11-25\",\"clientInfo\":{\"name\":\"tester\",\"version\":\"1\"},\"capabilities\":{}}}";
+    }
+    function main():void {
+        let suite=TestRunner.suite("MCP stdio");
+        let ready="{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}";
+        let list="{\"jsonrpc\":\"2.0\",\"method\":\"tools/list\",\"id\":\"list\"}";
+        let call="{\"jsonrpc\":\"2.0\",\"method\":\"tools/call\",\"id\":3,\"params\":{\"name\":\"echo\",\"arguments\":{\"text\":\"x\\n🐧\"}}}";
+        TestRunner.test(suite,"initialize, discover and invoke",()=>{
+            let lines=this.exchange([this.initialize(),ready,list,call]);
+            Assert.equal(lines.length,3);
+            Assert.equal(JsonData.text(lines[0],"result.protocolVersion"),"2025-11-25");
+            Assert.equal(JsonData.text(lines[1],"result.tools.0.name"),"echo");
+            Assert.equal(JsonData.text(lines[1],"id"),"list");
+            Assert.equal(JsonData.text(lines[2],"result.content.0.text"),"x\n🐧");
+        });
+        TestRunner.test(suite,"protocol and tool errors",()=>{
+            let lines=this.exchange(["{",list,this.initialize(),ready,call.replace("echo","unknown"),call.replace("text","wrong")]);
+            Assert.equal(lines.length,5);
+            Assert.equal(JsonData.integer(lines[0],"error.code"),-32700);
+            Assert.equal(JsonData.integer(lines[1],"error.code"),-32002);
+            Assert.equal(JsonData.integer(lines[3],"error.code"),-32602);
+            Assert.equal(JsonData.text(lines[4],"result.content.0.text"),"Expected text");
+            Assert.includes(lines[4],"\"isError\":true");
+        });
+        TestRunner.finish(suite);
+    }
+}
+export {McpTests}

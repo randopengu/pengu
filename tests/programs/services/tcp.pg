@@ -1,0 +1,30 @@
+import {Tcp} from "packages/tcp";
+
+component TcpExample {
+    function receive(net:Tcp,id:int,count:int):int[] {
+        let out:int[]=[];
+        while(out.length<count){
+            let bytes=net.read(id,count-out.length,1000);
+            if(bytes.length==0){throw "Early EOF";}
+            out=out.concat(bytes);
+        }
+        return out;
+    }
+    function main():int {
+        let net=Tcp();
+        try{
+            if(!net.lookup("localhost",4).includes("127.0.0.1")){return 1;}
+            let server=net.listen();
+            let client=net.connect("127.0.0.1",server.port);
+            let peer=net.accept(server);
+            net.write(client,[0,42,255]);
+            let data=this.receive(net,peer,3);
+            net.write(peer,data);
+            let reply=this.receive(net,client,3);
+            net.close(peer);net.close(client);net.stop(server);
+            if(reply.join(",")!="0,42,255"){return 2;}
+            return 42;
+        }finally{net.dispose();}
+    }
+}
+export {TcpExample}

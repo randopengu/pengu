@@ -1,0 +1,85 @@
+import {Context} from "../context.pg";
+import {W, Bytes} from "./bytes.pg";
+import {Arithmetic} from "./arithmetic.pg";
+import {Aggregate} from "./aggregate.pg";
+import {Numbers} from "./numbers.pg";
+import {Flow} from "./flow.pg";
+
+import {Updates} from "./updates.pg";
+import {ValuesWasm} from "./values.pg";
+import {Dispatch} from "./dispatch.pg";
+import {Services} from "./services.pg";
+import {Parallel} from "./parallel.pg";
+import {Instructions} from "../instructions.pg";
+component Ops {
+    function aggregate(w:W,op:int,x:int,y:int):void {
+        if(op==5){Aggregate.literal(w,x,y,false);}
+        if(op==6){Aggregate.array(w,x,y);}
+        if(op==7){Bytes.sys(w,12);}
+        if(op==8 || op==9){Aggregate.access(w,x-1000,op==9);}
+        if(op==12){Aggregate.literal(w,x,w.c.shapes[x-100].fields.length,true);}
+        if(op==13 || op==14){Aggregate.field(w,x,y,op==14);}
+    }
+    function scalar(w:W,op:int,x:int,y:int):void {
+        if(op==1 || op==2){Bytes.val(w,x);return;}
+        if(op==3){Bytes.get(w,x);return;}
+        if(op==4){Bytes.set(w,x);return;}
+        if(op==15){Arithmetic.binary(w,x,y);return;}
+        if(op==16){Arithmetic.unary(w,x,y);return;}
+        this.aggregate(w,op,x,y);
+    }
+    function later(w:W,op:int,x:int):void {
+        if(op==20){w.out.push(26);return;}
+        if(op==21){w.out.push(15);return;}
+        if(op==22){w.out.push(0);return;}
+        if(op==23){Flow.assertion(w);return;}
+        if(op==25){w.out.push(this.fromInt(x));return;}
+        if(op==29){Flow.raise(w,x);return;}
+        if(op==31 || op==32){Updates.access(w,op,x);return;}
+        this.intrinsic(w,op,x);
+    }
+    function fromInt(x:int):int {
+        if(x==8){return 178;}
+        return x==5?172:183;
+    }
+    function intrinsic(w:W,op:int,x:int):void {
+        if(op==24){Services.call(w,x);return;}
+        if(op==34){Bytes.sys(w,9);return;}
+        if(op==35){Arithmetic.bridge(w,x);return;}
+        Context.mismatch(w.c,322,op,x);
+    }
+
+    function extended(w:W,p:int,op:int,x:int):int {
+        if(op==45){w.out.push(x==8?187:182);return p+3;}
+        if(op==46){Aggregate.readForUpdate(w,x,w.c.code[p+2]);return p+3;}
+        if(op==40){Dispatch.make(w,x);return p+2;}
+        if(op==41){Dispatch.invoke(w,x,w.c.code[p+2]);return p+3;}
+        if(op<=39){ValuesWasm.variant(w,op,x,w.c.code[p+2]);return p+3;}
+        return Parallel.step(w,p,op,x);
+    }
+    function step(w:W,p:int):int {
+        let code=w.c.code;
+        let op=code[p];
+        let x=code[p+1];
+        if(op>=36){return this.extended(w,p,op,x);}
+        if(op==10){Numbers.text(w,p+1);return p+2+x;}
+        if(op==30){Numbers.literal(w,x,p+2);return p+3+code[p+2];}
+        if(op==11){Bytes.sys(w,20+x);return p+2;}
+        if(op<=16){this.scalar(w,op,x,code[p+2]);}
+        else if(op==17 || op==28){Flow.invoke(w,x,op==28);}
+        else if(op!=18 && op!=19){this.later(w,op,x);}
+        return p+Instructions.width(op);
+    }
+    function method(w:W):void {
+        let f=w.c.methods[w.method];
+        let at=f.ops;
+        let pc=0;
+        while(pc<f.size){
+            Flow.apply(w,pc);
+            at=this.step(w,at);
+            pc=pc+1;
+        }
+        if(at!=f.slots-1 || w.roles.length!=0){Context.fail(w.c,323);}
+    }
+}
+export {Ops}

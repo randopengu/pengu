@@ -1,0 +1,60 @@
+import {Json} from "packages/node";
+import {Bind} from "packages/pgx";
+import {Overview,MethodStats} from "./data.pg";
+import {Metric} from "./format.pg";
+import {MeasureOrder} from "./order.pg";
+import {Fragments,Pattern} from "./fragments.pg";
+
+component HotList {
+    function code(m:MethodStats,line:int):string {
+        if(line<=0){return "Unattributed";}
+        let src=m.file.source;
+        if(line>src.length){return "Line "+line;}
+        let text=src[line-1].trim();
+        if(text.length>160){return text.slice(0,157)+"...";}
+        return text;
+    }
+    function lines(t:Pattern,m:MethodStats):string {
+        let output:string[]=[];
+        for(n of MeasureOrder.sort(m.hits,"self_ns")){
+            let row=m.hits[n];
+            let line=Json.num(row,"line");
+            let hits=Metric.count(Metric.number(row,"visits"));
+            let ns=Metric.number(row,"self_ns");
+            let stamp=Metric.span(ns);
+            let label=line>0?""+line:"–";
+            let code=this.code(m,line);
+            let tip=m.file.file+" · "+label+" · "+stamp+" · "+code;
+            let width="--w:"+Metric.digits(Metric.share(ns,m.self),2)+"%";
+            let attrs=[Bind.text("number",label),Bind.text("code",code),Bind.text("hits",hits),
+                Bind.text("label",tip),Bind.text("time",stamp),Bind.text("width",width)];
+            output.push(Fragments.make(t,attrs));
+        }
+        return output.join("");
+    }
+    function change(m:MethodStats):string {
+        if(m.change==0){return "";}
+        let ns=Metric.number(m.change,"self_ns");
+        return "vs baseline  "+(ns>0.0?"+":"")+Metric.span(ns);
+    }
+    function row(t:Pattern,lines:Pattern,m:MethodStats,view:Overview,first:bool):string {
+        let width="--w:"+Metric.digits(Metric.share(m.self,view.elapsed),2)+"%";
+        let fields=[
+            Bind.text("rowClass","method c"+m.file.shade),
+            Bind.text("rank",m.order+";"+width),Bind.text("id",m.key),Bind.flag("selected",first),
+            Bind.text("name",m.name),Bind.text("file",m.place),Bind.text("self",Metric.span(m.self)),
+            Bind.text("total",Metric.span(m.total)),Bind.text("calls",Metric.count(m.calls)),
+            Bind.text("arena",Metric.bytes(m.bytes)),Bind.text("width",width),
+            Bind.text("pct",Metric.percent(m.self,view.elapsed)),Bind.text("change",this.change(m)),
+            Bind.flag("hasLines",m.hits.length!=0),Bind.markup("lines",this.lines(lines,m))
+        ];
+        return Fragments.make(t,fields);
+    }
+    function render(view:Overview):string {
+        let methods=Fragments.read("method");let lines=Fragments.read("line");
+        let parts:string[]=[];
+        for(index of view.hot){parts.push(this.row(methods,lines,view.methods[index],view,parts.length==0));}
+        return parts.join("");
+    }
+}
+export {HotList}

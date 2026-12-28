@@ -1,0 +1,96 @@
+import {MathLib} from "packages/node";
+import {Materials} from "./material.pg";
+import {rgba} from "packages/p3d/text/ink.pg";
+
+component Panels {
+    state {gain:decimal=1.0; bias:decimal=0.0; rgb:int=0;}
+    function scale(k:decimal):void {this.gain=this.gain*k;this.bias=this.bias*k;}
+    function shift(k:int):void {this.bias=this.bias+k;}
+    function paint(c:int):void {this.rgb=c;this.bias=0.0;this.gain=1.0;}
+    function seam(x:int,y:int,h:int):void {
+        let d=x<y?x:y;
+        if(d==h+1){this.scale(0.54);}
+        if(d==h){this.shift(28);}
+        if(d<h){this.scale(0.32);}
+    }
+    function rivets(x:int,y:int,p:int):void {
+        let a=MathLib.min(x%p,p-x%p)-9;
+        let b=MathLib.min(y%p,p-y%p)-9;
+        let r=a*a+b*b;
+        if(r<23){this.scale(0.47);}
+        if(r<13){this.scale(2.13);}
+        if(r<11 && a+b<0){this.shift(32);}
+        if(r<10 && a==b){this.scale(0.59);}
+    }
+    function box(x:int,y:int):void {
+        let a=MathLib.min(x,255-x);let b=MathLib.min(y,255-y);
+        let d=MathLib.min(a,b);
+        if(d>15 && d<27){this.scale(0.28);}
+        if(d>=27 && d<39){this.scale(0.75);}
+        if(bridgeF64Abs(a-b)<9 && d>28){this.scale(0.63);}
+        if(a+b<72 && d>18){this.paint(rgba(49,54,57));}
+        this.seam(x,y,3);
+        this.rivets(x,y,256);
+    }
+    function wall(x:int,y:int):void {
+        let d=MathLib.max(bridgeF64Abs(x-128)-101,bridgeF64Abs(y-128)-97);
+        if(d==0){this.scale(0.39);}
+        if(d==2){this.shift(16);}
+        if(d<0){this.scale(1.08);}
+        if(y>214 && y<221 && x>35 && x<69 && x%6<4){this.scale(0.2);}
+    }
+    function plate(i:int,x:int,y:int):void {
+        let m=Materials.table();
+        let w=i==m.DECK || i==m.PLATE?128:256;
+        this.seam(x%w,y,3);
+        this.rivets(x,y,w);
+        if(i<=2 && x%w<38 && x%w>19 && y>7 && y<=15){
+            if(y==15){this.shift(28);}else{this.scale(0.33);}
+        }
+        if(i==m.WALL){this.wall(x,y);}
+    }
+    function tread(x:int,y:int):void {
+        let band=((x/32+y/32)%2)*2-1;
+        if(bridgeF64Abs(x%32-16+band*(y%32-16))<4){
+            if(bridgeF64Abs(y%32-16)<10){this.shift(24);}
+            else{this.scale(0.7);}
+        }
+        this.seam(x,y,3);
+    }
+    function vent(x:int,y:int,period:int):void {
+        this.scale(MathLib.min(1.13,MathLib.max(0.53,0.49+(y%period)*1.0/period)));
+        if(y%period<4){this.scale(0.36);}
+        this.seam(x%128,y,3);this.rivets(x,y,128);
+    }
+    function grate(x:int,y:int):void {
+        if(x%16<9 && y%16<11){this.scale(0.23);}
+        if(y%16==13){this.shift(31);}
+        this.seam(x%128,y%128,3);
+    }
+    function effect(k:int,i:int,x:int,y:int):void {
+        if(k==1){this.plate(i,x,y);}
+        if(k==2){this.grate(x,y);}
+        if(k==3){this.tread(x,y);}
+        if(k==4){this.vent(x,y,i==31?64:16);}
+        if(k==5){this.box(x,y);}
+        if(k==6){
+            if((x+y)%128<64){this.paint(rgba(31,35,36));}
+            this.seam(x,y,2);
+        }
+    }
+    function sample(k:int,i:int,x:int,y:int,base:int,factor:decimal,rust:bool):int {
+        this.paint(base);
+        this.effect(k,i,x,y);
+        if(i==7){
+            if(y%32<3){this.scale(0.44);}
+            if(y%32==4){this.shift(24);}
+        }
+        if(i==35 && (x+y)%5<2){this.scale(0.75);}
+        let r=((this.rgb&255)*this.gain+this.bias)*factor;
+        let g=(((this.rgb>>8)&255)*this.gain+this.bias)*factor;
+        let b=(((this.rgb>>16)&255)*this.gain+this.bias)*factor;
+        if(rust){r=r*1.31;g=g*0.85;b=b*0.67;}
+        return rgba(MathLib.byte(r),MathLib.byte(g),MathLib.byte(b),0);
+    }
+}
+export {Panels}

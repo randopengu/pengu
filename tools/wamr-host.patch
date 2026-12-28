@@ -1,0 +1,62 @@
+--- a/core/iwasm/common/wasm_runtime_common.c
++++ b/core/iwasm/common/wasm_runtime_common.c
+@@ -2437,0 +2438,7 @@
++
++/* Pengu host callbacks debit the same budget as the interpreter. */
++int
++wasm_runtime_get_instruction_count_limit(WASMExecEnv *exec_env)
++{
++    return exec_env->instructions_to_execute;
++}
+--- a/core/iwasm/interpreter/wasm_interp_fast.c
++++ b/core/iwasm/interpreter/wasm_interp_fast.c
+@@ -31,0 +32,9 @@
++/* The embedded ABI may request a trap on a size limit. Keep the
++ * normal Wasm -1 result when the embedding does not opt in. */
++static bool trap_on_growth_limit;
++
++void
++wasm_runtime_set_growth_limit_traps(int enabled)
++{
++    trap_on_growth_limit = enabled != 0;
++}
+@@ -94 +103 @@
+-    if (instructions_left == 0) {                                 \
++    if (*instructions_left == 0) {                                 \
+@@ -98,2 +107,2 @@
+-    else if (instructions_left > 0)                               \
+-        instructions_left--;
++    else if (*instructions_left > 0)                               \
++        (*instructions_left)--;
+@@ -1543,4 +1552,4 @@
+-    int instructions_left = -1;
+-    if (exec_env) {
+-        instructions_left = exec_env->instructions_to_execute;
+-    }
++    /* Pengu must see and update the remaining count inside host calls. */
++    int unlimited = -1;
++    int *instructions_left =
++        exec_env ? &exec_env->instructions_to_execute : &unlimited;
+@@ -3994,2 +4003,7 @@
+                 if (!wasm_enlarge_memory(module, delta)) {
++                    if (trap_on_growth_limit
++                        && delta > memory->max_page_count - prev_page_count) {
++                        wasm_set_exception(module, "memory grow exceeds limit");
++                        goto got_exception;
++                    }
+                     /* failed to memory.grow, return -1 */
+@@ -5445,2 +5459,7 @@
+                         if (!wasm_enlarge_table(module, tbl_idx, n, init_val)) {
++                            if (trap_on_growth_limit
++                                && n > tbl_inst->max_size - orig_tbl_sz) {
++                                wasm_set_exception(module, "table grow exceeds limit");
++                                goto got_exception;
++                            }
+                             PUSH_I32(-1);
+--- a/core/iwasm/interpreter/wasm_loader.c
++++ b/core/iwasm/interpreter/wasm_loader.c
+@@ -6512,0 +6513,2 @@
++/* Pengu grows linear memory from host callbacks as well as Wasm. */
++#if WASM_ENABLE_SHRUNK_MEMORY != 0
+@@ -6586,0 +6589 @@
++#endif /* WASM_ENABLE_SHRUNK_MEMORY */

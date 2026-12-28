@@ -1,0 +1,169 @@
+import {Arena,Memory} from "../sys/memory.pg";
+import {Model,Program,Op,Closure,Signature} from "../image/model.pg";
+import {Verify,Budget} from "../image/verify.pg";
+import {Graph,GraphBudget} from "../image/graph.pg";
+import {Decode} from "../image/decode.pg";
+import {Run,State} from "../vm/state.pg";
+import {Check,Fixture} from "./check.pg";
+import {Source} from "./source.pg";
+
+component Pointer {host function context(r:Run):long;}
+component VerifyTests {
+    function context():void {
+        let r=State.create(Model.program(),1);
+        try{
+            r.fuel=12345678901;r.status=11;r.maxDepth=20;r.used=31;r.thrown=32;
+            let p=Pointer.context(r);
+            let fields:long[]=[State.address(r.cells),State.address(r.data),State.address(r.vars),12345678901,11,20,31,32];
+            for(i in 0..fields.length){Check.number(Memory.get64(p+8*i),fields[i],"LLVM execution slot "+i);}
+        }finally{State.destroy(r);}
+    }
+    function bad(code:Op[],message:string,result:int=1):void {
+        let p=Fixture.single(code,result);p.methods[0].locals=[1];
+        Check.reject(p,message);
+    }
+    function flow():void {
+        let r=Fixture.ret();let b=Fixture.cell(2,1);let n=Fixture.intValue(9);
+        let p=Fixture.single([n,r]);
+        Verify.program(p);
+        Check.tiers(p,"main","9");
+        this.bad([Fixture.local(0),r],"uninitialized local");
+        this.bad([b,r],"return type");
+        this.bad([Fixture.cell(1001,0),Fixture.op(7,1001),r],"forged array");
+        this.bad([Fixture.op(18,99),n,r],"out-of-range target");
+        this.bad([b,Fixture.op(19,3),n,Fixture.intValue(1),r],"stack height at join");
+        this.bad([Fixture.op(17,9),r],"unknown call");
+        this.bad([b,Fixture.op(19,4),n,Fixture.store(0),Fixture.local(0),r],"branch-local escape");
+        this.bad([Fixture.cell(1,4294967296),r],"noncanonical int");
+        this.bad([Fixture.cell(8,4294967296),r],"noncanonical f32",8);
+        this.bad([Fixture.cell(2,2),r],"noncanonical bool",2);
+        this.bad([Fixture.cell(4,0),r],"forged text",4);
+        this.bad([n,Fixture.op(11,3),r],"text argument");
+        this.bad([n,Fixture.op(5,2001,1),r],"nested array element",2001);
+    }
+    function record(p:Program,name:string,ty:int):void {
+        let r=Model.fields(name);r.names=["value"];r.types=[ty];p.records.push(r);
+    }
+    function nominal():void {
+        let r=Fixture.ret();let n=Fixture.intValue(1);
+        let p=Fixture.single([Fixture.cell(100,0),r],100);
+        this.record(p,"A",1);this.record(p,"B",1);
+        let f=p.methods[0];
+        Check.reject(p,"forged record");
+        f.result=1;f.code=[n,Fixture.op(12,100),Fixture.op(13,101,0),r];
+        Check.reject(p,"wrong nominal field");
+        f.code[2]=Fixture.op(13,100,1);Check.reject(p,"field index");
+        let e=Model.fields("Route");e.names=["North","South"];p.enums.push(e);
+        f.result=20000;f.code=[Fixture.cell(20000,2),r];Check.reject(p,"enum range");
+        f.result=1;f.code=[n,r];p.records[0].types=[1100];Check.reject(p,"recursive record");
+    }
+    function updates():void {
+        let p=Fixture.single([Fixture.op(5,1001),Fixture.intValue(0),Fixture.op(46,1001,-1),Fixture.op(9,1001),Fixture.ret()],3);
+        this.record(p,"A",1);
+        Verify.program(p);
+        let invalid=[Fixture.op(46,1001,0),Fixture.op(46,1,-1),Fixture.op(46,1005,-1),Fixture.op(46,100,0)];
+        for(q of invalid){p.methods[0].code[2]=q;Check.reject(p,"forged update");}
+    }
+    function instances():void {
+        let r=Fixture.ret();let n=Fixture.intValue(10);
+        let p=Model.program();this.record(p,"Depot",1);p.records[0].opaque=true;
+        let f=Fixture.add(p,"newDepot",[n,Fixture.op(12,100),r],100,false);
+        Check.reject(p,"factory required");
+        f.owner=100;f.factory=true;Verify.program(p);
+        let g=Fixture.add(p,"read",[Fixture.local(0),Fixture.op(13,100),Fixture.ret()],1,false);
+        g.params=1;g.locals=[100];
+        Check.reject(p,"private field");
+        g.owner=100;Verify.program(p);
+        g.visibility=1;Check.reject(p,"opaque argument");g.visibility=0;
+        let h=Fixture.add(p,"list",[Fixture.op(5,1100),Fixture.ret()],1100);
+        Check.reject(p,"public array of instances");
+        h.visibility=0;Verify.program(p);
+    }
+    function lifecycle():void {
+        let p=Fixture.single([Fixture.intValue(1),Fixture.ret()]);
+        p.lifecycle=[0];Check.reject(p,"public initializer");
+        let f=p.methods[0];f.visibility=0;f.result=3;f.code=[Fixture.ret()];
+        Verify.program(p);p.lifecycle.push(0);Check.reject(p,"duplicate initializer");
+        p.lifecycle=[1];Check.reject(p,"missing initializer");
+        let q=Fixture.single([Fixture.op(17,1),Fixture.intValue(1),Fixture.ret()]);
+        q.globals.push(Fixture.variable("n",1,1));
+        Fixture.add(q,"set",[Fixture.intValue(3),Fixture.op(32,0),Fixture.ret()],3,false);
+        Verify.program(q);
+        q.methods[0].derived=true;Check.reject(q,"indirect state mutation","relation");
+    }
+    function handlers():void {
+        let n=Fixture.intValue(1);let t=Fixture.op(10);let r=Fixture.ret();let pop=Fixture.op(20);
+        this.bad([n,Fixture.op(29,-1)],"non-text exception");
+        Verify.program(Fixture.single([t,Fixture.op(29,-1)]));
+        this.bad([t,Fixture.op(29,0)],"backward handler");
+        this.bad([t,Fixture.op(29,99)],"outside handler");
+        this.bad([t,Fixture.op(29,2),r],"handler stack");
+        this.bad([t,Fixture.op(29,2),pop,Fixture.local(0),r],"handler uninitialized local");
+        this.bad([Fixture.op(28,99,2),r,pop,n,Fixture.ret()],"invalid catch call");
+        let p=Fixture.single([n,t,Fixture.op(29,3),pop,Fixture.intValue(42),r]);
+        Verify.program(p);Check.tiers(p,"main","42");
+    }
+    function invalidText():void {
+        let raw="{\"version\":1,\"state\":[],\"functions\":[{\"name\":\"f\",\"params\":[],\"result\":\"string\",\"locals\":[],";
+        try{Fixture.raw(raw+"\"code\":[{\"op\":\"text\",\"units\":[55296]},{\"op\":\"ret\"}]}]}");}
+        catch(e){Check.ok(StringUtils.contains(e,"string literal"),"UTF-16 check");return;}
+        throw "unpaired high surrogate";
+    }
+    function budget(steps:int,bytes:int,expected:string):void {
+        let p=Fixture.single([Fixture.intValue(42),Fixture.ret()]);
+        let b:Budget={bytes:bytes,steps:steps};
+        try{Verify.method(p,p.methods[0],b);}
+        catch(e){Check.ok(StringUtils.contains(e,expected),expected);return;}
+        throw "missing "+expected;
+    }
+    function bounded():void {
+        this.budget(1,1024,"work budget");this.budget(32,100,"memory budget");
+        let p=Fixture.single([Fixture.intValue(42),Fixture.ret()]);
+        Verify.program(p);
+        Check.number(Graph.reachable(p,0).length,1,"graph traversal");
+        let b:GraphBudget={left:0};
+        try{Graph.bounded(p,0,b);}
+        catch(e){Check.ok(StringUtils.contains(e,"graph analysis budget"),"graph budget");return;}
+        throw "graph scan with no budget";
+    }
+    function malformed(words:int[]):void {
+        let m=Arena.mark();
+        try{Verify.program(Decode.image(words));}
+        catch(e){Check.ok(e!="","silent image failure");Arena.release(m);return;}
+        throw "accepted malformed PGW image";
+    }
+    function words(version:int):int[] {
+        let data=[80117731,version];
+        if(version>=3){data.push(0);}
+        data.push(0);
+        if(version>=2){data.push(0);}
+        for(v of [1,7,97,58,58,109,97,105,110,1,1,0,1,0,0,2,1,42,21,0]){data.push(v);}
+        if(version>=2){data.push(0);}
+        if(version>=4){for(i in 0..9){data.push(0);}}
+        return data;
+    }
+    function versions():void {
+        for(v in 1..5){
+            let words=this.words(v);
+            let p=Decode.image(words);Verify.program(p);
+            Check.tiers(p,"main","42");
+            for(i in 0..words.length){this.malformed(words.slice(0,i));}
+            words.push(1);this.malformed(words);
+        }
+        this.malformed(this.words(5));
+        let strict=Source.words("function main():int{return 42;}",true);
+        let p=Source.image(strict);
+        Check.ok(p.strict,"missing ownership flag");
+        let index=strict.length-2;
+        strict[index]=1;this.malformed(strict);
+    }
+    function run():void {
+        let m=Arena.mark();
+        this.context();this.flow();Arena.release(m);
+        this.nominal();this.updates();Arena.release(m);
+        this.instances();this.lifecycle();Arena.release(m);
+        this.handlers();this.invalidText();this.bounded();Arena.release(m);
+        this.versions();
+    }
+}
+export {VerifyTests}

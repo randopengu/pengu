@@ -1,0 +1,35 @@
+import { DependencyTracker } from '../../../packages/reactivity/DependencyTracker.pg';
+import { Component } from '../../../packages/reactivity/Component.pg';
+import { StateDeclaration } from '../../../packages/reactivity/StateDeclaration.pg';
+
+component DepTrackerParityProbe {
+    function componentWithCountState(): Component {
+        const comp: Component = Component();
+        comp.name = "count";
+        return comp;
+    }
+
+    function probeStateNameEq(): int {
+        const decl: StateDeclaration = StateDeclaration();
+        decl.name = "count";
+        const name = decl.name;
+        if (name == "count") {
+            return 1;
+        }
+        return 0;
+    }
+
+    function probeMemberDepCount(): int {
+        const tracker: DependencyTracker = DependencyTracker();
+        const comp = this.componentWithCountState();
+        tracker.analyzeRelationStateDep(comp, "label", "count");
+        return tracker.getLastDepCount();
+    }
+
+    function probeAffectedCount(): int {
+        const tracker: DependencyTracker = DependencyTracker();
+        const comp = this.componentWithCountState();
+        tracker.analyzeRelationStateDep(comp, "label", "count");
+        return tracker.getLastAffectedCount();
+    }
+}

@@ -1,0 +1,86 @@
+import {C, Context} from "../context.pg";
+import {Intrinsics} from "../intrinsics.pg";
+import {Places, Frame} from "./places.pg";
+
+component Transfer {
+    function array(c:C,f:Frame,t:int,k:int):void {
+        let el=t-1000;
+        if((k==0 || k==5 || k==6) && Places.heap(el)){Context.fail(c,1004);}
+        Places.arguments(c,f,this.modes(k));
+        if(k==0 || k==6){f.stack.push(-1);}
+        if(k==2 || k==4){f.stack.push(Places.value(el));}
+    }
+    function modes(k:int):int[] {
+        if(k==6){return [1,0,0];}
+        let modes:int[]=[2,0];
+        if(k==0){modes=[0,0];}
+        if(k==2){modes=[2];}
+        if(k==3 || k==5){modes=[2,0,0];}
+        return modes;
+    }
+    function aggregate(c:C,f:Frame,op:int,x:int,y:int):void {
+        if(op==5 || op==12){
+            let n=y;
+            if(op==12){n=c.shapes[x-100].fields.length;}
+            Places.arguments(c,f,arrayFill(n,0));f.stack.push(-1);return;
+        }
+        if(op==6){this.array(c,f,x,y);return;}
+        if(op==7){Places.project(c,f,1);return;}
+        if(op==8){Places.pop(c,f);Places.project(c,f,x-1000);return;}
+        if(op==13){Places.project(c,f,c.shapes[x-100].fields[y].ty);return;}
+        if(op==9){Places.arguments(c,f,[2,0,0]);return;}
+        Places.arguments(c,f,[2,0]);
+    }
+    function scalar(c:C,f:Frame,n:int):void {
+        let i=0;
+        while(i<n){
+            if(Places.pop(c,f)!=0){Context.fail(c,1007);}
+            i=i+1;
+        }
+        f.stack.push(0);
+    }
+    function shared(c:C,f:Frame,op:int,slot:int):void {
+        let i=0;
+        while(i<c.cells.length){
+            let field=c.cells[i];
+            if(field.slot==slot && Places.heap(field.ty)){Context.fail(c,1007);}
+            i=i+1;
+        }
+        if(op==32){Places.pop(c,f);}else{f.stack.push(0);}
+    }
+    function literal(op:int):bool {return op==30 || op==10 || op<=2;}
+    function simple(c:C,f:Frame,op:int,x:int):void {
+        if(op==11){this.scalar(c,f,Intrinsics.textArguments(x).length);return;}
+        if(op==35){this.scalar(c,f,Intrinsics.arguments(x).length);return;}
+        if(op==15){this.scalar(c,f,2);return;}
+        if(op==16 || op==25 || op==45){this.scalar(c,f,1);return;}
+        if(op==31 || op==32){this.shared(c,f,op,x);return;}
+        if(this.literal(op)){f.stack.push(0);return;}
+        Context.fail(c,1007);
+    }
+    function control(c:C,f:Frame,op:int,x:int):void {
+        if(op==17){
+            let target=c.methods[x];
+            Places.arguments(c,f,target.modes);
+            if(target.res!=3){f.stack.push(Places.value(target.res));}
+            return;
+        }
+        if(op==21){
+            if(c.methods[c.current].res!=3){Places.check(c,f,Places.pop(c,f),0);}
+            return;
+        }
+        if(op==18 || op==22){return;}
+        Places.pop(c,f);
+    }
+    function step(c:C,f:Frame,p:int):void {
+        let op=c.code[p];
+        let x=c.code[p+1];
+        if(op==46){f.stack.push(0);return;}
+        if(op==3){Places.load(c,f,x);return;}
+        if(op==4){Places.store(c,f,x);return;}
+        if(op>=5 && op<=14 && op!=10 && op!=11){this.aggregate(c,f,op,x,c.code[p+2]);return;}
+        if(op>=17 && op<=24){this.control(c,f,op,x);return;}
+        this.simple(c,f,op,x);
+    }
+}
+export {Transfer}

@@ -1,0 +1,9 @@
+import {Rules} from "./relay.pg";
+import {read} from "./extra.pg";
+component App {
+    state {start:int=0;}
+    constructor(){this.start=Rules.value();}
+    function init():void {this.start+=read();}
+    function main():int {return this.start*2;}
+}
+export {App}

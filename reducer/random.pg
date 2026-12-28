@@ -1,0 +1,49 @@
+// MT19937 with a single non-negative 32-bit seed. Preserve the historical
+// small-integer trial sequence, including rejection when a draw is out of range.
+struct RandomState {words:int[],cursor:int}
+
+component TrialsRandom {
+    function mix(value:int):int {return value^((value>>30)&3);}
+    function seeded(seed:int):RandomState {
+        let data=arrayFill(624,0);data[0]=19650218;
+        for(i in 1..624){data[i]=1812433253*this.mix(data[i-1])+i;}
+        let at=1;
+        for(j in 0..624){
+            data[at]=(data[at]^(this.mix(data[at-1])*1664525))+seed;
+            at++;
+            if(at==624){data[0]=data[623];at=1;}
+        }
+        for(j in 0..623){
+            data[at]=(data[at]^(this.mix(data[at-1])*1566083941))-at;
+            at++;
+            if(at==624){data[0]=data[623];at=1;}
+        }
+        data[0]= -2147483647-1;
+        let rng:RandomState={words:data,cursor:624};return rng;
+    }
+    function refill(rng:RandomState):void {
+        let a=rng.words;
+        for(i in 0..624){
+            let v=(a[i]&(-2147483647-1))|(a[(i+1)%624]&2147483647);
+            let carry=(v&1)==1?-1727483681:0;
+            a[i]=a[(i+397)%624]^((v>>1)&2147483647)^carry;
+        }
+        rng.cursor=0;
+    }
+    function next(rng:RandomState):int {
+        if(rng.cursor==624){this.refill(rng);}
+        let v=rng.words[rng.cursor++];
+        v=v^((v>>11)&2097151);
+        v=v^((v<<7)&(-1658038656));
+        v=v^((v<<15)&(-272236544));
+        return v^((v>>18)&16383);
+    }
+    function below(rng:RandomState,n:int):int {
+        let bits=1;
+        while((1<<bits)<=n){bits++;}
+        let sample=n;
+        while(sample>=n){sample=(this.next(rng)>>(32-bits))&((1<<bits)-1);}
+        return sample;
+    }
+}
+export {RandomState,TrialsRandom}

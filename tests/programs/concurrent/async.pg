@@ -1,0 +1,10 @@
+component Probe {
+    async function work(x:int):int{return x*2;}
+    async function run():int{
+        let first=this.work(10);
+        let second=this.work(11);
+        let b=await second;
+        let a=await first;
+        return a+b;
+    }
+}

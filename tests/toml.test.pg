@@ -1,0 +1,39 @@
+import {Assert,TestRunner} from "packages/test";
+import {TomlExample} from "./programs/services/toml.pg";
+import {Toml} from "packages/toml";
+
+component TomlTests {
+    function main():void {
+        let suite=TestRunner.suite("Toml");
+        TestRunner.test(suite,"example",()=>{Assert.equal(TomlExample.main(),42);});
+        TestRunner.test(suite,"types, dotted keys and arrays of tables",()=>{
+            let doc=Toml.parse("db.\"a.b\" = true\r\n[[users]]\nname='Ada'\n[[users]]\nname=\"\\U0001f427\"\nscores=[1,-2, # note\n+1.2e-3,]\n");
+            Assert.equal(Toml.get(doc,"db.\"a.b\"").kind,"bool");
+            let users=Toml.get(doc,"users");
+            Assert.equal(users.children.length,2);
+            let user=doc.nodes[users.children[1]];
+            Assert.equal(doc.nodes[user.children[0]].text,"🐧");
+            Assert.equal(Toml.get(Toml.parse(Toml.stringify(doc)),"users").children.length,2);
+        });
+        TestRunner.test(suite,"integer range, base prefixes and multiline strings",()=>{
+            let doc=Toml.parse("low=-9223372036854775808\nhigh=0x7fff_ffff_ffff_ffff\nmore={ bin=0b10, oct=0o7 }\na=\"\"\"\nA\nB\"\"\"");
+            Assert.equal(Toml.get(doc,"a").text,"A\nB");
+            Assert.equal(Toml.get(doc,"more.bin").text,"0b10");
+            Assert.throws(()=>{Toml.set(doc,"a","0x8000000000000000");},"TOML");
+            Assert.equal(Toml.get(doc,"a").text,"A\nB");
+        });
+        TestRunner.test(suite,"local and offset timestamps",()=>{
+            let t=Toml.parse("day=2024-02-29\ntime=15:04:05.2\nwhen=2024-02-29 15:04:05-03:30");
+            Assert.equal(Toml.get(t,"when").kind,"offset-datetime");
+            Assert.equal(Toml.get(t,"time").kind,"time");
+            Assert.throws(()=>{Toml.parse("day=2023-02-29");},"TOML");
+        });
+        TestRunner.test(suite,"reject duplicate keys, broken syntax and bad values",()=>{
+            for(bad of ["k=1\nk=true","[a]\n[a]","k=01","k=0x","k=2_","x=+","x=9223372036854775808","x=[1 2]","[a","k={x=1,}","a=\"\\ud800\"","a=1\na.b=2"]){
+                Assert.throws(()=>{Toml.parse(bad);},"TOML");
+            }
+        });
+        TestRunner.finish(suite);
+    }
+}
+export {TomlTests}

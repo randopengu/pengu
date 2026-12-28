@@ -1,0 +1,22 @@
+import layout "./arena.pgl";
+
+component ArenaDemo {
+    state { game:SessionData; }
+
+    function start():void {
+        this.game=SessionData.create();
+        this.game.player.health=40;
+        this.game.round=1;
+    }
+
+    function score(team:int,i:int):int {
+        this.start();
+        this.game.teams[team].members[i].armor=2;
+        return this.game.player.health+this.game.teams[team].members[i].armor;
+    }
+
+    function nextRound():int {
+        this.game.round=this.game.round+1;
+        return this.game.round;
+    }
+}

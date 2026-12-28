@@ -1,0 +1,62 @@
+import {Allocator,Arena,Memory} from "./memory.pg";
+
+component Pthread {
+    host function pthread_create(slot:long,attrs:long,callback:long,context:long):int;
+    host function pthread_join(thread:long,result:long):int;
+    host function pthread_mutex_init(m:long,attrs:long):int;
+    host function pthread_cond_init(c:long,attrs:long):int;
+    host function pthread_mutex_destroy(m:long):int;
+    host function pthread_cond_destroy(c:long):int;
+    host function pthread_mutex_lock(m:long):int;
+    host function pthread_mutex_unlock(m:long):int;
+    host function pthread_cond_wait(c:long,m:long):int;
+    host function pthread_cond_signal(c:long):int;
+    host function pthread_cond_broadcast(c:long):int;
+    host function uname(name:long):int;
+    host function sysconf(key:int):long;
+}
+struct Sync { mutex:long,cond:long }
+component Thread {
+    function cores():int {
+        let mark=Arena.mark();let buf=Arena.alloc(2048);
+        let n=1;
+        if(Pthread.uname(buf)==0){
+            // _SC_NPROCESSORS_ONLN on Darwin and Linux respectively.
+            let key=Memory.get8(buf)==68?58:84;
+            let count=Pthread.sysconf(key);
+            if(count>0 && count<=2147483647){n=bridgeNarrow(count);}
+        }
+        Arena.release(mark);
+        return n;
+    }
+    function start(callback:long,context:long):long {
+        let mark=Arena.mark();let slot=Arena.alloc(8);
+        let rc=Pthread.pthread_create(slot,0,callback,context);
+        let thread:long=rc==0?Memory.get64(slot):0;
+        Arena.release(mark);
+        return thread;
+    }
+    function join(handle:long):int {return Pthread.pthread_join(handle,0);}
+    function open():Sync {
+        // LP64 Darwin and Linux opaque pthread objects fit in 128 bytes
+        // each. They are owned by the caller's arena through Thread.close.
+        let s:Sync={mutex:Arena.alloc(128),cond:Arena.alloc(128)};
+        if(Pthread.pthread_mutex_init(s.mutex,0)!=0){throw "pthread_mutex_init failed";}
+        if(Pthread.pthread_cond_init(s.cond,0)!=0){
+            Pthread.pthread_mutex_destroy(s.mutex);
+            throw "pthread_cond_init failed";
+        }
+        return s;
+    }
+    function check(rc:int):void {if(rc!=0){throw "pthread synchronization error "+rc;}}
+    function close(s:Sync):void {
+        this.check(Pthread.pthread_cond_destroy(s.cond));
+        this.check(Pthread.pthread_mutex_destroy(s.mutex));
+    }
+    function lock(s:Sync):void {this.check(Pthread.pthread_mutex_lock(s.mutex));}
+    function unlock(s:Sync):void {this.check(Pthread.pthread_mutex_unlock(s.mutex));}
+    function wait(s:Sync):void {this.check(Pthread.pthread_cond_wait(s.cond,s.mutex));}
+    function signal(s:Sync):void {this.check(Pthread.pthread_cond_signal(s.cond));}
+    function broadcast(s:Sync):void {this.check(Pthread.pthread_cond_broadcast(s.cond));}
+}
+export {Sync,Thread,Pthread}

@@ -1,0 +1,69 @@
+import {Process,Fs,System,IO,Path} from "packages/node";
+import {StringUtils} from "packages/stdlib/strings.pg";
+import {Document,PageSource} from "packages/pgx";
+
+struct WebOptions {input:string,media:bool,template:string,sheet:string,out:string}
+component Options {
+    function help(error:bool):void {
+        let msg="Usage: pengu web [main.pgx | --media media.json] [--template index.pgx] [--style FILE] [--out dist/index.html]";
+        if(error){System.error(msg+"\n");System.exit(2);}
+        IO.print(msg);System.exit(0);
+    }
+    function option(o:WebOptions,arg:string,value:string):void {
+        if(arg=="--template"){o.template=value;}
+        else if(arg=="--out"){o.out=value;}
+        else if(arg=="--style"){o.sheet=value;}
+        else if(arg=="--media" && o.input==""){o.media=true;o.input=value;}
+        else{this.help(true);}
+    }
+    function parse(args:string[]):WebOptions {
+        let o:WebOptions={input:"",media:false,template:"",sheet:"",out:""};
+        while(args.length>0){
+            let arg=args.shift();
+            if(arg=="--help"){this.help(false);}
+            if(arg.startsWith("--")){
+                if(args.length==0){this.help(true);}
+                this.option(o,arg,Path.absolute(args.shift()));
+            }else if(o.input=="" && arg.endsWith(".pgx")){o.input=Path.absolute(arg);}
+            else{this.help(true);}
+        }
+        if(o.input==""){o.input=Path.absolute("main.pgx");}
+        this.paths(o);
+        return o;
+    }
+    function paths(o:WebOptions):void {
+        let base=Path.parent(o.input);
+        if(o.out==""){o.out=Path.absolute(base+"/dist/index.html");}
+        if(o.template==""){
+            for(ext of ["pgx","html"]){
+                let name=Path.absolute(base+"/index."+ext);
+                if(name!=o.input && Fs.file(name)){o.template=name;break;}
+            }
+        }else{System.require(Fs.file(o.template),"Missing page template: "+o.template);}
+        let html=[".html",".htm"].includes(StringUtils.toLowerCase(Path.extension(o.out)));
+        System.require(html && o.out!=o.template && o.out!=o.input && o.out!=o.sheet,"Select a separate HTML output file");
+        if(o.sheet!=""){System.require(Fs.file(o.sheet),"Missing stylesheet: "+o.sheet);}
+    }
+    function style(o:WebOptions,view:PageSource):string {
+        if(o.sheet!=""){
+            if(o.sheet.endsWith(".pgx")){return Document.page(o.sheet,Fs.utf8(o.sheet)).css;}
+            return Fs.utf8(o.sheet);
+        }
+        if(view.css!=""){return view.css;}
+        let file=Path.parent(o.input)+"/index.pgx";
+        if(Fs.file(file) && Path.absolute(file)!=o.input){return Document.page(file,Fs.utf8(file)).css;}
+        let legacy=Path.stem(o.input)+".css";
+        return Fs.file(legacy)?Fs.utf8(legacy):"";
+    }
+    function template(o:WebOptions):string {
+        let view:PageSource={name:"",html:"<pengu-root></pengu-root>",css:""};
+        if(o.template.endsWith(".pgx")){view=Document.page(o.template,Fs.utf8(o.template));}
+        else if(o.template!=""){view.html=Fs.utf8(o.template);}
+        IO.check(view.html.includes("<pengu-root"),"Expected a pengu-root element");
+        let css=this.style(o,view);
+        if(css=="" || view.html.includes("<style>"+css+"</style>")){return view.html;}
+        IO.check(!StringUtils.toLowerCase(css).includes("</style"),"Unexpected style closing tag");
+        return StringUtils.replace(view.html,"<pengu-root","<style>"+css+"</style>\n<pengu-root");
+    }
+}
+export {Options,WebOptions}

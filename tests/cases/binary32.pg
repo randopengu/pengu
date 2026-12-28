@@ -1,0 +1,73 @@
+struct Sample { value:f32 }
+component Binary32 {
+    state { rounded:f32=0.1; samples:f32[]=[0.1,16777217.0]; }
+    function add():f32 {
+        let x:f32=16777216.0;
+        return x+1.0-x;
+    }
+    function contextual():f32 {return 16777216.0+1.0-16777216.0;}
+    function unchanged():decimal {return 16777216.0+1.0-16777216.0;}
+    function multiply():f32 {
+        let x:f32=4097.0;
+        return x*x-16785408.0;
+    }
+    function divBits():int {
+        let v:f32=1.0/3.0;
+        return bridgeF32ToBits(v);
+    }
+    function stateBits():int {
+        let n=bridgeF32ToBits(this.rounded);
+        return this.samples[1]==16777216.0?n:0;
+    }
+    function ties():int {
+        let a:f32=1.00000005960464477539062499999999999999;
+        let b:f32=1.000000059604644775390625;
+        let c:f32=1.00000005960464477539062500000000000001;
+        let d:f32=1.000000178813934326171875;
+        return (a==1.0 && b==a && c>a && d>c)?42:0;
+    }
+    function subnormal():int {
+        let v:f32=0.000000000000000000000000000000000000000000001;
+        return bridgeF32ToBits(v);
+    }
+    function special():int {
+        let z:f32= -0.0;
+        let nan:f32=z/z;
+        return nan!=nan && z==0.0 && 1.0/z<0.0?42:0;
+    }
+    function mix():decimal {
+        let x:decimal=0.1;
+        let y=x as f32;
+        return y as decimal;
+    }
+    function step(x:f32=16777217.0):f32 {return x-16777216.0;}
+    function defaults():f32 {return this.step();}
+    function grouped():f32 {
+        let v:f32=(this.samples.length>0)?(this.samples)[0]:0.0;
+        let d:decimal=1.0;
+        d+=v;
+        return d-0.1;
+    }
+    function cells():f32 {
+        let a:f32[]=arrayFill(2,1.25);
+        a.push(16777217.0);
+        a[2]++;
+        a.resize(4,2.5);
+        let b=a.slice(-3);
+        b[1]-=16777216.0;
+        let total:f32=0.0;
+        for(let v of b){total+=v;}
+        return total;
+    }
+    function field():f32 {
+        let point:Sample={value:1.5};
+        let old=point.value++;
+        return old+point.value;
+    }
+    function signal(a:f32[],offset:f32):f32[] {
+        let out=a.slice();
+        for(i in 0..out.length){out[i]+=offset;}
+        return out;
+    }
+}
+export {Binary32}

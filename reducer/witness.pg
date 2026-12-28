@@ -1,0 +1,45 @@
+import {Json,System} from "packages/node";
+import {Tools} from "../integration/common.pg";
+import {Prover,Options} from "../proof/driver.pg";
+import {Oracle} from "./oracle.pg";
+
+struct Witness {args:int,site:int}
+
+component ProofInput {
+    function functionAt(image:int,name:string):int {
+        let program=Json.get(image,"program");
+        for(fn of Json.values(Json.get(program,"functions"))){
+            if(Json.str(fn,"name")==name){return fn;}
+        }
+        throw "unknown function in solver witness";
+    }
+    function site(image:int,source:int):int {
+        System.require(Json.kind(source)=="object","missing instruction in solver witness");
+        let name=Json.str(source,"function");
+        let pc=Json.num(source,"pc");
+        let code=Json.get(this.functionAt(image,name),"code");
+        let inst=Json.item(code,pc);
+        let op=Json.str(inst,"op");
+        let site=Json.object();Json.set(site,"function",name);
+        if(op=="assert"){
+            Json.set(site,"condition",Json.str(source,"condition"));
+            Json.setInt(site,"number",Json.num(source,"number"));
+            return site;
+        }
+        let number=1;
+        for(i in 0..pc){if(Oracle.same(Json.item(code,i),inst)){number++;}}
+        Json.set(site,"op",op);Json.setInt(site,"number",number);
+        if(Json.get(inst,"kind")!=0){Json.set(site,"kind",Json.str(inst,"kind"));}
+        return site;
+    }
+    function read(image:int,name:string):Witness {
+        let options:Options={binary:Prover.binary(),dir:"",budget:5000,limit:32};
+        let result=Prover.check(image,Tools.entry(image,name),options);
+        let example=Json.get(result,"counterexample");
+        let args=example==0?0:Json.get(example,"args");
+        System.require(args!=0,"no replayable proof counterexample: "+Json.str(result,"status"));
+        let found:Witness={args:args,site:this.site(image,Json.get(result,"site"))};
+        return found;
+    }
+}
+export {ProofInput,Witness}

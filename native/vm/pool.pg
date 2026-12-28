@@ -1,0 +1,113 @@
+import {Thread,Sync} from "../sys/thread.pg";
+import {Arena,Memory} from "../sys/memory.pg";
+import {Engine,EngineAPI} from "../jit/llvm.pg";
+import {JIT} from "../jit/compile.pg";
+import {Run,State} from "./state.pg";
+import {VM} from "./execute.pg";
+
+// The coordinator owns these objects and all storage until the last join.
+// Workers share only the immutable program and code. Their input and output
+// slices are disjoint, and their VM stacks and fuel counters are private.
+struct Activity { sync:Sync,active:int,peak:int }
+struct Worker {
+    group:Activity,handle:long,phase:int,runner:Run,entry:Engine,id:int,
+    start:int,end:int,src:long,dst:long,quota:long,extra:int,
+    status:int,index:int,spent:long,single:long,used:bool,asyncUsed:bool
+}
+struct Team {
+    group:Activity,workers:Worker[],engines:Engine[],stats:long[],
+    pending:int[],count:int,results:long
+}
+component Pointer {
+    host function worker(w:Worker):long;
+    host function job(p:long):Worker;
+}
+component Address {host function pg_worker_thread():long;}
+component Pool {
+    function open(engines:Engine[],stats:long[]):Team {
+        let g:Activity={sync:Thread.open(),active:0,peak:0};
+        let t:Team={group:g,workers:[],engines:engines,stats:stats,pending:arrayFill(16,-1),
+            count:0,results:0};return t;
+    }
+    function start(t:Team,parent:Run):bool {
+        let r=State.create(parent.p,1);
+        r.maxDepth=1;
+        let w:Worker={group:t.group,handle:0,phase:0,runner:r,entry:EngineAPI.empty(),id:0,
+            start:0,end:0,src:0,dst:0,quota:0,extra:0,status:0,index:0,spent:0,single:0,
+            used:false,asyncUsed:false};
+        w.handle=Thread.start(Address.pg_worker_thread(),Pointer.worker(w));
+        if(w.handle==0){State.destroy(r);parent.status=13;return false;}
+        t.workers.push(w);t.stats[1]++;
+        return true;
+    }
+    function ensure(t:Team,r:Run,n:int):bool {
+        if(!bridgeU32Lt(n-1,16)){r.status=9;return false;}
+        while(t.workers.length<n){if(!this.start(t,r)){return false;}}
+        return true;
+    }
+    function item(w:Worker,i:int):void {
+        let r=w.runner;
+        let quota=w.quota+(i<w.extra?1:0);
+        r.fuel=quota;r.status=0;r.faultId= -1;
+        r.cells[0]=w.src==0?w.single:Memory.get64(w.src+i*8);
+        let v=w.entry.code==0?VM.call(r,w.id,0):JIT.run(w.entry,r,0);
+        if(r.fuel<0 || r.fuel>quota){r.status=9;r.fuel=0;}
+        if(w.status==0 && r.status!=0){w.status=r.status;w.index=i;}
+        w.spent+=quota-r.fuel;
+        if(w.dst==0){w.single=v;}else{Memory.put64(w.dst+8*i,v);}
+    }
+    function execute(w:Worker):void {
+        w.status=0;w.spent=0;
+        try{for(i in w.start..w.end){this.item(w,i);}}
+        catch(e){w.status=9;w.index=w.start;}
+        Arena.release(0);
+    }
+    function thread(w:Worker):void {
+        let g=w.group;let s=g.sync;
+        Thread.lock(s);
+        while(true){
+            while(w.phase==0 || w.phase==2){Thread.wait(s);}
+            if(w.phase<0){break;}
+            g.active++;
+            if(g.active>g.peak){g.peak=g.active;}
+            Thread.unlock(s);
+            this.execute(w);
+            Thread.lock(s);
+            g.active--;w.phase=2;
+            Thread.broadcast(s);
+        }
+        Thread.unlock(s);
+    }
+    function collect(t:Team,w:Worker):void {
+        let s=t.group.sync;
+        Thread.lock(s);
+        while(w.phase!=2){Thread.wait(s);}
+        w.phase=0;w.used=false;
+        Thread.unlock(s);
+        t.stats[w.entry.code==0?4:5]+=w.end-w.start;
+    }
+    function finish(t:Team):void {
+        for(i of t.pending){
+            if(i>=0){this.collect(t,t.workers[i]);t.stats[11]++;}
+        }
+        let s=t.group.sync;
+        Thread.lock(s);
+        for(w of t.workers){w.phase= -1;}
+        Thread.broadcast(s);Thread.unlock(s);
+        for(w of t.workers){
+            if(Thread.join(w.handle)!=0){throw "worker thread join failed";}
+            if(w.asyncUsed){t.stats[9]++;}
+            State.destroy(w.runner);
+        }
+        if(t.stats[3]<t.group.peak){t.stats[3]=t.group.peak;}
+        Thread.close(s);
+    }
+}
+component Export {
+    function pg_worker_thread(context:long):long {
+        Pool.thread(Pointer.job(context));
+        Arena.release(0);
+        return 0;
+    }
+}
+export {Pool,Team,Worker}

@@ -1,0 +1,134 @@
+component Vector {
+    function check(a:decimal[]):void {
+        if(a.length==0){throw "Vector is empty";}
+        for(x of a){if(x-x!=0.0){throw "Vector contains nonfinite value";}}
+    }
+    private function pair(a:decimal[],b:decimal[]):void {
+        this.check(a);this.check(b);
+        if(a.length!=b.length){throw "Vector length mismatch";}
+    }
+    function dot(a:decimal[],b:decimal[]):decimal {
+        this.pair(a,b);
+        let sum=0.0;
+        for(i in 0..a.length){sum+=a[i]*b[i];}
+        return sum;
+    }
+    function add(a:decimal[],b:decimal[]):decimal[] {
+        this.pair(a,b);
+        let v:decimal[]=[];
+        for(i in 0..a.length){v.push(a[i]+b[i]);}
+        return v;
+    }
+    function subtract(a:decimal[],b:decimal[]):decimal[] {
+        this.pair(a,b);
+        let v:decimal[]=[];
+        for(i in 0..a.length){v.push(a[i]-b[i]);}
+        return v;
+    }
+    function scale(a:decimal[],factor:decimal):decimal[] {
+        this.check(a);
+        if(factor-factor!=0.0){throw "Vector nonfinite scale";}
+        let v:decimal[]=[];
+        for(x of a){v.push(x*factor);}
+        return v;
+    }
+    function norm(a:decimal[]):decimal {
+        this.check(a);
+        let scale=0.0;
+        for(x of a){
+            let magnitude=x<0.0?-x:x;
+            if(magnitude>scale){scale=magnitude;}
+        }
+        if(scale==0.0){return 0.0;}
+        let sum=0.0;
+        for(x of a){let f=x/scale;sum+=f*f;}
+        return scale*bridgeF64Sqrt(sum);
+    }
+}
+
+component Matrix {
+    function columns(a:decimal[][]):int {
+        if(a.length==0){throw "Matrix has no rows";}
+        let n=a[0].length;
+        for(row of a){
+            if(row.length!=n){throw "Matrix is ragged";}
+            Vector.check(row);
+        }
+        return n;
+    }
+    function identity(size:int):decimal[][] {
+        if(size<1){throw "Matrix size must be positive";}
+        let rows:decimal[][]=[];
+        for(i in 0..size){
+            let row=arrayFill(size,0.0);row[i]=1.0;rows.push(row);
+        }
+        return rows;
+    }
+    function transpose(a:decimal[][]):decimal[][] {
+        let cols=this.columns(a);
+        let rows:decimal[][]=[];
+        for(i in 0..cols){
+            let row:decimal[]=[];
+            for(source of a){row.push(source[i]);}
+            rows.push(row);
+        }
+        return rows;
+    }
+    function add(a:decimal[][],b:decimal[][]):decimal[][] {
+        if(this.columns(a)!=this.columns(b) || a.length!=b.length){throw "Matrix dimension mismatch";}
+        let rows:decimal[][]=[];
+        for(i in 0..a.length){rows.push(Vector.add(a[i],b[i]));}
+        return rows;
+    }
+    function scale(a:decimal[][],factor:decimal):decimal[][] {
+        this.columns(a);
+        let rows:decimal[][]=[];
+        for(row of a){rows.push(Vector.scale(row,factor));}
+        return rows;
+    }
+    function apply(a:decimal[][],x:decimal[]):decimal[] {
+        if(this.columns(a)!=x.length){throw "Matrix vector dimension mismatch";}
+        let v:decimal[]=[];
+        for(row of a){v.push(Vector.dot(row,x));}
+        return v;
+    }
+    function multiply(a:decimal[][],b:decimal[][]):decimal[][] {
+        if(this.columns(a)!=b.length){throw "Matrix product dimension mismatch";}
+        let cols=this.transpose(b);
+        let rows:decimal[][]=[];
+        for(row of a){rows.push(this.apply(cols,row));}
+        return rows;
+    }
+    private function pivot(rows:decimal[][],i:int):void {
+        let best=i;let size=0.0;
+        for(k in i..rows.length){
+            let n=rows[k][i];let abs=n<0.0?-n:n;
+            if(abs>size){size=abs;best=k;}
+        }
+        if(size==0.0){throw "Matrix is singular";}
+        let swap=rows[i];rows[i]=rows[best];rows[best]=swap;
+    }
+    // Gaussian elimination with partial pivoting, on a private augmented copy.
+    function solve(a:decimal[][],b:decimal[]):decimal[] {
+        let n=this.columns(a);
+        Vector.check(b);
+        if(n!=a.length || b.length!=n){throw "Matrix solve dimension mismatch";}
+        let rows:decimal[][]=[];
+        for(i in 0..n){rows.push(a[i].concat(b[i]));}
+        for(i in 0..n){
+            this.pivot(rows,i);
+            for(let k=i+1;k<n;k++){
+                let f=rows[k][i]/rows[i][i];
+                for(let j=i+1;j<=n;j++){rows[k][j]-=f*rows[i][j];}
+            }
+        }
+        let x=arrayFill(n,0.0);
+        for(let i=n-1;i>=0;i--){
+            let y=rows[i][n];
+            for(let j=i+1;j<n;j++){y-=rows[i][j]*x[j];}
+            x[i]=y/rows[i][i];
+        }
+        Vector.check(x);return x;
+    }
+}
+export {Vector,Matrix}

@@ -1,0 +1,193 @@
+import {Arena} from "../../../native/sys/memory.pg";
+import {IO} from "../../../native/sys/io.pg";
+import {Call,Imports} from "../call.pg";
+import {Wamr} from "../api.pg";
+import {Engine} from "../engine.pg";
+import {Session} from "../session.pg";
+import {Workers} from "../workers.pg";
+import {Tasks} from "../async_tasks.pg";
+import {Kernel} from "../parallel_kernel.pg";
+import {Build,Fixture} from "./fixture.pg";
+import {Kit} from "./kit.pg";
+import {Check} from "./assert.pg";
+
+component ParallelTests {
+    function isolated(symbols:Imports):void {
+        let f=Build.begin();Build.globalWord(f,0);
+        Build.fn(f,"transform","i","i",[32,0,32,0,108,65,1,106]);
+        // Increment a mutable global and add it to a memory cell.
+        Build.fn(f,"inc","i","i",[35,0,32,0,106,36,0,65,128,8,65,128,8,
+            40,2,0,35,0,106,54,2,0,65,128,8,40,2,0]);
+        Build.fn(f,"divide","i","i",[65,228,0,32,0,109]);
+        Build.fn(f,"spin","i","i",[3,64,12,0,11,65,0]);
+        Build.fn(f,"wrong","","i",[65,1]);
+        let b=Build.normal(f);
+        Kit.sequence(Kit.parallel(symbols,b,"transform",[3,-2,8,0,7],3),[10,5,65,1,50]);
+        Kit.sequence(Kit.parallel(symbols,b,"inc",[5,6,7,8,9],2),[5,6,7,8,9]);
+        Kit.badBatch(symbols,b,"divide",[10,0,5],3,"parallel input 1");
+        Kit.badBatch(symbols,b,"spin",[1,2,3,4],4,"fuel");
+        Kit.badBatch(symbols,b,"wrong",[1],2,"signature");
+        Kit.badBatch(symbols,b,"missing",[1],2,"missing parallel");
+        Kit.badBatch(symbols,b,"transform",[1],17,"worker count");
+        Kit.badBatch(symbols,b,"transform",[],2,"batch");
+        Kit.badBatch(symbols,b,"transform",arrayFill(4097,1),4,"batch");
+    }
+    function mapper():Fixture {
+        let f=Build.begin();
+        Build.env(f,"__pengu_native_parallel_map_reduce","iiii","i");
+        return f;
+    }
+    function sums(symbols:Imports):void {
+        let f=this.mapper();
+        Build.segment(f,1024,[3,0,0,0,3,0,0,0,254,255,255,255,8,0,0,0]);
+        Build.fn(f,"arbitrary_mapper","i","i",[32,0,32,0,108,65,1,106]);
+        Build.fn(f,"run","i","i",[65,0,32,0,65,10,65,3,16,0]);
+        let b=Build.mapped(f);
+        Kit.value(symbols,b,"run",[1024],90);
+        Kit.value(symbols,b,"run",[0],10);
+    }
+    function invalidSums(symbols:Imports):void {
+        let f=this.mapper();
+        Build.segment(f,1024,[2,0,0,0,10,0,0,0,0,0,0,0]);
+        Build.fn(f,"arbitrary_mapper","i","i",[65,228,0,32,0,109]);
+        Build.fn(f,"run","iii","i",[32,0,32,1,65,5,32,2,16,0]);
+        let bytes=Build.mapped(f);
+        Kit.reject(symbols,bytes,"run",[0,1024,2],"parallel input 1");
+        Kit.reject(symbols,bytes,"run",[1,0,2],"invalid parallel mapper index");
+        Kit.reject(symbols,bytes,"run",[0,1024,17],"worker count");
+        Kit.reject(symbols,bytes,"run",[0,-4,2],"invalid parallel array pointer");
+        Kit.reject(symbols,bytes,"run",[0,2147483644,2],"out of bounds");
+        Kit.badBatch(symbols,bytes,"arbitrary_mapper",[1,0],2,"parallel input 1");
+    }
+    function registry(symbols:Imports):void {
+        let f=Build.begin();
+        Build.fn(f,"arbitrary_mapper","i","i",[32,0]);
+        Build.fn(f,"wrong","","i",[65,0]);
+        let prefix="\"strings\":[],\"parallelMappers\":";
+        Kit.reject(symbols,Build.pack(f,prefix+"[\"missing\"]"),"wrong",[],"missing parallel mapper");
+        Kit.reject(symbols,Build.pack(f,prefix+"[\"wrong\"]"),"wrong",[],"signature");
+        let duplicate=prefix+"[\"arbitrary_mapper\",\"arbitrary_mapper\"]";
+        Kit.reject(symbols,Build.pack(f,duplicate),"wrong",[],"duplicate parallel mapper");
+    }
+    function impure(symbols:Imports,ops:int[],message:string):void {
+        let f=this.mapper();Build.globalWord(f,9);
+        Build.segment(f,1024,[1,0,0,0,7,0,0,0]);
+        Build.fn(f,"other","i","i",[32,0]);
+        Build.fn(f,"arbitrary_mapper","i","i",ops);
+        Build.fn(f,"run","","i",[65,0,65,128,8,65,0,65,2,16,0]);
+        Kit.reject(symbols,Build.mapped(f),"run",[],message);
+    }
+    function purity(symbols:Imports):void {
+        this.impure(symbols,[65,0,40,2,0],"parallel mapper must be pure");
+        this.impure(symbols,[35,0],"parallel mapper must be pure");
+        this.impure(symbols,[32,0,16,1],"parallel mapper must be pure");
+        this.impure(symbols,[65,0,65,0,65,0,65,2,16,0],"nested parallel map/reduce");
+    }
+    function extract(symbols:Imports):void {
+        let f=Build.begin();
+        Build.code(f,"arbitrary_mapper","i","i",1,[32,0,65,7,108,33,1,32,1,65,3,106]);
+        let program=Session.load(Build.mapped(f),symbols,false);
+        try{
+            let k=Kernel.get(program,0);
+            Check.equal(Wamr.wasm_runtime_get_import_count(k),0,"isolated kernel imports");
+            Check.equal(Wamr.wasm_runtime_get_export_count(k),1,"isolated kernel exports");
+            let m=Engine.open(k,10000);
+            try{
+                let fn=Call.require(m,"mapper",1,1,"invalid isolated kernel ");
+                let inputs=[1,-8,0,123];
+                for(x of inputs){Check.equal(Call.word(m,fn,"mapper",1,x,1),x*7+3,"pure mapper");}
+            }finally{Engine.close(m);}
+        }finally{Session.unload(program);}
+    }
+    function threads(symbols:Imports):void {
+        let f=Build.begin();
+        Build.fn(f,"arbitrary_mapper","i","i",[32,0,65,2,108]);
+        let p=Session.load(Build.mapped(f),symbols,false);
+        try{
+            let input=[1,2,3,4,5,6,7,8];
+            let jobs=Workers.ranges(p,"arbitrary_mapper",Kernel.get(p,0),input,4,10000);
+            Kit.sequence(Workers.dispatch(jobs),[2,4,6,8,10,12,14,16]);
+            Check.equal(jobs.length,4,"worker threads");
+            for(i in 0..4){
+                Check.equal(jobs[i].first,2*i,"partition start");
+                Check.equal(jobs[i].end,2*i+2,"partition end");
+                Check.ok(jobs[i].observed!=0,"distinct OS thread");
+            }
+            Workers.distinct(jobs);
+        }finally{Session.unload(p);}
+    }
+    function owned(symbols:Imports):void {
+        let f=Build.begin();
+        Build.env(f,"__pengu_native_worker_map","iii","i");
+        Build.env(f,"__pengu_create_array","iii","i");
+        Build.env(f,"__pengu_array_get","iii","i");
+        Build.segment(f,1024,[1,0,0,0,21,0,0,0]);
+        Build.fn(f,"arbitrary_mapper","i","i",[32,0,65,2,108]);
+        Build.fn(f,"raw","","i",[65,0,65,128,8,65,2,16,0]);
+        Build.fn(f,"owned","","i",[65,0,65,132,8,65,1,65,4,16,1,65,2,16,0,65,0,65,4,16,2]);
+        let bytes=Build.mapped(f);
+        Kit.reject(symbols,bytes,"raw",[],"not a live allocation");
+        Kit.value(symbols,bytes,"owned",[],42);
+    }
+    function futures(symbols:Imports):void {
+        let f=Build.begin();
+        Build.env(f,"__pengu_native_async_spawn","ii","i");
+        Build.env(f,"__pengu_native_async_await","i","i");
+        Build.fn(f,"arbitrary_mapper","i","i",[32,0,65,2,108]);
+        Build.code(f,"pair","","i",1,[65,0,65,10,16,0,33,0,65,0,65,11,16,0,16,1,32,0,16,1,106]);
+        Build.fn(f,"forgot","","i",[65,0,65,10,16,0]);
+        Build.fn(f,"unknown","","i",[65,42,16,1]);
+        Build.code(f,"twice","","i",1,[65,0,65,7,16,0,34,0,16,1,26,32,0,16,1]);
+        let ops:int[]=[];
+        for(i in 0..17){
+            let call=[65,0,65,i,16,0,26];
+            for(op of call){ops.push(op);}
+        }
+        ops.push(65);ops.push(0);
+        Build.fn(f,"excess","","i",ops);
+        let b=Build.mapped(f);
+        Kit.value(symbols,b,"pair",[],42);
+        Kit.reject(symbols,b,"forgot",[],"unawaited");
+        Kit.reject(symbols,b,"unknown",[],"already consumed");
+        Kit.reject(symbols,b,"twice",[],"already consumed");
+        Kit.reject(symbols,b,"excess",[],"outstanding task limit");
+    }
+    function sharedFuel(symbols:Imports):void {
+        let f=this.mapper();
+        Build.env(f,"__pengu_native_async_spawn","ii","i");
+        Build.env(f,"__pengu_native_async_await","i","i");
+        Build.segment(f,1024,[2,0,0,0,10,0,0,0,11,0,0,0]);
+        Build.fn(f,"arbitrary_mapper","i","i",[32,0,65,2,108]);
+        Build.fn(f,"sum","","i",[65,0,65,128,8,65,0,65,2,16,0]);
+        Build.fn(f,"future","","i",[65,0,65,21,16,1,16,2]);
+        let p=Session.load(Build.mapped(f),symbols,false);
+        let s=Session.open(p,100000);let tasks=Tasks.attach(s,p);
+        try{
+            let m=s.machine;
+            let sum=Call.require(m,"sum",0,1,"missing ");
+            let future=Call.require(m,"future",0,1,"missing ");
+            // All four callbacks run under the same counter. Each map debits
+            // half the remaining budget, each future debits one quarter.
+            for(i in 0..2){
+                let before=Wamr.wasm_runtime_get_instruction_count_limit(m.env);
+                Check.equal(Call.word(m,sum,"sum",0,0,1),42,"worker result");
+                let half=Wamr.wasm_runtime_get_instruction_count_limit(m.env);
+                Check.ok(half>before/2-64 && half<=before/2,"shared map fuel");
+                Check.equal(Call.word(m,future,"future",0,0,1),42,"async result");
+                let after=Wamr.wasm_runtime_get_instruction_count_limit(m.env);
+                Check.ok(after>half*3/4-64 && after<=half*3/4,"shared async fuel");
+            }
+            Check.equal(tasks.joined,2,"all futures joined");
+            Check.equal(tasks.batches,2,"all batches joined");
+        }finally{Tasks.close(tasks);Engine.close(s.machine);Session.unload(p);}
+    }
+    function run(symbols:Imports):void {
+        let mark=Arena.mark();
+        this.isolated(symbols);this.sums(symbols);this.invalidSums(symbols);
+        this.registry(symbols);this.purity(symbols);this.extract(symbols);
+        this.threads(symbols);this.owned(symbols);this.futures(symbols);this.sharedFuel(symbols);
+        Arena.release(mark);
+        IO.out("Parallel isolation, purity, partitions, ownership and futures passed");
+    }
+}
+export {ParallelTests}

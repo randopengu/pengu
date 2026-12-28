@@ -1,0 +1,89 @@
+import {Source} from "./source.pg";
+import {Check} from "./check.pg";
+
+component FeatureTests {
+    function shadows():void {
+        Source.run("component Box<T>{@instance state{v:T[]=[];}constructor(x:T){this.v=[x];}function get():T{"+
+            "return this.v[0];}}component P{function run():int{let b=Box<int>(41);let Box:int=1;"+
+            "return b.get()+Box;}}","42","run");
+        Source.run("component Box<T>{@instance state{v:T[]=[];}constructor(x:T){this.v=[x];}function get():T{"+
+            "return this.v[0];}}component P{function run():int{let Box:int=1;if(Box<2){return 42;}return 0;}}","42","run");
+        Source.run("component Box<T>{@instance state{v:T[]=[];}constructor(x:T){this.v=[x];}function get():T{"+
+            "return this.v[0];}}component P{function run():int{let Box:int=1;let limit=4;let other=2;"+
+            "if(Box < limit && limit > other){return 42;}return 0;}}","42","run");
+        Source.run("component Box<T>{@instance state{v:T[]=[];}constructor(x:T){this.v=[x];}function get():T{"+
+            "return this.v[0];}}component P{function run():int{let Box:int=1;let limit=4;"+
+            "if(Box < limit >> 1){return 42;}return 0;}}","42","run");
+        Source.run("component Box<T>{@instance state{v:T[]=[];}constructor(x:T){this.v=[x];}function get():T{"+
+            "return this.v[0];}}component P{function run():int{let y:Box<int>=Box<int>(42);"+
+            "let x=Box<Box<int>>(y);return x.get().get();}}","42","run");
+    }
+    function arguments():void {
+        Source.run("component Tag<T>{@instance state{}}component P{function run():int{let x=Tag<(int)=>int>();"+
+            "return 42;}}","42","run");
+        Source.run("component Box<T>{@instance state{v:T[]=[];}constructor(x:T){this.v=[x];}function get():T{"+
+            "return this.v[0];}}component P{function run():int{let a=Box<(int)=>int>((x:int)=>x+1);"+
+            "let f=a.get();return f(41);}}","42","run");
+        Source.run("component A{} component B extends A{@instance state{n:int=0;}constructor(x:int){this.n=x;}"+
+            "function read():int{return this.n;}}component P{function run():int{let x=B(19);let y=B(23);"+
+            "return x.read()+y.read();}}","42","run");
+        Source.reject("component A{function base():int{return 1;}} component B extends A{@instance state{n:int=0;}"+
+            "constructor(x:int){this.n=x;}function read():int{return this.n+this.base();}}component P{"+
+            "function run():int{let x=B(19);let y=B(21);return x.read()+y.read();}}",false,336);
+        Source.reject("component A{state{a:int=1;}function base():int{return this.a;}} component B extends A{"+
+            "@instance state{n:int=0;}constructor(x:int){this.n=x;}function read():int{"+
+            "return this.n+this.base();}}component P{function run():int{let x=B(19);let y=B(21);"+
+            "return x.read()+y.read();}}",false,336);
+    }
+    function statics():void {
+        Source.run("component P{static function run():string{return \"this\";}}","\"this\"","run");
+        Source.run("component P{state{n:int=40;}static function helper():int{return 2;}function run():int{"+
+            "return this.n+P.helper();}}","42","run");
+        Source.run("function inc(n:int):int{return n+1;}component P{static function run():int{return inc(41);}}","42","run");
+        Source.run("function helper(x:int):int{return x+1;}component P{static function run():int{if(\"this\"==\"this\"){"+
+            "return helper(41);}return 0;}}","42","run");
+        Source.reject("component P{state{n:int=1;}static function run():int{return this.n;}}",false,135);
+    }
+    function references():void {
+        Source.run("function inc(n:int):int{return n+1;}component P{static function run():int{let f:(int)=>int=inc;"+
+            "if(\"this\"==\"this\"){return f(41);}return 0;}}","42","run");
+        Source.run("function inc(n:int):int{return n+1;}component P{function run():int{let f:(int)=>int=inc;"+
+            "return f(41);}}","42","run");
+        Source.run("function inc(n:int):int{return n+1;}function run():int{let f:(int)=>int=inc;return f(41);}","42","run");
+        Source.run("component P{static function inc(n:int):int{return n+1;}static function run():int{"+
+            "let f:(int)=>int=inc;return f(41);}}","42","run");
+    }
+    function visibility():void {
+        Source.run("function inc(n:int):int{return n+1;}component Locked{private function inc(n:int):int{return n-1;"+
+            "}}component P{function run():int{let f:(int)=>int=inc;return f(41);}}","42","run");
+        Source.run("function inc(n:int):int{return n+1;}component P{private function inc(n:int):int{return n-1;}"+
+            "function run():int{let f:(int)=>int=inc;return f(43);}}","42","run");
+        Source.reject("function inc(n:int):int{return n+1;}component Locked{private function inc(n:int):int{return n-1;"+
+            "}}component P{function run():int{let f:(int)=>int=Locked.inc;return f(41);}}",false,167);
+        Source.reject("component Locked{private function inc(n:int):int{return n-1;}}component P{function run():int{"+
+            "let f:(int)=>int=inc;return f(41);}}",false,167);
+        Source.reject("function inc(n:int):int{return n+1;}component Locked{@instance state{}"+
+            " private function inc(n:int):int{return n-1;}}component P{function run():int{let lock=Locked();"+
+            "let f:(int)=>int=lock.inc;return f(41);}}",false,137);
+        Source.reject("function inc(n:int):int{return n+1;}component Locked{private function inc(n:int):int{return n-1;"+
+            "}} component P extends Locked{function run():int{let f:(int)=>int=this.inc;return f(41);}}",false,366);
+    }
+    function imported():void {
+        let entry="import { twice } from \"./helper.pg\";component P{function run():int{let f:(int)=>int=twice;"+
+            "return f(21);}}";
+        let p=Source.pair(entry,"export function twice(x:int):int{return x*2;}","helper.pg");
+        Check.tiers(p,"run","42","[]");
+        let links:int[][]=[[1],[]];
+        let files=[entry,"function twice(x:int):int{return x*2;}"];
+        Source.rejected(Source.bundle(files,["main.pg","helper.pg"],links),"private import");
+    }
+    function run():void {
+        this.shadows();
+        this.arguments();
+        this.statics();
+        this.references();
+        this.visibility();
+        this.imported();
+    }
+}
+export {FeatureTests}

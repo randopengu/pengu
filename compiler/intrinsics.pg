@@ -1,0 +1,67 @@
+import {C, Context} from "./context.pg";
+import {Write} from "./write.pg";
+
+// Signature digits encode first parameter, optional second and return type.
+import {Names} from "./names.pg";
+component Intrinsics {
+    function text(c:C,key:int):int {
+        let tags:string[]=["concat","equals","notEquals","length","charAt","substring","replace",
+            "replaceAll","split","join","intToString","longToString","isEmpty","startsWith",
+            "endsWith","contains","indexOf","fromUnits"];
+        let i=0;
+        while(i<tags.length){
+            if(Names.isKey(c,key,tags[i])){return 100+i;}
+            i=i+1;
+        }
+        Context.fail(c,136);
+        return 0;
+    }
+    function textArg(id:int):int {
+        if(id==17){return 1001;}
+        if(id==9){return 1004;}
+        if(id==10){return 1;}
+        if(id==11){return 5;}
+        return 4;
+    }
+    function textResult(id:int):int {
+        if(id==17){return 4;}
+        if(id==8){return 1004;}
+        if(id==3 || id==4 || id==16){return 1;}
+        if(id==1 || id==2 || id>=12){return 2;}
+        return 4;
+    }
+    function signature(id:int):int {
+        let signatures:int[]=[106,116,115,105,105,501,606,606,606,606,601,601,601,
+                              666,666,666,666,111,111,111,112,112,112,112];
+        return signatures[id];
+    }
+    function supported(k:int):bool {return k==247 || (k>=261 && k<=285);}
+    function resolve(c:C,key:int):int {
+        if(key==247){return -1;}
+        if(key==285){Context.need(c,46);return this.text(c,Context.name(c));}
+        return key-261;
+    }
+    function arguments(id:int):int[] {
+        if(id<0){return [1,1,1,1,1,1];}
+        if(id>=100){return this.textArguments(id-100);}
+        let sig=this.signature(id);
+        let other=(sig/10)%10;
+        if(other!=0){return [sig/100,other];}
+        return [sig/100];
+    }
+    function textArguments(id:int):int[] {
+        if(id==4){return [4,1];}
+        if(id==5){return [4,1,1];}
+        if(id==6 || id==7){return [4,4,4];}
+        let ty=this.textArg(id);
+        if(id==3 || id==17 || (id>=10 && id<=12)){return [ty];}
+        return [ty,4];
+    }
+    function result(c:C,id:int):int {
+        if(id<0){Write.op(c,33);return 1;}
+        if(id>=100){Write.one(c,11,id-100);return this.textResult(id-100);}
+        Write.one(c,35,id);
+        return this.signature(id)%10;
+    }
+}
+export {Intrinsics}

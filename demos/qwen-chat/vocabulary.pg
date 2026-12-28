@@ -1,0 +1,72 @@
+import {IO} from "./io.pg";
+import {Raw,Cursor} from "./raw.pg";
+
+struct Lex {
+    pieces:int[], offsets:int[], byteIds:int[],
+    rules:int[], ranks:int[]
+}
+component Vocab {
+    function make():Lex {
+        let v:Lex={pieces:arrayFill(4194304,0),offsets:arrayFill(248321,0),
+            byteIds:arrayFill(256,-1),rules:arrayFill(3*247587,0),ranks:arrayFill(524288,0)};
+        return v;
+    }
+    function insert(v:Lex,id:int,end:int):void {
+        let at=v.offsets[id];
+        v.offsets[id+1]=end;
+        if(end-at==1){
+            let b=v.pieces[at];
+            if(v.byteIds[b]<0){v.byteIds[b]=id;}
+        }
+    }
+    function slot(v:Lex,left:int,right:int):int {
+        let idx=((left*73856093)^(right*19349663))&524287;
+        for(let j=0;j<524288;j=j+1){
+            let p=(v.ranks[idx]-1)*3;
+            if(p<0 || (v.rules[p]==left && v.rules[p+1]==right)){return idx;}
+            idx=(idx+1)&524287;
+        }
+        IO.check(false,"Merge table full");
+        return 0;
+    }
+    function rule(v:Lex,i:int,l:int,r:int,result:int):void {
+        if(l<0 || l>=248320 || r<0 || r>=248320){IO.check(false,"Invalid BPE pair");}
+        if(result<0 || result>=248320){IO.check(false,"Invalid merged id");}
+        let idx=this.slot(v,l,r);
+        if(v.ranks[idx]!=0){IO.check(false,"Duplicate BPE pair");}
+        v.ranks[idx]=i+1;
+        v.rules[i*3]=l;
+        v.rules[i*3+1]=r;
+        v.rules[i*3+2]=result;
+    }
+    function token(v:Lex,id:int,out:int[]):void {
+        IO.check(id>=0 && id<248320,"Token outside vocabulary");
+        for(let i=v.offsets[id];i<v.offsets[id+1];i=i+1){out.push(v.pieces[i]);}
+    }
+    function check(v:Lex):void {
+        for(let i=0;i<256;i=i+1){IO.check(v.byteIds[i]>=0,"Missing single-byte token");}
+    }
+    function aion(offset:int,merges:int):Lex {
+        let v=this.make();
+        let c=Raw.open(offset,merges-offset+247587*12);
+        let end=0;
+        for(let i=0;i<248320;i=i+1){
+            let n=Raw.u8(c);
+            let at=Raw.take(c,n);
+            for(let j=0;j<n;j=j+1){
+                v.pieces[end]=Raw.byte(c.data,at+j);
+                end=end+1;
+            }
+            this.insert(v,i,end);
+        }
+        this.check(v);
+        IO.check(c.at==merges-offset,"Unexpected vocabulary length");
+        for(let i=0;i<247587;i=i+1){
+            let l=Raw.u32(c);
+            let r=Raw.u32(c);
+            this.rule(v,i,l,r,Raw.u32(c));
+        }
+        return v;
+    }
+}
+export {Lex,Vocab}

@@ -1,0 +1,54 @@
+import {Json,JSON} from "../sys/json.pg";
+import {Model,Ty,Initial,Program,Global} from "./model.pg";
+import {Fields} from "./json_types.pg";
+
+component JsonValues {
+    function scalar(j:Json,t:int):Initial {
+        let v=Model.initial(0);v.ty=t;
+        let s=JSON.check(j,4).text;
+        if(t==4){
+            v.text=s;
+        }else{v.bits=Fields.bits(s);}
+        return v;
+    }
+    function variant(p:Program,t:int,j:Json,depth:int):Initial {
+        if(j.kind!=7 || j.items.length!=2){throw "expected tagged union wire value";}
+        let tag=this.scalar(j.items[0],1);
+        let members=p.sums[Ty.ordinal(t)];
+        if(tag.bits<0 || tag.bits>=members.length){throw "union tag out of range";}
+        let v=Model.initial(2);v.items.push(tag);
+        v.items.push(this.read(p,members[bridgeNarrow(tag.bits)],j.items[1],depth+1));return v;
+    }
+    function record(p:Program,t:int,j:Json,depth:int):Initial {
+        let layout=p.records[Ty.ordinal(t)];
+        if(j.kind!=8 || layout.opaque || j.keys.length!=layout.names.length){throw "record field count mismatch";}
+        let v=Model.initial(3);
+        for(i in 0..layout.names.length){
+            let name=layout.names[i];v.fields.push(name);
+            v.items.push(this.read(p,layout.types[i],JSON.at(j,name),depth+1));
+        }
+        return v;
+    }
+    function read(p:Program,t:int,j:Json,depth:int=0):Initial {
+        if(depth>32 || !Ty.known(p,t)){throw "invalid wire layout";}
+        if(Ty.scalar(t) || t==4){return this.scalar(j,t);}
+        if(Ty.sum(t)){return this.variant(p,t,j,depth);}
+        if(Ty.record(t)){return this.record(p,t,j,depth);}
+        if(!Ty.vector(t) || j.kind!=7){throw "expected array value";}
+        let v=Model.initial(2);
+        for(value of j.items){v.items.push(this.read(p,t-1000,value,depth+1));}
+        return v;
+    }
+    function global(p:Program,j:Json):Global {
+        Fields.check(j,["name","ty","bits","value"]);
+        let t=Fields.ty(j);
+        let value=Fields.optional(j,"value");
+        let bits=Fields.optional(j,"bits");
+        if(bits.kind!=0 && bits.kind!=4){throw "invalid state bits";}
+        if(value.kind==0){value=bits;}
+        else if(bits.text!=""){throw "state uses two initializers";}
+        let g:Global={name:JSON.key(j,"name"),ty:t,value:this.read(p,t,value)};
+        return g;
+    }
+}
+export {JsonValues}

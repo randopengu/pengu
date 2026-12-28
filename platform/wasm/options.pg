@@ -1,0 +1,40 @@
+import {Parse} from "../../native/sys/parse.pg";
+import {Workers} from "./workers.pg";
+
+struct Options {
+    path:string,stats:bool,ui:bool,uiStats:bool,invoke:bool,name:string,workers:int,values:int[]
+}
+component OptionsReader {
+    function parse(args:string[]):Options {
+        if(args.length==0){
+            throw "usage: pengu-wasm MODULE.wasm [--scheduler-stats] [--ui [--stats] | --invoke EXPORT [I32_ARGUMENTS...] | --parallel-invoke EXPORT WORKERS I32_INPUTS...]";
+        }
+        let o:Options={path:args[0],stats:false,ui:false,uiStats:false,invoke:false,name:"",workers:0,values:[]};
+        let i=1;
+        if(i<args.length && args[i]=="--scheduler-stats"){o.stats=true;i++;}
+        if(i==args.length){return o;}
+        let mode=args[i++];
+        if(mode=="--ui"){this.ui(o,args,i);return o;}
+        if(mode!="--invoke" && mode!="--parallel-invoke"){throw "unknown argument "+mode;}
+        if(i==args.length){throw mode+" needs an export name";}
+        o.name=args[i++];o.invoke=true;
+        this.values(o,args,i,mode=="--parallel-invoke");
+        return o;
+    }
+    function ui(o:Options,args:string[],i:int):void {
+        o.ui=true;
+        if(i==args.length){return;}
+        if(i+1!=args.length || args[i]!="--stats"){throw "--ui accepts only optional --stats";}
+        o.uiStats=true;
+    }
+    function values(o:Options,args:string[],start:int,parallel:bool):void {
+        let at=start;
+        if(parallel){
+            if(at==args.length){throw "--parallel-invoke needs a worker count";}
+            o.workers=Parse.i32(args[at++]);
+            Workers.validate(args.length-at,o.workers);
+        }
+        for(i in at..args.length){o.values.push(Parse.i32(args[i]));}
+    }
+}
+export {OptionsReader,Options}

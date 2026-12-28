@@ -1,0 +1,19 @@
+component Origins {
+    function offset(n:int):int {
+        let copy=n;
+        return copy-1;
+    }
+    function divide(n:int):int {
+        let a=this.offset(42);
+        let b=this.offset(n);
+        let unrelated=0;
+        return (a+unrelated)/b;
+    }
+    function expired(n:int):int {
+        let i=0;
+        let xs=[1,2];
+        while(i<40){i++;}
+        return xs[n];
+    }
+}
+export {Origins}

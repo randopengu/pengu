@@ -1,0 +1,51 @@
+import {Fs,IO,Process,Path} from "packages/node";
+import {SourceBudget} from "../compiler/limits.pg";
+import {NativeBuild} from "../tools/build/system.pg";
+import {Check} from "./check.pg";
+
+component SourceLimits {
+    function fill(dir:string,limit:int):void {
+        let main="";let terms:string[]=[];
+        let each=limit/5;
+        for(i in 0..4){
+            let name="Part"+i;
+            let file=name+".pg";
+            let text="component "+name+" {function run():int{return "+i+";}} export {"+name+"}";
+            Fs.write(dir+"/"+file,text+StringUtils.fromUnits(arrayFill(each-text.length-1,32)));
+            main+="import {"+name+"} from \"./"+file+"\";\n";
+            terms.push(name+".run()");
+        }
+        main+="component M {function main():int{return "+terms.join("+")+";}}";
+        Fs.write(dir+"/main.pg",main+StringUtils.fromUnits(arrayFill(limit-4*each-main.length-1,32)));
+    }
+    function graph():void {
+        let work=Check.temp();
+        let limit=SourceBudget.units(false);
+        this.fill(work,limit);
+        let native=["build","main.pg","--target","native","-o","native.pgi"];
+        let portable=["bytecode","main.pg","portable.pgi"];
+        Check.call(work,native);Check.call(work,portable);
+        Check.expect(Fs.same(work+"/native.pgi",work+"/portable.pgi"),"source budget boundary");
+        Fs.write(work+"/main.pg",Fs.utf8(work+"/main.pg")+" ");
+        Check.reject(work,native,"source budget exceeded");
+        Check.reject(work,portable,"Module budget exceeded");
+        Check.expect(Fs.same(work+"/native.pgi",work+"/portable.pgi"),"no partial publication");
+        IO.print("Both entry points accepted "+limit+" source units and rejected one extra unit.");
+    }
+    function complexity():void {
+        let folder=Fs.temp(".scratch")+"/native";Fs.mkdir(folder,false);
+        let path=Path.relative(".",folder);
+        let source="component Export {\n    function main(argc:int,argv:long):int {\n";
+        for(i in 1..13){source+="        if(argc=="+i+"){return "+i+";}\n";}
+        Fs.write(folder+"/complex.pg",source+"        return 0;\n    }\n}\n");
+        let why="complex.pg:12:11: PGB153 cyclomatic complexity exceeds 10";
+        Check.reject(folder,["check","complex.pg"],why);
+        Check.reject(folder,["bytecode","complex.pg","bad.pgi"],why);
+        let result=Process.run(NativeBuild.driver(),["--host-root",path,path+"/complex.pg"]);
+        Check.expect(result.status!=0 && result.stderr.includes(why),result.stderr);
+        Check.expect(!result.stderr.includes("expected 0, got 0"),"unrelated diagnostic arguments");
+        IO.print("The system compiler, CLI and portable frontend agree on the failing branch.");
+    }
+    function main():void {this.graph();this.complexity();}
+}
+export {SourceLimits}

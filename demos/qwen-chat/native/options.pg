@@ -1,0 +1,48 @@
+import {IO,Posix,Buffer} from "../../../native/sys/io.pg";
+import {Bytes,Utf} from "../../../native/sys/utf8.pg";
+import {Memory} from "../../../native/sys/memory.pg";
+import {JSON} from "../../../native/sys/json.pg";
+import {Read} from "../../../native/sys/read.pg";
+import {Parse} from "../../../native/sys/parse.pg";
+import {Thread} from "../../../native/sys/thread.pg";
+
+import {Options,Arguments} from "./arguments.pg";
+
+component Tty {host function isatty(fd:int):int;}
+component OptionsCLI {
+    function help():void {
+        IO.out("pengu demo qwen-chat --native MODEL [QUESTION] [--workers N] [-n 64] [--context 1024] [--raw | --console] [--json] [--stats]");
+        IO.out("Omit QUESTION to read standard input. In chat use /reset or /exit.");
+        IO.out("For numerical checks, use --ids '[1,2]' --dump-logits NEW_FILE.");
+    }
+    function ids(s:string):int[] {
+        let p=Utf.cstr(s);
+        let b:Buffer={data:p,n:bridgeNarrow(Bytes.strlen(p))};
+        let j=JSON.check(JSON.parse(Read.fromBuffer(b)),7);
+        let out:int[]=[];
+        for(v of j.items){
+            if(v.kind!=1 || v.value<0 || v.value>2147483647){throw "invalid token id";}
+            out.push(bridgeNarrow(v.value));
+        }
+        return out;
+    }
+    function prompt(words:string[]):int[] {
+        let s=Utf.cstr(words.join(" "));
+        let b:Buffer={data:s,n:bridgeNarrow(Bytes.strlen(s))};
+        if(words.length==0){b=IO.read(0,4096);}
+        if(b.n==0 || b.n>4096){throw "supply a nonempty prompt up to 4096 UTF-8 bytes";}
+        let result:int[]=[];
+        for(i in 0..b.n){result.push(Memory.get8(b.data+i));}
+        return result;
+    }
+    function parse(args:string[]):Options {
+        let o=Arguments.parse(args,Thread.cores(),Tty.isatty(0)!=0);
+        if(o.help){return o;}
+        if(o.mode==3){
+            o.message=this.ids(o.ids);
+            if(o.message.length==0 || o.message.length>o.context){throw "invalid --ids input";}
+        }else if(!o.interactive){o.message=this.prompt(o.query);}
+        return o;
+    }
+}
+export {Options,OptionsCLI}

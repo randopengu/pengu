@@ -1,0 +1,33 @@
+struct Target {name:string, needs:string[]}
+
+// Resolve the entire graph before running commands. Order among siblings follows
+// the declaration, and a shared prerequisite runs once per invocation.
+component Plan {
+    function create():Target[] {
+        let list:Target[]=[];return list;
+    }
+    function index(list:Target[],name:string):int {
+        for(i in 0..list.length){if(list[i].name==name){return i;}}
+        return -1;
+    }
+    function add(list:Target[],name:string,needs:string[]):void {
+        if(name.length==0 || this.index(list,name)>=0){throw "duplicate or empty build target: "+name;}
+        let target:Target={name:name,needs:needs};list.push(target);
+    }
+    function visit(list:Target[],name:string,active:string[],order:string[]):void {
+        if(order.includes(name)){return;}
+        let i=this.index(list,name);
+        if(i<0){throw "unknown build target: "+name;}
+        if(active.includes(name)){active.push(name);throw "cyclic build: "+active.join(" -> ");}
+        active.push(name);
+        for(dep of list[i].needs){this.visit(list,dep,active,order);}
+        active.pop();
+        order.push(name);
+    }
+    function order(list:Target[],goals:string[]):string[] {
+        let active:string[]=[];let out:string[]=[];
+        for(name of goals){this.visit(list,name,active,out);}
+        return out;
+    }
+}
+export {Target,Plan}

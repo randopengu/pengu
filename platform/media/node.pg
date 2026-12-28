@@ -1,0 +1,159 @@
+import {Arena,Allocator,Memory,Region} from "../../native/sys/memory.pg";
+import {Utf} from "../../native/sys/utf8.pg";
+import {Read} from "../../native/sys/read.pg";
+import {JSON} from "../../native/sys/json.pg";
+import {Buffer} from "../../native/sys/io.pg";
+import {Devices,MediaSession} from "./devices.pg";
+import {Bindings,Method} from "./bindings.pg";
+
+component Napi {
+    host function napi_create_function(env:long,name:long,n:long,cb:long,data:long,out:long):int;
+    host function napi_set_named_property(env:long,obj:long,name:long,value:long):int;
+    host function napi_get_cb_info(env:long,info:long,n:long,args:long,obj:long,data:long):int;
+    host function napi_get_value_int32(env:long,value:long,out:long):int;
+    host function napi_get_value_string_utf8(env:long,value:long,dst:long,n:long,len:long):int;
+    host function napi_create_int32(env:long,value:int,out:long):int;
+    host function napi_throw_error(env:long,code:long,message:long):int;
+    host function napi_add_env_cleanup_hook(env:long,hook:long,data:long):int;
+
+    function check(status:int):void {if(status!=0){throw "Node-API status "+status;}}
+    function error(env:long,text:string):long {
+        this.napi_throw_error(env,0,Utf.cstr(text));
+        return 0;
+    }
+    function options(env:long,value:long):string[] {
+        let len=Arena.alloc(8);
+        this.check(this.napi_get_value_string_utf8(env,value,0,0,len));
+        let n=Memory.get64(len);
+        if(n<0 || n>1048576){throw "launch arguments too long";}
+        let b:Buffer={data:Arena.alloc(n+1),n:bridgeNarrow(n)};
+        this.check(this.napi_get_value_string_utf8(env,value,b.data,n+1,len));
+        if(Memory.get64(len)!=n){throw "invalid launch arguments";}
+        let args:string[]=[];
+        for(v of JSON.check(JSON.parse(Read.fromBuffer(b)),7).items){args.push(JSON.check(v,4).text);}
+        if(args.length==0){throw "expected application manifest";}
+        return args;
+    }
+}
+struct Module {
+    root:long,methods:Method[],session:long,active:Region,spare:Region
+}
+struct Route {owner:Module,id:int}
+component Address {
+    host function pengu_dispatch():long;
+    host function pengu_shutdown():long;
+}
+component Pointer {
+    host function region(p:long):Region;
+    host function owner(p:long):Module;
+    host function route(p:long):Route;
+    host function media(p:long):MediaSession;
+    host function moduleAddress(m:Module):long;
+    host function routeAddress(r:Route):long;
+    host function mediaAddress(s:MediaSession):long;
+}
+// Each environment owns one registration and up to one live application.
+// A scratch checkpoint holds only the arguments of the current callback.
+component Node {
+    function configure(m:Module,env:long,value:long):int {
+        let error="";let session:long=0;
+        Arena.exchange(m.spare);
+        try{
+            let args=Napi.options(env,value);
+            let s=Devices.configure(args[0],"Node.js",args.slice(1,args.length),m.methods);
+            session=Pointer.mediaAddress(s);
+        }catch(e){error=e;}
+        Arena.exchange(m.spare);
+        if(session==0){
+            let text=""+error;
+            Arena.dispose(m.spare);
+            throw text;
+        }
+        if(m.session!=0){Devices.close(Pointer.media(m.session));}
+        Arena.dispose(m.active);
+        let tmp=m.spare;m.spare=m.active;m.active=tmp;
+        m.session=session;return 1;
+    }
+    function running(m:Module):int {
+        if(m.session==0 || Pointer.media(m.session).closed){return 0;}
+        return 1;
+    }
+    function call(env:long,route:Route,count:long,args:long):int {
+        let m=route.owner;let id=route.id;
+        if(id==m.methods.length){return this.running(m);}
+        if(!bridgeU32Lt(id,m.methods.length)){throw "unknown native capability";}
+        let method=m.methods[id];
+        if(count!=method.arity){throw "wrong arity for "+method.name;}
+        if(id==0){return this.configure(m,env,Memory.get64(args));}
+        if(m.session==0){throw "missing media session";}
+        let params=arrayFill(5,0);let p=Arena.alloc(8);
+        for(i in 0..method.arity){
+            Napi.check(Napi.napi_get_value_int32(env,Memory.get64(args+8*i),p));
+            params[i]=Memory.get32(p);
+        }
+        return Devices.dispatch(Pointer.media(m.session),id,params);
+    }
+    function dispatch(env:long,info:long):long {
+        let args=Arena.alloc(48);let count=Arena.alloc(8);let data=Arena.alloc(8);
+        Memory.put64(count,6);
+        Napi.check(Napi.napi_get_cb_info(env,info,count,args,0,data));
+        let route=Pointer.route(Memory.get64(data));
+        let result=this.call(env,route,Memory.get64(count),args);
+        let out=Arena.alloc(8);
+        Napi.check(Napi.napi_create_int32(env,result,out));
+        return Memory.get64(out);
+    }
+    function bind(env:long,obj:long,name:string,m:Module,id:int):void {
+        let r:Route={owner:m,id:id};
+        let key=Utf.cstr(name);let out=Arena.alloc(8);
+        Napi.check(Napi.napi_create_function(env,key,name.length,Address.pengu_dispatch(),Pointer.routeAddress(r),out));
+        Napi.check(Napi.napi_set_named_property(env,obj,key,Memory.get64(out)));
+    }
+    function install(env:long,obj:long,root:long):void {
+        let m:Module={root:root,methods:Bindings.register(),session:0,active:Arena.empty(),spare:Arena.empty()};
+        this.bind(env,obj,"configure",m,0);
+        this.bind(env,obj,"running",m,m.methods.length);
+        for(i in 1..m.methods.length){
+            this.bind(env,obj,"Media_"+m.methods[i].name,m,i);
+        }
+        Napi.check(Napi.napi_add_env_cleanup_hook(env,Address.pengu_shutdown(),Pointer.moduleAddress(m)));
+    }
+    function retire(root:long):void {
+        Arena.dispose(Pointer.region(root));
+        Allocator.free(root);
+    }
+    function close(m:Module):void {
+        if(m.session!=0){Devices.close(Pointer.media(m.session));}
+        Arena.dispose(m.active);
+        Arena.dispose(m.spare);
+        this.retire(m.root);
+    }
+}
+component Export {
+    function pengu_shutdown(p:long):void {
+        let mark=Arena.mark();
+        Node.close(Pointer.owner(p));
+        Arena.release(mark);
+    }
+    function pengu_dispatch(env:long,info:long):long {
+        let mark=Arena.mark();
+        try{return Node.dispatch(env,info);}
+        catch(e){return Napi.error(env,e);}
+        finally{Arena.release(mark);}
+    }
+    function napi_register_module_v1(env:long,obj:long):long {
+        let root=Allocator.calloc(3,8);
+        if(root==0){return Napi.error(env,"cannot allocate media module");}
+        let region=Pointer.region(root);
+        Arena.exchange(region);
+        try{Node.install(env,obj,root);}
+        catch(e){
+            Napi.error(env,e);
+            Arena.exchange(region);
+            Node.retire(root);
+            return 0;
+        }
+        Arena.exchange(region);
+        return obj;
+    }
+}

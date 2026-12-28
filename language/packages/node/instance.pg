@@ -1,0 +1,67 @@
+import {Path,System} from "./system.pg";
+import {Json} from "./json.pg";
+import {Service} from "./service.pg";
+
+// A local Wasm instance belongs to its own worker, including its linear memory.
+// Pointers returned by one instance must never be used with another.
+component Guest {
+    function service():int {return Service.open(System.sdk()+"/platform/node/wasm.mjs");}
+    function load(id:int,path:string):int {
+        return Service.call(id,"module",Json.literal(Path.absolute(path)));
+    }
+    function options(file:string,workers:int,bindings:int):int {
+        let opts=Json.array();
+        Json.push(opts,Json.literal(file==""?"":Path.absolute(file)));
+        Json.push(opts,Json.integer(workers));Json.push(opts,bindings);
+        return opts;
+    }
+    function start(id:int,file:string="",workers:int=-1):void {
+        Service.call(id,"open",this.options(file,workers,Json.object()));
+    }
+    function open(host:string,options:int):int {
+        let id=this.service();
+        let args=Json.list([Path.absolute(host)]);
+        for(v of Json.values(options)){Json.push(args,v);}
+        try{Service.call(id,"host",args);}
+        catch(error){Service.close(id);throw error;}
+        return id;
+    }
+    function input(name:string,words:int[]):int {
+        let args=Json.array();Json.push(args,Json.literal(name));Json.push(args,Json.words(words));
+        return args;
+    }
+    function compile(id:int,method:string,inputs:int):int[] {
+        let data=Json.list([method]);Json.push(data,inputs);
+        return Json.ints(Service.call(id,"compiler",data,120000));
+    }
+    function invoke(id:int,name:string,args:int[]):int {
+        return Service.call(id,"call",this.input(name,args),300000);
+    }
+    function integer(id:int,name:string,args:int[]):int {return Json.number(this.invoke(id,name,args));}
+    function memory(id:int):int {return Json.number(Service.call(id,"size",Json.array()));}
+    function block(kind:string,at:int,data:int):int {
+        let args=Json.list([kind]);Json.push(args,Json.integer(at));Json.push(args,data);return args;
+    }
+    function read(id:int,kind:string,at:int,count:int):int {
+        return Service.call(id,"read",this.block(kind,at,Json.integer(count)));
+    }
+    function write(id:int,kind:string,at:int,data:int):void {
+        Service.call(id,"write",this.block(kind,at,data));
+    }
+    function save(id:int,path:string,at:int,size:int,append:bool=false):void {
+        let args=this.block(Path.absolute(path),at,Json.integer(size));
+        Json.push(args,Json.flag(append));Service.call(id,"save",args);
+    }
+    function allocate(id:int,n:int,width:int=4):int {return this.integer(id,"__pengu_array",[n,width]);}
+    function put(id:int,words:int[]):int {
+        let p=this.allocate(id,words.length);
+        this.write(id,"i32",p+4,Json.words(words));return p;
+    }
+    function array(id:int,ptr:int):int[] {
+        let p=this.integer(id,"__pengu_view",[ptr]);
+        let n=Json.ints(this.read(id,"i32",p,1))[0];
+        return Json.ints(this.read(id,"i32",p+4,n));
+    }
+    function close(id:int):void {Service.close(id);}
+}
+export {Guest}

@@ -1,0 +1,26 @@
+import {Fixed,Motion,Raycast} from "packages/p3d/physics";
+
+// A ball passes a low obstacle, lands on a thin platform, then probes a wall.
+// The example uses integer world units and a fixed time step, with no graphics.
+component Bounce {
+    function main():int {
+        let feet=0;
+        let vy=13;
+        let z=0;
+        for(let i=0;i<40;i=i+1){
+            vy=Motion.fall(vy,1,24);
+            z=z+3;
+            let next=feet+vy;
+            if(Motion.overlap(0,z,3,-20,42,20,130)){
+                next=Motion.clipY(feet,6,next,30,32);
+                if(next==32){vy=0;}
+            }
+            feet=next;
+        }
+        if(feet!=32){return -1;}
+        let dx=Fixed.sine(0);
+        let dz=Fixed.cosine(0);
+        return Raycast.box(0,feet+3,z,dx,0,dz,-12,0,162,12,64,170,1000);
+    }
+}
+export {Bounce}

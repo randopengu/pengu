@@ -1,0 +1,25 @@
+import {Guest} from "packages/node/instance.pg";
+import {Json,System,Path,IO} from "packages/node";
+
+component Session {
+    function open(file:string,workers:int=1,entry:string="main.pg"):int {
+        let args=Json.list([System.sdk()+"/demos/qwen-chat",Path.absolute(file)]);
+        Json.push(args,Json.integer(workers));Json.push(args,Json.literal(entry));
+        return Guest.open(System.sdk()+"/platform/node/ranges.mjs",args);
+    }
+    function call(id:int,name:string,args:int[]):int {
+        return Guest.integer(id,"Engine_"+name,args);
+    }
+    function action(id:int,name:string,args:int[]):void {Guest.invoke(id,"Engine_"+name,args);}
+    function decode(id:int,tokens:int[]):int[] {
+        return Guest.array(id,this.call(id,"decode",[Guest.put(id,tokens)]));
+    }
+    function prompt(id:int,text:string,mode:string):int {
+        let data=Guest.put(id,IO.utf8(text));
+        if(mode=="raw"){return this.call(id,"encode",[data]);}
+        return this.call(id,"prompt",[data,mode=="direct"?1:0]);
+    }
+    function done(id:int,token:int):bool {return this.call(id,"done",[token])!=0;}
+
+}
+export {Session}

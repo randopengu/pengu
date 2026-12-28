@@ -1,0 +1,42 @@
+# Pengu
+
+> A typed programming language with a self-hosted compiler. Write one .pg file for Node.js and WebAssembly, or build a PGW4 image for the VM and LLVM JIT.
+
+## First program
+
+```pengu
+component Scores {
+    function main(): string {
+        const scores = [4, -1, 6];
+        const positive = scores.filter(x => x > 0);
+        return `Total entries: ${positive.length}`;
+    }
+}
+export { Scores }
+```
+
+Save this as `scores.pg` at the root of the checkout. Run `bin/pengu node scores.pg` with Node.js 22.16 or later. It prints `Total entries: 2`. Windows users can run `pengu.cmd node scores.pg`.
+
+## Writing a function
+
+Pengu uses typed function bodies with TypeScript-style expressions. Arrays have .map(x => x * 2), .filter(x => x > 0) and .join("-"). Strings have .trim() and .length. Return a value with `return expression;`
+
+- Put functions inside a `component`. Call a sibling with `this.name(...)`. Export the component at file scope.
+- Use `const` for fixed bindings and `let` for reassignment. Declare parameter and return types. Use `int`, `long`, `decimal`, `f32`, `bool`, `string`, `void`, or a named type. An empty array needs a type, e.g. `let tags: string[] = [];`.
+- `for (const x of xs)` iterates values. `for (i in 0..n)` excludes the end. Both prefix and postfix updates are supported.
+- `xs.map(f)` runs callbacks in order outside a worker pool. `xs.map(f, 4)` requires a pure integer kernel. Use `xs.slice()` for a shallow copy and `xs.concat(ys, value)` to append to a copy.
+- Comparisons are typed. `===` and `==` use the same rules. A value with type `int | string` can carry either a result or an error. `const n: int = try read();` returns the other variant to the caller when the enclosing return type permits it.
+- Import local files with `import { Name } from "./name.pg";`. Packages use paths such as `"packages/db/sqlite"`. Use `--root .` for a program that imports another directory under the checkout.
+- Use a zero-argument `main` as the entry. Run `bin/pengu check scores.pg` after building the native tools. Keep each source module under 300 lines and each function within 10 decisions including its entry.
+
+## Working examples
+
+- [Formatting names](tests/programs/names.pg) composes string and array methods.
+- [Loop forms and slices](tests/programs/syntax/main.pg) include numeric conversions.
+- [Function boundaries](docs/FUNCTIONS.md) covers errors, effect declarations and checked inputs and outputs.
+- [Components and HTML](docs/APPS.md) shows how to mount a .pgx view.
+- [Workers](docs/CONCURRENCY.md) explains purity checks and threads.
+- [Build recipes and tests](docs/BUILD.md) use `pengu make` and `pengu test`.
+- [PGX documents](docs/PGX.md) package pages and styles together.
+- [Shader stages](docs/SHADERS.md) are written in Pengu and compiled for WebGL 2 or OpenGL.
+- [Build instructions](README.md#native-tools) cover the VM, LLVM and compiler bootstrap.

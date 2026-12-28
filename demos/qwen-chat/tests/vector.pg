@@ -1,0 +1,23 @@
+component Simd {
+    host function dotI8F32x32(bytes:int[],offset:int,x:int[],at:int):decimal;
+}
+component Dot {
+    function test(offset:int,at:int):decimal {
+        let q:int[]=arrayFill(9,-1);
+        let x:int[]=arrayFill(34,bridgeF32ToBits(-1));
+        return Simd.dotI8F32x32(q,offset,x,at);
+    }
+    function grow():decimal {
+        let q:int[]=[];
+        let alias=q;
+        q.resize(8,-1);
+        let x:int[]=arrayFill(32,bridgeF32ToBits(-1));
+        return Simd.dotI8F32x32(alias,0,x,0);
+    }
+    function short():decimal {
+        let q:int[]=arrayFill(7,0);
+        let x:int[]=arrayFill(32,0);
+        return Simd.dotI8F32x32(q,0,x,0);
+    }
+}
+export {Dot}

@@ -1,0 +1,40 @@
+// Periodic value noise for paint, brushed metal and corrosion.
+component Grain {
+    state {seed:int=1;cells:decimal[]=[];}
+    function reset(seed:int):void {this.seed=seed;}
+    function unit():decimal {
+        let a=this.seed;
+        a=a^(a<<13);a=a^bridgeU32Shr(a,17);a=a^(a<<5);
+        this.seed=a;
+        return bridgeU32Shr(a,8)/16777216.0;
+    }
+    function between(low:decimal,high:decimal):decimal {
+        return low+this.unit()*(high-low);
+    }
+    function row():decimal {
+        let s=0.0;
+        for(let i=0;i<6;i=i+1){s=s+this.unit()-0.5;}
+        return s*0.0396;
+    }
+    function add(target:decimal[],n:int,weight:decimal):void {
+        let a=this.cells;
+        a.resize(n*n,0.0);
+        for(let i=0;i<a.length;i=i+1){a[i]=this.unit()-0.5;}
+        for(let y=0;y<256;y=y+1){
+            let b=(y*n)>>8;
+            let v=y*n/256.0-b;
+            let s=b*n;
+            let t=((b+1)%n)*n;
+            for(let x=0;x<256;x=x+1){
+                let l=(x*n)>>8;
+                let r=(l+1)%n;
+                let u=x*n/256.0-l;
+                let f=a[s+l]*(1-u)+a[s+r]*u;
+                let g=a[t+l]*(1-u)+a[t+r]*u;
+                let p=y*256+x;
+                target[p]=target[p]+weight*(f*(1-v)+g*v);
+            }
+        }
+    }
+}
+export {Grain}

@@ -1,0 +1,114 @@
+import {SDL} from "./sdl.pg";
+import {GL} from "./gl.pg";
+import {Sys} from "./sys.pg";
+import {Assets} from "./resources.pg";
+import {Graphics,Scene} from "./graphics.pg";
+import {Audio,Sound} from "./audio.pg";
+import {Arena,Memory} from "../../native/sys/memory.pg";
+import {Utf} from "../../native/sys/utf8.pg";
+
+struct Display {
+    window:long,context:long,video:bool,event:long,a:int,b:int,
+    start:long,frequency:long,scene:Scene,sound:Sound
+}
+component Window {
+    function empty(r:Assets):Display {
+        let d:Display={window:0,context:0,video:false,event:Arena.alloc(64),a:0,b:0,
+            start:0,frequency:0,scene:Graphics.create(r),sound:Audio.create()};
+        return d;
+    }
+    function close(d:Display):void {
+        Audio.close(d.sound);
+        if(d.context!=0){
+            Graphics.close(d.scene);
+            SDL.SDL_GL_DeleteContext(d.context);
+            d.context=0;
+        }
+        if(d.window!=0){SDL.SDL_DestroyWindow(d.window);d.window=0;}
+        if(d.video){SDL.SDL_QuitSubSystem(32);d.video=false;}
+    }
+    function attributes(depth:int):void {
+        if(!bridgeU32Lt(depth,256)){throw "invalid depth size";}
+        let mac=Sys.darwin();
+        // SDL_GL_CONTEXT_PROFILE_CORE. Cocoa requires forward compatibility.
+        SDL.check(SDL.SDL_GL_SetAttribute(21,1));
+        SDL.check(SDL.SDL_GL_SetAttribute(17,mac?4:3));
+        SDL.check(SDL.SDL_GL_SetAttribute(18,mac?1:3));
+        if(mac){SDL.check(SDL.SDL_GL_SetAttribute(20,2));}
+        SDL.check(SDL.SDL_GL_SetAttribute(6,depth));
+        SDL.check(SDL.SDL_GL_SetAttribute(5,1));
+    }
+    function open(d:Display,title:string,p:int[]):void {
+        if(d.window!=0){throw "window already open";}
+        for(i in 0..4){
+            if(!bridgeU32Lt(p[i]-1,16384)){throw "invalid window dimensions";}
+        }
+        SDL.SDL_SetMainReady();
+        SDL.check(SDL.SDL_InitSubSystem(32));d.video=true;
+        try{
+            this.attributes(p[4]);
+            // Centered OpenGL window, resizable and high-DPI aware.
+            let center=805240832;
+            d.window=SDL.SDL_CreateWindow(Utf.cstr(title),center,center,p[0],p[1],2|32|8192);
+            if(d.window==0){throw SDL.error();}
+            SDL.SDL_SetWindowMinimumSize(d.window,p[2],p[3]);
+            d.context=SDL.SDL_GL_CreateContext(d.window);
+            if(d.context==0){throw SDL.error();}
+            SDL.SDL_GL_SetSwapInterval(1);
+            GL.version();
+            d.start=SDL.SDL_GetPerformanceCounter();d.frequency=SDL.SDL_GetPerformanceFrequency();
+            if(d.frequency<=0){throw "missing performance clock";}
+        }catch(e){this.close(d);throw e;}
+    }
+    function screen(d:Display,width:bool):int {
+        SDL.SDL_GL_GetDrawableSize(d.window,d.event,d.event+4);
+        return Memory.get32(d.event+(width?0:4));
+    }
+    function elapsed(d:Display):int {
+        let ticks=SDL.SDL_GetPerformanceCounter()-d.start;
+        let sec=(ticks/d.frequency)%1000;
+        let micros=(ticks%d.frequency)*1000000/d.frequency;
+        return bridgeNarrow(sec*1000000+micros);
+    }
+    function axes(d:Display,kind:int,a:int=0,b:int=0):int {
+        d.a=a;d.b=b;return kind;
+    }
+    function key(d:Display,kind:int):int {
+        let key=Memory.get32(d.event+16);
+        if(Memory.get8(d.event+13)!=0 || key==0){return 0;}
+        return this.axes(d,kind==768?2:3,key);
+    }
+    function focus(d:Display):int {
+        let kind=Memory.get8(d.event+12);
+        if(kind==14){return this.axes(d,1);}
+        if(kind==13){return this.axes(d,8);}
+        return 0;
+    }
+    // Decode only public SDL2 events. Scancodes are layout independent.
+    function event(d:Display):int {
+        let p=d.event;let t=Memory.get32(p);
+        if(t==256){return this.axes(d,1);}
+        if(t==512){return this.focus(d);}
+        if(t==768 || t==769){return this.key(d,t);}
+        if(t==1024){return this.axes(d,4,Memory.get32(p+28),Memory.get32(p+32));}
+        if(t==1025 || t==1026){return this.axes(d,t==1025?5:6,Memory.get8(p+16));}
+        if(t==1027){return this.axes(d,7,Memory.get32(p+16),Memory.get32(p+20));}
+        return 0;
+    }
+    function poll(d:Display):int {
+        while(SDL.SDL_PollEvent(d.event)!=0){
+            let kind=this.event(d);
+            if(kind!=0){return kind;}
+        }
+        return 0;
+    }
+    function present(d:Display):void {
+        GL.check("present");
+        SDL.SDL_GL_SwapWindow(d.window);
+    }
+    function sleep(ms:int):void {SDL.SDL_Delay(ms<0?0:(ms>1000?1000:ms));}
+    function fullscreen(d:Display,on:bool):void {
+        SDL.check(SDL.SDL_SetWindowFullscreen(d.window,on?4097:0));
+    }
+}
+export {Window,Display}

@@ -1,0 +1,9 @@
+// The only browser operations used by the PGX renderer.
+component PenguDOM {
+    wasm function openElement(name:string):void;
+    wasm function attribute(name:string,value:string):void;
+    wasm function text(value:string):void;
+    wasm function listen(name:string,entry:string):void;
+    wasm function closeElement():void;
+}
+export {PenguDOM}

@@ -1,0 +1,109 @@
+{
+  "46 Worker components and scheduling": [
+    [
+      "component Probe { @worker pool[4] function run():int {let a:int[]=[3,1,4,2,6,5];let b:int[]=a.map((x:int)=>x*x);return b[0]*1000+b[1]*100+b[2]+b[5];}}",
+      9141,
+      {
+        "stats": {
+          "workerBatches": 1,
+          "joinedWorkerThreads": 4
+        }
+      }
+    ],
+    [
+      "component Probe { @worker pool[1] function run():int {let a:int[]=[2,3];let b:int[]=a.map((x:int)=>x+1);return b[0]+b[1];}}",
+      7,
+      {
+        "stats": {
+          "workerBatches": 1,
+          "joinedWorkerThreads": 1
+        }
+      }
+    ],
+    [
+      "component Probe { @worker pool[4] function run():int {let a:int[]=[];let b:int[]=a.map((x:int)=>x+1);return b.length;}}",
+      0,
+      {
+        "stats": {
+          "workerBatches": 0,
+          "joinedWorkerThreads": 0
+        }
+      }
+    ],
+    [
+      "component Probe { @worker pool[4] state{n:int=0;}function update(x:int):int{this.n=x;return x;}function run():int {let a:int[]=[1,2];let b=a.map(update);return b[0];}}",
+      null,
+      {
+        "reject": "pure int -> int"
+      }
+    ],
+    [
+      "component Probe { @worker pool[17] function run():int {let a:int[]=[1];let b=a.map((x:int)=>x+1);return b[0];}}",
+      null,
+      {
+        "reject": "worker count must be"
+      }
+    ],
+    [
+      "component Probe { @worker pool[4] function run():int {let a:int[]=[1,0,2];let b=a.map((x:int)=>10/x);return b[0];}}",
+      null,
+      {
+        "trap": "parallel input 1"
+      }
+    ]
+  ],
+  "47 Async and await": [
+    [
+      "component Probe {async function work():int{return 42;}async function run():int{let p=this.work();return await p;}}",
+      42,
+      {
+        "stats": {
+          "asyncSubmitted": 1,
+          "asyncJoined": 1,
+          "asyncThreadCount": 1,
+          "peakPendingFutures": 1
+        }
+      }
+    ],
+    [
+      "component Probe {async function work(x:int):int{return x*2;}async function run():int{let first=this.work(10);let second=this.work(11);let b=await second;let a=await first;return a+b;}}",
+      42,
+      {
+        "stats": {
+          "asyncSubmitted": 2,
+          "asyncJoined": 2,
+          "asyncThreadCount": 2,
+          "peakPendingFutures": 2
+        }
+      }
+    ],
+    [
+      "component Probe {async function work():int{return 42;}async function run():int{let p=this.work();return 42;}}",
+      null,
+      {
+        "reject": "must be awaited exactly once"
+      }
+    ],
+    [
+      "component Probe {async function work():int{return 42;}async function run():int{let p=this.work();let x=await p;return await p;}}",
+      null,
+      {
+        "reject": "repeated await"
+      }
+    ],
+    [
+      "component Probe {async function work(x:int):int{return 42/x;}async function run():int{return await this.work(0);}}",
+      null,
+      {
+        "trap": "trap in native async task"
+      }
+    ],
+    [
+      "component Probe {async function work(x:int):int{return x;}async function run():int{return await this.work(true);}}",
+      null,
+      {
+        "reject": "requires a verified int kernel and int argument"
+      }
+    ]
+  ]
+}

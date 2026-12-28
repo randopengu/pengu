@@ -1,0 +1,101 @@
+component Readable {
+    state { calls: int = 0; }
+
+    function source(): string {
+        this.calls++;
+        return "  hello,🐧,42  ";
+    }
+    function chain(): string {
+        const words = this.source().trim().split(",");
+        return words.join(" ") + " | " + words.slice(0, 2).join() + " | " + this.calls.toString();
+    }
+    function inspect(): int {
+        const text = "a-b";
+        if (!text.startsWith("a") || !text.endsWith("b") || !text.includes("-")) { return 0; }
+        return text.indexOf("-") + 41;
+    }
+    function boundaries(): string {
+        const s = "ABCDE";
+        return s.slice(-4, -1) + s.substring(3, 1) + s.substring(4) + s.slice(-20, 2) + s.charAt(2);
+    }
+    function replacements(): string {
+        const word = "a-a";
+        return word.replace("a","b") + "/" + word.replaceAll("a","b") + "/" + word.slice(1) +
+            "/" + word.substring(2,3) + "/" + word.charAt(77) + "/" + word.charAt(-1);
+    }
+    function whitespace(): string {
+        const spaces = " \t\n\r  　\r\n ";
+        const mixed = spaces + "a☁b" + spaces;
+        return spaces.trim() + ":" + mixed.trim() + ":" + "a,b,,c,".split(",").join("-") + ":" + "".split().length;
+    }
+    function arrayCopy(): string {
+        const a = [1,2];
+        const b = a.slice();
+        b[0] = 7;
+        return a.join() + "/" + b.join() + "/" + a.slice(1).join() + "/" + a.slice(-8,-2).join();
+    }
+    function next(): int { this.calls++; return 2; }
+    function arrays(): string {
+        let xs = [1,2,3,2];
+        const i = xs.indexOf(this.next(), -2);
+        const yes = xs.includes(1, -20);
+        const no = xs.includes(2, 5);
+        const rest = xs.slice(-2).join("-");
+        const shifted = xs.shift();
+        const filled = new Array(3).fill(1);
+        const words = ["a", "bee"];
+        const line = words.indexOf("b" + "ee") + "," + words.indexOf("a", 1);
+        return `${i}:${yes}:${no}:${rest}:${shifted}:${xs.join()}:${filled.join(".")}:${this.calls}:${line}`;
+    }
+    function empty(): string {
+        let xs: int[] = [];
+        const flags = [true, false];
+        return flags.join(" ") + "/" + flags.includes(false) + "/" + xs.includes(0) + "/" +
+            xs.indexOf(0) + "/" + xs.map(i => i+1).filter(n => n<0).length;
+    }
+    function loops(): int {
+        const xs = [2, 12];
+        let n = 0;
+        for (let x of xs) { n += x; }
+        for (const x of xs) { n += x; }
+        for (let i = 0; i < xs.length; i++) { n += xs[i]; }
+        return n === 42 ? n : 0;
+    }
+    function rows(): string {
+        let words = " a,b, c ".trim().split(",");
+        return words.map(s => s.trim()).filter(s => s !== "b").map((v, i, a) => `${i}/${a.length}:${v}`).join(" ");
+    }
+    function twice(n: int): int { return n * 2; }
+    function named(): string {
+        const triple: (int) => int = x => x * 3;
+        return [1,2,3].map(this.twice).map(triple).join(",");
+    }
+    function capture(): string {
+        let count = 0;
+        const result = [1,2,3].map(x => x + (++count));
+        return `${count} ${result.join()}`;
+    }
+    function interpolation(): string {
+        const x = 40;
+        return ` ${this.source().trim()} ${x+2} ${x===40} ${`nested=${this.calls}`} ${"a}b"} ${x>0?"yes":"no"} \${saved} \` `.trim();
+    }
+    function index(): int { this.calls++; return 1; }
+    function prefix(): int {
+        let i = 24;
+        if (++i !== 25 || i !== 25) { return -1; }
+        if (i-- !== 25 || i !== 24) { return -2; }
+        if ((+ +i) !== i || (- -i) !== i) { return -6; }
+        return i === 24 ? this.lvalues() : 0;
+    }
+    function lvalues(): int {
+        let a = [4,9];
+        const b = ++a[this.index()];
+        if (b !== 10 || a[1] !== 10 || this.calls !== 1) { return -3; }
+        --a[this.index()];
+        if (a[1] !== 9 || this.calls !== 2) { return -4; }
+        const t = --this.calls;
+        if (t !== 1 || this.calls !== 1) { return -5; }
+        return 42;
+    }
+}
+export { Readable }

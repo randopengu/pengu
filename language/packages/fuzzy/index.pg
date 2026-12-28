@@ -1,0 +1,75 @@
+struct FileMatch {path:string, score:int, positions:int[], index:int}
+
+component Fuzzy {
+    private function fold(n:int):int {
+        if(n>=65 && n<=90){return n+32;}
+        return n;
+    }
+    private function bonus(path:string,i:int):int {
+        if(i==0){return 10;}
+        let prev=path[i-1];
+        if(prev==47 || prev==92){return 10;}
+        if(prev==46 || prev==95 || prev==45 || prev==32){return 6;}
+        return 0;
+    }
+    // The best earlier match after a gap loses one point per skipped unit.
+    // A separate transition rewards adjacent matches.
+    private function eligible(prev:int[],i:int):bool {return i>0 && i<=prev.length && prev[i-1]>=0;}
+
+    private function row(path:string,letter:int,prev:int[],links:int[]):int[] {
+        let scores=arrayFill(path.length,-1);
+        let best=-1;
+        for(i in 0..path.length){
+            if(this.eligible(prev,i)){
+                if(best<0 || prev[i-1]+i-1>prev[best]+best){best=i-1;}
+            }
+            if(this.fold(path[i])!=this.fold(letter)){continue;}
+            let s=this.bonus(path,i)+(path[i]==letter?2:0)+10;
+            if(prev.length==0){scores[i]=s+path.length-i;}
+            else if(best>=0){this.transition(i,best,s,prev,scores,links);}
+        }
+        return scores;
+    }
+    private function transition(i:int,best:int,s:int,prev:int[],scores:int[],links:int[]):void {
+        scores[i]=prev[best]+s-(i-best-1);
+        links[i]=best;
+        if(prev[i-1]>=0 && prev[i-1]+s+14>=scores[i]){
+            scores[i]=prev[i-1]+s+14;links[i]=i-1;
+        }
+    }
+    function match(query:string,path:string):FileMatch {
+        let result:FileMatch={path:path,score:0,positions:[],index:0};
+        if(query.length==0){return result;}
+        let back:int[][]=[];
+        let scores:int[]=[];
+        for(n of query){
+            let links=arrayFill(path.length,-1);
+            scores=this.row(path,n,scores,links);
+            back.push(links);
+        }
+        let end=-1;
+        for(i in 0..scores.length){
+            if(scores[i]>=0 && (end<0 || scores[i]>scores[end])){end=i;}
+        }
+        if(end<0){result.index=-1;return result;}
+        result.score=scores[end]-path.length;
+        result.positions=arrayFill(query.length,0);
+        for(let j=query.length-1;j>=0;j--){
+            result.positions[j]=end;end=back[j][end];
+        }
+        return result;
+    }
+    function rank(query:string,paths:string[]):FileMatch[] {
+        let result:FileMatch[]=[];
+        for(i in 0..paths.length){
+            let hit=this.match(query,paths[i]);
+            if(hit.index<0){continue;}
+            hit.index=i;
+            let j=result.length;
+            while(j>0 && result[j-1].score<hit.score){j--;}
+            result.insert(j,hit);
+        }
+        return result;
+    }
+}
+export {Fuzzy,FileMatch}

@@ -1,0 +1,41 @@
+import {Fs,Process,System,IO,Path} from "packages/node";
+import {Build} from "packages/build";
+import {Assert} from "packages/test";
+import {Display} from "./display.pg";
+
+component GameChecks {
+    function root():string {return "demos/frostline";}
+    function simulation(entry:string,label:string,options:string[]):string[] {
+        let args=["node","tests/"+entry+".pg","--root","."].concat(options);
+        let dest="logs/"+label+".log";
+        Build.to(Path.absolute("bin/pengu"),args,dest,this.root());
+        let body=Fs.utf8(dest);System.print(body);
+        let hashes:string[]=[];
+        for(line of body.split("\n")){
+            if(line.startsWith("SHA256 ")){let hex=line.slice(7).trim();Assert.equal(hex.length,64);hashes.push(hex);}
+        }
+        return hashes;
+    }
+    function browser(script:string,args:string[],name:string):void {
+        let cmd=["platform/node/task.mjs",this.root()+"/tests/"+script+".pg"].concat(args);
+        Build.record(Process.node(),cmd,"logs/"+name+".log");
+    }
+    function run():void {
+        Fs.mkdir("logs",false);
+        for(file of ["Frostline.html","client.wasm","client.pgi","inspect.pgi","inspect.wasm","frame.schema"]){
+            System.require(Fs.file(this.root()+"/dist/"+file),"Build Frostline first.");
+        }
+        let mainHash=this.simulation("verify","game-all",Build.none());
+        let pair=this.simulation("one-tick","one-tick",["--","--all"]);
+        Assert.equal(mainHash.length,1);Assert.equal(pair.length,2);
+        Assert.equal(pair[0],mainHash[0]);Assert.notEqual(pair[0],pair[1]);
+        this.browser("web",pair,"web");
+        this.browser("loading",Build.none(),"loading");
+        this.browser("interactive",Build.none(),"interactive");
+        if(System.os()=="linux"){
+            Build.record(Process.node(),["platform/node/task.mjs","demos/check.pg","test-desktop"],"logs/desktop-qa.log");
+            Build.record(Process.node(),["platform/node/task.mjs","demos/check.pg","test-window"],"logs/window-qa.log");
+        }
+    }
+}
+export {GameChecks}

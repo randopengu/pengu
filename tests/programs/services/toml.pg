@@ -1,0 +1,16 @@
+import {Toml} from "packages/toml";
+
+component TomlExample {
+    function main():int {
+        let text="title = \"Pengu\"\n[server]\nport = 8_080 # dev\ntags = ['alpha', \"β\"]\n";
+        let doc=Toml.parse(text);
+        if(Toml.get(doc,"server.port").text!="8_080"){return 1;}
+        Toml.set(doc,"server.port","8443");
+        Toml.setString(doc,"server.name","🐧");
+        let check=Toml.parse(Toml.stringify(doc));
+        if(Toml.get(check,"server.port").text!="8443"){return 2;}
+        if(Toml.get(check,"server.name").text!="🐧"){return 3;}
+        return 42;
+    }
+}
+export {TomlExample}

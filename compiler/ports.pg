@@ -1,0 +1,47 @@
+import {C, Context, Method} from "./context.pg";
+import {Unions} from "./unions.pg";
+import {Write} from "./write.pg";
+
+// Slots 1..255 keep the original five-word host ABI. Larger slots may
+// request one of these typed ABIs. The verifier checks the signature again
+// when it admits the image. A device never receives a raw Pengu pointer.
+component Ports {
+    function kind(f:Method):int {
+        if(f.res==6 && f.types.length==0){return 25;}
+        if(f.res==6 && Unions.same(f.types,[6])){return 26;}
+        if(f.res==1){
+            if(Unions.same(f.types,[6])){return 27;}
+            if(Unions.same(f.types,[1001])){return 28;}
+            if(Unions.same(f.types,[1006])){return 29;}
+        }
+        if(f.res==3){return this.sink(f);}
+        return 0;
+    }
+    function sink(f:Method):int {
+        if(Unions.same(f.types,[2,4])){return 30;}
+        if(Unions.same(f.types,[6,1,1001])){return 31;}
+        if(Unions.same(f.types,[6,1,1,1006,1006])){return 32;}
+        if(Unions.same(f.types,[1,1,1006,1006])){return 33;}
+        if(Unions.same(f.types,[6,1,1005])){return 34;}
+        return 0;
+    }
+    function bind(c:C,f:Method):void {
+        if(f.host== -3 && f.aux==0){f.aux=24;}
+        if(f.host>=256){f.aux=this.kind(f);}
+        if(f.host>0 && f.aux==0){
+            if(f.types.length>5 || f.res!=1){Context.fail(c,313);}
+            for(let i=0;i<f.types.length;i=i+1){
+                if(f.types[i]!=1){Context.fail(c,313);}
+            }
+        }
+    }
+    function emit(c:C,f:Method):void {
+        if(c.web){return;}
+        if(f.host>0){Write.one(c,1,f.host);}
+        for(let i=0;i<f.params.length;i=i+1){Write.one(c,3,i);}
+        Write.one(c,35,f.aux);
+        if(f.res==3){Write.op(c,20);}
+        Write.op(c,21);
+    }
+}
+export {Ports}

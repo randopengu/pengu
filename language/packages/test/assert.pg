@@ -1,0 +1,38 @@
+// Assertions throw a Pengu error. No host or filesystem imports are required.
+component Assert {
+    function assert(ok:bool,label:string="condition"):void {
+        if(!ok){throw "Assertion failed: "+label;}
+    }
+    function equal<T>(actual:T,expected:T,label:string="equality"):void {
+        if(actual!=expected){throw label+": expected "+expected+", received "+actual;}
+    }
+    function notEqual<T>(actual:T,expected:T,label:string="unexpected equality"):void {
+        if(actual==expected){throw label+": both values are "+actual;}
+    }
+    function array<T>(actual:T[],expected:T[],label:string="array"):void {
+        this.equal(actual.length,expected.length,label+" length");
+        for(i in 0..actual.length){this.equal(actual[i],expected[i],label+"["+i+"]");}
+    }
+    function includes(text:string,part:string,label:string="missing text"):void {
+        if(!text.includes(part)){throw label+": "+part;}
+    }
+    function near(actual:decimal,expected:decimal,tolerance:decimal,label:string="tolerance"):void {
+        this.assert(tolerance>=0.0 && actual>=expected-tolerance && actual<=expected+tolerance,label);
+    }
+    function throws(action:()=>void,part:string="",label:string="expected an error"):void {
+        try{action();}catch(message){
+            if(part!=""){this.includes(message,part,label);}
+            return;
+        }
+        throw label;
+    }
+    function isNull<T>(value:T?,label:string="expected null"):void {this.assert(value==null,label);}
+    function isNotNull<T>(value:T?,label:string="expected a value"):void {this.assert(value!=null,label);}
+    function isTrue(value:bool,label:string="expected true"):void {this.assert(value,label);}
+    function isFalse(value:bool,label:string="expected false"):void {this.assert(!value,label);}
+    function greaterThan(a:int,b:int,label:string="greater than"):void {this.assert(a>b,label);}
+    function lessThan(a:int,b:int,label:string="less than"):void {this.assert(a<b,label);}
+    function greaterThanOrEqual(a:int,b:int,label:string="at least"):void {this.assert(a>=b,label);}
+    function lessThanOrEqual(a:int,b:int,label:string="at most"):void {this.assert(a<=b,label);}
+}
+export {Assert}

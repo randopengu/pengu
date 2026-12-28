@@ -1,0 +1,76 @@
+import {RegexCompiler} from "./compiler.pg";
+import {RegexPattern,RegexState} from "./syntax.pg";
+
+struct RegexMatch {start:int, end:int, text:string}
+struct RegexList {states:int[], starts:int[], count:int}
+struct RegexRun {
+    text:string, seen:int[], stack:int[], result:RegexMatch, left:int
+}
+
+component Regex {
+    function compile(pattern:string):RegexPattern {return RegexCompiler.compile(pattern);}
+    private function list(n:int):RegexList {
+        return {states:arrayFill(n+1,0),starts:arrayFill(n+1,0),count:0};
+    }
+    private function queue(list:RegexList,index:int,start:int):void {
+        list.states[list.count]=index;list.starts[list.count]=start;list.count++;
+    }
+    private function matches(node:RegexState,n:int,run:RegexRun):bool {
+        for(let i=0;i<node.ranges.length;i+=2){
+            run.left--;
+            if(n>=node.ranges[i] && n<=node.ranges[i+1]){return !node.negated;}
+        }
+        return node.negated;
+    }
+    private function assertion(node:RegexState,pos:int,length:int):bool {
+        if(node.op=="begin"){return pos==0;}
+        if(node.op=="end"){return pos==length;}
+        return true;
+    }
+    private function visit(node:RegexState,run:RegexRun,next:RegexList,pos:int,start:int):void {
+        if(node.op=="char"){
+            if(pos<run.text.length && this.matches(node,run.text[pos],run)){this.queue(next,node.next,start);}
+        }else if(node.op=="match"){
+            if(run.result.start<0 || start<=run.result.start){
+                run.result.start=start;run.result.end=pos;
+            }
+        }else if(this.assertion(node,pos,run.text.length)){
+            run.stack.push(node.next);
+            if(node.op=="split"){run.stack.push(node.alt);}
+        }
+    }
+    // Earlier origins are processed first. The same state at the same input
+    // position has the same futures, so only its first origin can win.
+    private function advance(pattern:RegexPattern,run:RegexRun,current:RegexList,next:RegexList,pos:int):void {
+        next.count=0;
+        for(i in 0..current.count){
+            let origin=current.starts[i];
+            if(run.result.start>=0 && origin>run.result.start){break;}
+            run.stack.push(current.states[i]);
+            while(run.stack.length>0){
+                let id=run.stack.pop();
+                if(run.seen[id]==pos){continue;}
+                run.seen[id]=pos;run.left--;
+                this.visit(pattern.nodes[id],run,next,pos,origin);
+                if(run.left<0){throw "Regex work limit";}
+            }
+        }
+    }
+    function find(pattern:RegexPattern,text:string,offset:int=0,budget:int=1000000):RegexMatch {
+        if(offset<0 || offset>text.length || budget<=0){throw "Regex invalid offset or budget";}
+        let n=pattern.nodes.length;
+        let hit:RegexMatch={start:-1,end:-1,text:""};
+        let run:RegexRun={text:text,seen:arrayFill(n,-1),stack:[],result:hit,left:budget};
+        let current=this.list(n);let next=this.list(n);
+        for(let pos=offset;pos<=text.length;pos++){
+            if(hit.start<0){this.queue(current,pattern.start,pos);}
+            this.advance(pattern,run,current,next,pos);
+            if(hit.start>=0 && next.count==0){break;}
+            let swap=current;current=next;next=swap;
+        }
+        if(hit.start>=0){hit.text=text.slice(hit.start,hit.end);}
+        return hit;
+    }
+    function test(pattern:RegexPattern,text:string):bool {return this.find(pattern,text).start>=0;}
+}
+export {Regex,RegexPattern,RegexMatch}

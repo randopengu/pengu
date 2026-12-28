@@ -1,0 +1,30 @@
+component Probe {
+    state { n:int=0; }
+    function fail():int {throw "bad";}
+    function run():int {
+        try {
+            return 42;
+        } finally {
+            this.n=this.n+1;
+            log("cleanup");
+        }
+    }
+    function caught():int {
+        try {
+            return this.fail();
+        } catch(e) {
+            return 42;
+        } finally {
+            this.n=this.n+1;
+        }
+    }
+    function overrideReturn():int {
+        try {return 1;}
+        finally {return 42;}
+    }
+    function overrideThrow():int {
+        try {throw "old";}
+        finally {return 42;}
+    }
+    function current():int{return this.n;}
+}

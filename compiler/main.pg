@@ -1,0 +1,23 @@
+import {Problems} from "./diagnostics.pg";
+import {Compiler} from "./engine.pg";
+import {Projects,SourceTree} from "./projects.pg";
+
+// File-backed and in-memory callers share this entry. Array clients can
+// still supply a complete graph directly to Compiler.compile or Compiler.web.
+component Link {
+    function diagnostic(g:SourceTree,problem:int[],context:bool):string {
+        if(!context){return Problems.summary(problem,g.text);}
+        return Problems.format(problem,g.names,g.text,g.ends,true);
+    }
+    function finish(g:SourceTree):int[] {
+        if(g.error.length>0){return g.error;}
+        if(g.stack.length!=0){throw "Incomplete module graph";}
+        if(g.wasm){
+            let profile=g.view?4:g.owned?11:1;
+            return Compiler.web(g.text,g.ends,g.paths,g.links,g.user,profile);
+        }
+        if(g.owned){return Compiler.compileOwned(g.text,g.ends,g.paths,g.links);}
+        return Compiler.compile(g.text,g.ends,g.paths,g.links);
+    }
+}
+export {Compiler,Projects,Link}

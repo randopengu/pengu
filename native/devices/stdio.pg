@@ -1,0 +1,35 @@
+import {Memory,Allocator,Arena,Pointer} from "../sys/memory.pg";
+import {Posix,IO} from "../sys/io.pg";
+import {Heap} from "../sys/heap.pg";
+import {Utf} from "../sys/utf8.pg";
+import {Port} from "../vm/ports.pg";
+import {Wire} from "./wire.pg";
+
+component LocalStdio {
+    function read(req:Port):int {
+        if(req.n<1 || req.n>65536){throw "Invalid input buffer size";}
+        let p=Arena.alloc(req.n);
+        let n=Posix.read(0,p,req.n);
+        if(n<0){throw "Cannot read standard input";}
+        return Wire.write(p,req.x,bridgeNarrow(n));
+    }
+    function write(req:Port):void {
+        let h=Heap.make(req.n);
+        Allocator.memcpy(Heap.data(h),req.x,req.n*8);
+        let text=Pointer.getString(h);
+        if(!Utf.valid(text,true)){throw "Invalid output text";}
+        IO.print(req.args[0]==0?1:2,text);
+    }
+    function request(enabled:bool,req:Port):long {
+        if(!enabled){req.error="Standard I/O is disabled. Use --stdio for trusted programs.";return 0;}
+        let mark=Arena.mark();
+        try{
+            if(req.id==504 && req.kind==28){return this.read(req);}
+            if(req.id==505 && req.kind==30){this.write(req);return 0;}
+            req.error="Invalid standard I/O request";
+        }catch(e){req.error="Standard I/O failed";}
+        finally{Arena.release(mark);}
+        return 0;
+    }
+}
+export {LocalStdio}

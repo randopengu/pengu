@@ -1,0 +1,52 @@
+import {IO,Process,System,Fs} from "packages/node";
+import {Build} from "packages/build";
+import {HostTests} from "./build/check-native.pg";
+import {WasmTests} from "./build/check-wasm.pg";
+
+component Verify {
+    function suite(name:string):void {
+        IO.print("Checking "+name);
+        Build.record(Process.node(),["platform/node/task.mjs","tests/"+name+".pg"],"logs/test-"+name+".log");
+    }
+    function compiler():void {
+        let stage=Build.stage(".scratch")+"/boot";
+        Build.to("bin/pengu",["bootstrap","--jit-check","--wasm-check","-o",stage],"logs/check-compiler.json");
+        System.require(Fs.same("bin/pengu-compiler.pgi",stage+"/stage3.pgi"),"bootstrap bytecode differs");
+        System.require(Fs.same("bin/pengu-compiler.wasm",stage+"/compiler.wasm"),"bootstrap Wasm differs");
+        IO.print("Bootstrap verified. Stages 1, 2, 3 and installed image match.");
+        Build.to(Process.node(),["platform/node/task.mjs","tools/check-native-calls.pg"],"logs/native-calls.json");
+    }
+    function run():void {
+        Fs.mkdir("logs",false);Fs.mkdir(".scratch",false);
+        if(!Fs.directory("language/node_modules/playwright")){Build.run("npm",["ci","--ignore-scripts"],"language");}
+        for(kind of ["native","wasm"]){
+            Build.record(Process.node(),["platform/node/task.mjs","tools/check.pg","test-"+kind],"logs/"+kind+"-suite.log");
+        }
+        let list=["integrated","reference","targets","contracts","incremental","frontend","ownership","reducer",
+            "selfhost","layouts","schema","parity","features","node-values","diagnostics","source-limits","profile","profile-view",
+            "debug","rank","portable-packages","local-services"];
+        for(name of list){this.suite(name);}
+        Build.record(Process.node(),["platform/node/task.mjs","tests/bench_incremental.pg"],"logs/check-timing.json");
+        this.compiler();
+        Build.pengu(["test","tests"]);
+        Build.task("tests/sdk.pg",Build.none());
+        Build.task("tests/large-text.pg",Build.none());
+        Build.task("tests/concurrency.pg",["--browser","--station"]);
+        Build.task("tests/sqlite/suite.pg",Build.none());
+        IO.print("Pengu checks passed.");
+    }
+    function main():void {
+        let args=Process.args();
+        let name=args.shift();
+        if(args.length>1){Build.usage("expected at most one option");}
+        let flag=args.length>0?args[0]:"";
+        if(name=="test-native"){HostTests.run(flag);}
+        else if(name=="test-wasm"){WasmTests.run(flag);}
+        else if(name=="test-sqlite"){Build.task("tests/sqlite/suite.pg",Build.none());}
+        else if(name=="test"){
+            this.run();
+            if(flag!=""){Build.task("demos/build.pg",["test-demos"]);}
+        }else{Build.usage("unknown test command: "+name);}
+    }
+}
+export {Verify}

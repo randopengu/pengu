@@ -1,0 +1,81 @@
+import {Lane,Scheduler} from "./pool.pg";
+import {Weights} from "./weights.pg";
+import {Arena,Allocator,Convert,Pointer} from "../../../native/sys/memory.pg";
+import {Utf,Bytes} from "../../../native/sys/utf8.pg";
+import {Thread} from "../../../native/sys/thread.pg";
+import {Port} from "../../../native/vm/ports.pg";
+import {Executable} from "../../../native/vm/executable.pg";
+
+component Worker {
+    function wait(l:Lane):long {
+        Thread.lock(l.guard);
+        while(!l.active && !l.stop){Thread.wait(l.guard);}
+        let stop=l.stop;
+        Thread.unlock(l.guard);
+        if(stop){return 0;}
+        return 1;
+    }
+    function done(l:Lane):void {
+        Thread.lock(l.guard);
+        l.active=false;Thread.signal(l.guard);
+        Thread.unlock(l.guard);
+    }
+    function failed(l:Lane,why:string):void {
+        let message=Utf.cstr(why==""?"unexpected end":why);
+        let len=Bytes.strlen(message);
+        if(len>1023){message=Utf.cstr("worker error");len=12;}
+        Thread.lock(l.guard);
+        Allocator.memcpy(l.error,message,len+1);
+        l.failed=true;l.active=false;Thread.signal(l.guard);
+        Thread.unlock(l.guard);
+    }
+    function field(l:Lane,i:long):long {
+        if(i==0){return l.at;}
+        if(i==1){return l.end;}
+        if(i==2){return l.work.stride;}
+        if(i==3){return l.work.offset;}
+        if(i==4){return l.work.count;}
+        throw "unknown worker field";
+    }
+    function read(l:Lane,r:Port):void {
+        let step=l.work.stride;
+        let n=bridgeNarrow(r.args[1]);
+        if(step<=0 || n<=0 || n%step!=0){throw "invalid row span";}
+        let row:long=l.at;
+        let at=Weights.start(Pointer.real(r.args[0]));
+        l.width=n/step;
+        if(at!=l.work.offset+row*step || l.width>l.end-l.at){throw "invalid worker read";}
+        Weights.read(l.work.file,r,true);
+    }
+    function reply(l:Lane,r:Port):void {
+        if(l.width<=0 || r.n<l.width || l.width>l.end-l.at){throw "invalid worker output size";}
+        Allocator.memcpy(l.work.output+8*l.at,r.x,8*l.width);
+        l.at+=l.width;
+        if(l.at==l.end){this.done(l);}
+    }
+    function serve(l:Lane,r:Port):long {
+        if(r.id==1){return this.wait(l);}
+        if(r.id==2){return this.field(l,r.args[0]);}
+        if(r.id==256){return Pointer.number(Convert.fromLong(l.work.offset));}
+        if(r.id==257){this.read(l,r);return 0;}
+        if(r.id==300){
+            if(r.n<l.work.size){throw "worker input too long";}
+            Allocator.memcpy(r.x,l.work.input,8*l.work.size);
+            return 0;
+        }
+        if(r.id==301){this.reply(l,r);return 0;}
+        throw "unknown worker operation";
+    }
+    function run(address:long,service:long):long {
+        let lane=Scheduler.lane(address);
+        try{
+            let w=lane.work;
+            let fuel:long=bridgeI64Bits(1073741823,-1);
+            let result=Executable.run(w.entry,w.heap,fuel,service,address);
+            if(result.value!=0){throw "worker exit "+result.value;}
+        }catch(e){this.failed(lane,e);}
+        finally{Arena.release(0);}
+        return 0;
+    }
+}
+export {Worker}

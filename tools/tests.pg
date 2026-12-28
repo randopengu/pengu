@@ -1,0 +1,41 @@
+import {System,Process,Fs,Path,IO} from "packages/node";
+
+// Explicit files can have any .pg name. Directory discovery is intentionally
+// limited to *.test.pg. Each suite runs in its own process and heap.
+component Tests {
+    function collect(dir:string,files:string[]):void {
+        for(name of Fs.list(dir)){
+            if(name.startsWith(".") || ["node_modules","dist","target"].includes(name)){continue;}
+            let file=dir+"/"+name;
+            if(Fs.isLink(file)){continue;}
+            if(Fs.directory(file)){this.collect(file,files);}
+            else if(name.endsWith(".test.pg")){this.add(file,files);}
+        }
+    }
+    function add(path:string,files:string[]):void {
+        System.require(path.endsWith(".pg") && Fs.file(path),"expected a test file: "+path);
+        let name=Path.real(path);
+        if(!files.includes(name)){files.push(name);}
+    }
+    function execute(file:string):int {
+        let root=Path.inside(".",file)?".":Path.parent(file);
+        let args=[System.sdk()+"/tools/portable.mjs","node",file,"--root",root];
+        IO.print("Running "+Path.relative(".",file));
+        return System.inherit(Process.node(),args);
+    }
+    function main():void {
+        let args=Process.args();
+        if(args.length==0){args.push(".");}
+        let files:string[]=[];
+        for(path of args){
+            if(Fs.directory(path)){this.collect(path,files);}
+            else{this.add(path,files);}
+        }
+        System.require(files.length>0,"no *.test.pg files found");
+        let failures=0;
+        for(file of files){if(this.execute(file)!=0){failures++;}}
+        IO.print("Suites: "+(files.length-failures)+" passed, "+failures+" failed");
+        if(failures!=0){System.exit(1);}
+    }
+}
+export {Tests}

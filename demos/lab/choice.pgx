@@ -1,0 +1,3 @@
+document Example {
+render {<button type="button" id={id} aria-pressed="false">{name}</button>}
+}

@@ -1,0 +1,45 @@
+import {Json,System,Fs,Process} from "packages/node";
+import {Programs} from "./native/programs.pg";
+import {Weights} from "./weights.pg";
+import {TraceReader} from "./features.pg";
+import {Rank} from "../../native/debug/rank.pg";
+import {Tiny} from "../../native/debug/net.pg";
+
+component Parity {
+    function verify(report:int,w:decimal[]):void {
+        let model=Json.get(report,"ranking");
+        System.require(Json.str(model,"model")=="pengu-rank-1" && Json.yes(model,"experimental"),"Ranker metadata missing");
+        let rows=TraceReader.extract(report);let scores=Rank.scores(rows,w);
+        let order=Rank.unique(rows,scores);
+        let shown=Json.values(Json.get(model,"candidates"));
+        System.require(shown.length==(order.length>3?3:order.length),"Candidate count mismatch");
+        for(i in 0..shown.length){
+            let k=order[i];let row=rows[k].row;let hint=shown[i];
+            System.require(Json.num(row,"version")==Json.num(hint,"version"),"Wrong version");
+            System.require(Json.num(row,"line")==Json.num(hint,"line"),"Wrong source line");
+            System.require(Json.str(row,"file")==Json.str(hint,"file"),"Wrong source file");
+            System.require(rows[k].hops==Json.num(hint,"hops"),"Wrong dependency distance");
+            let v=Json.numeric(Json.get(hint,"score"));
+            System.require(Tiny.abs(scores[k]-v)<0.000001,"Native and Wasm scores differ");
+        }
+    }
+    function run(group:string,i:int,path:string,w:decimal[]):void {
+        let pair=Programs.build(group,i);
+        Fs.write(path,pair.failing);
+        let p=Process.run(System.sdk()+"/bin/pengu",["debug",path,"Sample.main","--args","["+pair.arg+"]","--rank","--json"]);
+        System.require(p.status==1 && p.stdout.startsWith("{"),group+" "+i+" "+p.stderr);
+        this.verify(Json.parse(p.stdout),w);
+    }
+    function main():void {
+        let args=Process.args();let count=args.length>0?Json.number(Json.parse(args[0])):18;
+        System.require(count>0 && count<=36,"select 1 to 36 variants");
+        let path=Fs.temp("")+"/sample.pg";
+        let weights=Weights.load(System.sdk()+"/tools/debug-rank/weights.bin");
+        let groups=Programs.train().concat(Programs.test());
+        for(group of groups){
+            for(i in 0..count){this.run(group,i,path,weights);}
+            System.print(group+"  "+count+" matching rankings\n");
+        }
+    }
+}
+export {Parity}

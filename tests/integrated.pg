@@ -1,0 +1,55 @@
+import {Fs,IO,Json} from "packages/node";
+import {Check} from "./check.pg";
+
+component Integrated {
+    function programs():string[] {
+        let result:string[]=[];
+        let names=["main.pg","typed.pg","derived.pg","map.pg","async.pg"];
+        for(folder of Fs.list(Check.file("tests/programs"))){
+            let dir=Check.example(folder);
+            if(!Fs.directory(dir)){continue;}
+            for(name of names){if(Fs.file(dir+"/"+name)){result.push(dir+"/"+name);}}
+        }
+        Check.expect(result.length>=15,"language test programs");return result;
+    }
+    function exec(dir:string,file:string,entry:string,tier:string):string {
+        let args=["run",file,entry,tier];
+        return Check.run(dir,args);
+    }
+    function compare(dir:string,src:string,img:string):string {
+        Check.run(dir,["build",src,"-o",img]);
+        let entry="run";
+        for(name of Json.strings(Check.report(dir,["list",img]))){if(StringUtils.endsWith(name,".main")){entry="main";}}
+        let ref=this.exec(dir,src,entry,"--vm");
+        Check.equal(this.exec(dir,src,entry,"--jit"),ref,src);
+        for(tier of Check.tiers()){Check.equal(this.exec(dir,img,entry,tier),ref,src+" "+tier);}
+        return entry;
+    }
+    function corrupt(dir:string,src:string,img:string,entry:string):void {
+        let hash=Fs.hash(img);
+        Check.reject(dir,["build",src,"-o",img]);
+        Check.equal(Fs.hash(img),hash,"no overwrite");Check.image(img);
+        let valid=dir+"/valid.pgi";Fs.copy(img,valid);
+        let data=Json.parse(Fs.utf8(img));
+        Json.assign(data,3,Json.integer(10000000));
+        Fs.write(img,Json.dump(data));Check.reject(dir,["run",img,entry]);
+        let details=Check.command(dir,Check.file("bin/pengu-native"),[valid,"--describe-image"]);
+        let obj=Json.parse(details.stdout);let decoded=Json.clone(obj);
+        Json.assign(Json.item(Json.get(decoded,"entries"),0),1,Json.integer(10000000));
+        Fs.write(img,Json.dump(decoded));Check.reject(dir,["run",img,entry]);
+        let first=Json.item(Json.get(Json.get(obj,"program"),"functions"),0);
+        Json.assign(Json.get(first,"code"),0,Json.parse("{\"op\":\"jump\",\"to\":-1}"));
+        Fs.write(img,Json.dump(obj));Check.reject(dir,["run",img,entry]);
+    }
+    function main():void {
+        let dir=Check.temp();let files=this.programs();
+        let entry="";let img="";
+        for(i in 0..files.length){
+            img=dir+"/"+i+".pgi";entry=this.compare(dir,files[i],img);
+        }
+        this.corrupt(dir,files[files.length-1],img,entry);
+        IO.print("Source and loaded image agree on VM and JIT for "+files.length+" programs.");
+        Check.run(dir,["build",Check.example("hello.pgx"),"--target=browser","-o",dir+"/hello.wasm"]);
+    }
+}
+export {Integrated}

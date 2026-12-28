@@ -1,0 +1,73 @@
+import {Session,Runtime} from "../vm/runtime.pg";
+import {Arrays} from "../vm/arrays.pg";
+import {Text} from "../vm/text.pg";
+import {Load} from "../image/load.pg";
+import {Model} from "../image/model.pg";
+import {IO} from "../sys/io.pg";
+import {Memory} from "../sys/memory.pg";
+import {Out} from "../sys/writer.pg";
+
+struct Inspector { rt:Session, json:int }
+
+// The caller supplies a verified Pengu image and its packed layout.
+// The renderer owns a separate heap. It cannot change the next simulation tick.
+component Inspection {
+    function entry(rt:Session,name:string,count:int):int {
+        let id=Model.resolve(rt.r.p,name);
+        let f=rt.r.p.methods[id];
+        if(f.params!=count || f.result!=1){throw "invalid signature for "+name;}
+        for(i in 0..count){if(f.locals[i]!=1001){throw "expected int[] in "+name;}}
+        return id;
+    }
+    function check(rt:Session):void {
+        if(rt.r.status!=0){throw "frame inspection: "+Text.failure(rt.r);}
+    }
+    function configure(rt:Session,path:string,count:int):Inspector {
+        let config=this.entry(rt,"Inspect.configure",1);
+        let json=this.entry(rt,"Inspect.json",3);
+        let limit=1048576;
+        let bytes=IO.load(path,limit);
+        if(bytes.n==0 || bytes.n>limit || bytes.n%4!=0){throw "invalid frame schema length";}
+        Runtime.begin(rt,10000000);
+        let r=rt.r;
+        let n=bytes.n/4;
+        let h=Arrays.newObject(r,n);
+        this.check(rt);
+        for(i in 0..n){r.data[h+1+i]=bridgeZeroExtend(Memory.get32(bytes.data+4*i));}
+        r.cells[0]=h;
+        let size=Runtime.invoke(rt,config);
+        this.check(rt);
+        if(size!=count){throw "frame schema does not match the application";}
+        Runtime.commit(rt);
+        let result:Inspector={rt:rt,json:json};
+        return result;
+    }
+    function open(image:string,path:string,count:int,jit:bool):Inspector {
+        let rt=Runtime.open(Load.file(image),8,jit?1:0,0,12);
+        try{return this.configure(rt,path,count);}
+        catch(reason){Runtime.close(rt);throw reason;}
+    }
+    function write(view:Inspector,values:long,count:int):void {
+        let rt=view.rt;
+        Runtime.begin(rt,50000000);
+        let r=rt.r;
+        let raw=Arrays.copy(r,values,count);
+        let result=Arrays.newObject(r,0);
+        this.check(rt);
+        r.cells[0]=raw;
+        r.cells[1]=raw;
+        r.cells[2]=result;
+        let n=Runtime.invoke(rt,view.json);
+        this.check(rt);
+        if(!Arrays.valid(r,result) || n<=0 || n>Arrays.size(r,result)){throw "invalid inspection output";}
+        let start=Arrays.base(r,result);
+        let w=Out.make(bridgeNarrow(n)+1);
+        for(i in 0..bridgeNarrow(n)){
+            let byte=r.data[start+i];
+            if(byte<0 || byte>255 || byte==10 || byte==13){throw "expected a single JSON line";}
+            Out.byte(w,bridgeNarrow(byte));
+        }
+        Out.line(w,1);
+    }
+}
+export {Inspection,Inspector}

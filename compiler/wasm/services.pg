@@ -1,0 +1,48 @@
+import {C, Context} from "../context.pg";
+import {Functions} from "../functions.pg";
+import {W, Bytes} from "./bytes.pg";
+
+// Only used capabilities become imports. Modules with no I/O (including
+// the compiler itself) can instantiate without a runtime import object.
+component Services {
+    function add(c:C,id:int,args:int[],res:int):void {
+        let f=Functions.fresh(c,0);
+        f.types=args;
+        f.res=res;
+        f.host= -2;
+        f.aux=id;
+        c.ext.services[id]=c.methods.length;
+        c.methods.push(f);
+    }
+    function bind(c:C):void {
+        c.unit=0;
+        c.pos=c.first[0];
+        let i=1;
+        while(i<=6){
+            if((c.ext.logging & (1<<i))!=0){this.add(c,i,[i],3);}
+            i=i+1;
+        }
+        let flags=c.ext.parallel;
+        if(c.profile==1 && (flags&3)!=0){this.add(c,11,[1,1,1],1);}
+        if(c.profile!=2){return;}
+        if((flags&1)!=0){this.add(c,7,[1,1,1,1],3);}
+        if((flags&2)!=0){this.add(c,8,[1,1,1,1],1);}
+        if((flags&4)!=0){
+            this.add(c,9,[1,1],1);
+            this.add(c,10,[1],1);
+        }
+    }
+    function imported(w:W,id:int):void {
+        let names:string[]=["","__console_log_int","__console_log_bool","","__console_log_units",
+            "__console_log_i64","__console_log_float","__pengu_native_map_into",
+            "__pengu_native_parallel_map_reduce","__pengu_native_async_spawn","__pengu_native_async_await",
+            "__pengu_dispatch"];
+        Bytes.name(w,"env");Bytes.name(w,names[id]);
+    }
+    function call(w:W,id:int):void {
+        let target=w.c.ext.services[id];
+        if(target<0){Context.fail(w.c,322);}
+        Bytes.call(w,target);
+    }
+}
+export {Services}

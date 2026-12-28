@@ -1,0 +1,105 @@
+import {PortableJson,JsonDocument} from "packages/json";
+
+// id and payload contain JSON fragments, never coerced host numbers.
+// payload is params, result or error.data according to kind.
+struct RpcMessage {kind:string, id:string, method:string, payload:string, code:string, message:string}
+
+component JsonRpc {
+    private function member(doc:JsonDocument,id:int,key:string):string {
+        let child=PortableJson.get(doc,id,key);
+        if(child<0){return "";}
+        return PortableJson.render(doc,child);
+    }
+    private function checkObject(doc:JsonDocument,id:int):void {
+        let obj=doc.nodes[id];
+        if(obj.kind!="object"){throw "JSON-RPC expected object";}
+        for(i in 0..obj.keys.length){
+            if(obj.keys.indexOf(obj.keys[i])!=i){throw "JSON-RPC duplicate key";}
+        }
+    }
+    private function checkId(doc:JsonDocument,id:int):void {
+        let n=PortableJson.get(doc,id,"id");
+        if(n<0){return;}
+        let kind=doc.nodes[n].kind;
+        if(kind!="null" && kind!="string" && kind!="number"){throw "JSON-RPC invalid id";}
+    }
+    private function checkError(doc:JsonDocument,id:int,msg:RpcMessage):void {
+        this.checkObject(doc,id);
+        let code=this.member(doc,id,"code");
+        if(code=="" || code.includes(".") || code.includes("e") || code.includes("E")){throw "JSON-RPC expected integer code";}
+        let num=PortableJson.get(doc,id,"code");
+        let text=PortableJson.get(doc,id,"message");
+        if(doc.nodes[num].kind!="number" || text<0 || doc.nodes[text].kind!="string"){throw "JSON-RPC malformed error";}
+        msg.kind="error";msg.code=code;msg.message=doc.nodes[text].text;
+        msg.payload=this.member(doc,id,"data");
+    }
+    private function callInfo(doc:JsonDocument,id:int,method:int,msg:RpcMessage):void {
+        if(doc.nodes[method].kind!="string"){throw "JSON-RPC expected method string";}
+        msg.method=doc.nodes[method].text;
+        msg.kind=msg.id==""?"notification":"request";
+        let params=PortableJson.get(doc,id,"params");
+        if(params>=0){
+            let kind=doc.nodes[params].kind;
+            if(kind!="object" && kind!="array"){throw "JSON-RPC invalid params";}
+            msg.payload=PortableJson.render(doc,params);
+        }
+    }
+    private function decode(doc:JsonDocument,id:int):RpcMessage {
+        this.checkObject(doc,id);
+        if(this.member(doc,id,"jsonrpc")!="\"2.0\""){throw "JSON-RPC expected version 2.0";}
+        this.checkId(doc,id);
+        let msg:RpcMessage={kind:"",id:this.member(doc,id,"id"),method:"",payload:"",code:"",message:""};
+        let method=PortableJson.get(doc,id,"method");
+        let result=PortableJson.get(doc,id,"result");
+        let err=PortableJson.get(doc,id,"error");
+        if(method>=0){
+            if(result>=0 || err>=0){throw "JSON-RPC mixed request and response";}
+            this.callInfo(doc,id,method,msg);
+        }else{
+            if(msg.id=="" || (result<0)==(err<0) || PortableJson.get(doc,id,"params")>=0){throw "JSON-RPC invalid response";}
+            if(err>=0){this.checkError(doc,err,msg);}
+            else{msg.kind="result";msg.payload=PortableJson.render(doc,result);}
+        }
+        return msg;
+    }
+    function parse(text:string):RpcMessage {
+        let doc=PortableJson.parse(text);
+        return this.decode(doc,doc.root);
+    }
+    function parseBatch(text:string):RpcMessage[] {
+        let doc=PortableJson.parse(text);
+        let root=doc.nodes[doc.root];
+        if(root.kind!="array" || root.children.length==0){throw "JSON-RPC expected nonempty batch";}
+        let items:RpcMessage[]=[];
+        for(id of root.children){
+            try{items.push(this.decode(doc,id));}
+            catch(reason){items.push({kind:"invalid",id:"null",method:"",payload:"",code:"-32600",message:reason});}
+        }
+        return items;
+    }
+    private function json(text:string):string {return PortableJson.stringify(PortableJson.parse(text));}
+    private function checked(text:string):string {this.parse(text);return text;}
+    function notification(method:string,params:string=""):string {
+        let fields="\"method\":"+PortableJson.quote(method);
+        if(params!=""){fields+=",\"params\":"+this.json(params);}
+        return this.checked("{\"jsonrpc\":\"2.0\","+fields+"}");
+    }
+    function request(id:string,method:string,params:string=""):string {
+        let msg=this.notification(method,params);
+        return this.checked(msg.slice(0,-1)+",\"id\":"+this.json(id)+"}");
+    }
+    function result(id:string,value:string):string {
+        return this.checked("{\"jsonrpc\":\"2.0\",\"id\":"+this.json(id)+",\"result\":"+this.json(value)+"}");
+    }
+    function error(id:string,code:int,message:string,data:string=""):string {
+        let details="{\"code\":"+code+",\"message\":"+PortableJson.quote(message);
+        if(data!=""){details+=",\"data\":"+this.json(data);}
+        return this.checked("{\"jsonrpc\":\"2.0\",\"id\":"+this.json(id)+",\"error\":"+details+"}}");
+    }
+    function batch(messages:string[]):string {
+        if(messages.length==0){throw "JSON-RPC empty batch";}
+        for(text of messages){this.parse(text);}
+        return "["+messages.join(",")+"]";
+    }
+}
+export {JsonRpc,RpcMessage}

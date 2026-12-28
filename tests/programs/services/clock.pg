@@ -1,0 +1,15 @@
+import {Clock} from "packages/clock";
+
+component ClockExample {
+    function main():int {
+        let start=Clock.now();
+        let end=Clock.deadline(Clock.seconds(30));
+        if(Clock.expired(end) || Clock.elapsed(start)<0){return 1;}
+        let wait=Clock.timeoutMs(end);
+        if(wait<=0 || wait>30000){return 2;}
+        if(Clock.millis(1000)!=Clock.seconds(1)){return 3;}
+        if(!Clock.expired(start) || Clock.remaining(start)!=0){return 4;}
+        return 42;
+    }
+}
+export {ClockExample}

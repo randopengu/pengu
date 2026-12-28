@@ -1,0 +1,156 @@
+import {Buffer} from "./io.pg";
+import {Read,Cursor} from "./read.pg";
+import {Utf} from "./utf8.pg";
+import {Parse} from "./parse.pg";
+import {Memory} from "./memory.pg";
+
+// kind 0=null, 1=integer, 2=boolean, 4=text, 6=decimal, 7=array, 8=object.
+struct Json { kind:int, value:long, text:string, keys:string[], items:Json[] }
+component JSON {
+    function make(kind:int):Json {
+        let j:Json={kind:kind,value:0,text:"",keys:[],items:[]};
+        return j;
+    }
+    function index(j:Json,key:string):int {
+        for(i in 0..j.keys.length){if(j.keys[i]==key){return i;}}
+        return -1;
+    }
+    function at(j:Json,key:string):Json {
+        let i=this.index(j,key);
+        if(i<0){throw "missing field "+key;}
+        return j.items[i];
+    }
+    function check(v:Json,kind:int):Json {
+        if(v.kind!=kind){throw "invalid JSON value type";}
+        return v;
+    }
+    function key(j:Json,name:string):string {return this.check(this.at(j,name),4).text;}
+    function intValue(v:Json):int {
+        if(v.kind!=1 || v.value< -2147483648 || v.value>2147483647){throw "expected i32";}
+        return bridgeNarrow(v.value);
+    }
+    function intKey(j:Json,name:string):int {return this.intValue(this.at(j,name));}
+    function boolKey(j:Json,name:string):bool {
+        let i=this.index(j,name);
+        return i>=0 && this.check(j.items[i],2).value==1;
+    }
+    function hex(c:int):int {
+        if(Parse.digit(c)){return c-48;}
+        let x=c|32;
+        if(x<97 || x>102){throw "invalid Unicode escape";}
+        return x-87;
+    }
+    function escape(c:Cursor):int {
+        let b=Read.take(c);
+        if(b==92 || b==34 || b==47){return b;}
+        if(b==117){
+            let u=0;
+            for(i in 0..4){u=(u<<4)|this.hex(Read.take(c));}
+            return u;
+        }
+        return this.control(b);
+    }
+    function control(b:int):int {
+        if(b==110){return 10;}
+        if(b==114){return 13;}
+        if(b==116){return 9;}
+        if(b==102){return 12;}
+        if(b==98){return 8;}
+        throw "invalid string escape";
+    }
+    function str(c:Cursor):string {
+        Read.need(c,34);
+        let units:int[]=[];
+        while(Read.peek(c)!=34){
+            let ch=Read.peek(c);
+            if(ch<32){throw "invalid JSON string";}
+            if(ch==92){c.i++;units.push(this.escape(c));continue;}
+            let u=Utf.code(c.p+c.i,c.n-c.i);
+            c.i+=Utf.length(ch);
+            if(u>65535){units.push(55296+((u-65536)>>10));u=56320+(u&1023);}
+            units.push(u);
+        }
+        c.i++;
+        let text=StringUtils.fromUnits(units);
+        if(!Utf.valid(text,true)){throw "invalid Unicode string or length limit";}
+        return text;
+    }
+    function sequence(c:Cursor,depth:int,object:bool):Json {
+        c.i++;
+        let end=object?125:93;
+        let j=this.make(object?8:7);
+        if(Read.eat(c,end)){return j;}
+        while(true){
+            if(object){
+                let key=this.str(c);
+                if(this.index(j,key)>=0){throw "duplicate JSON field";}
+                j.keys.push(key);Read.need(c,58);
+            }
+            j.items.push(this.value(c,depth+1));
+            if(Read.eat(c,end)){break;}
+            Read.need(c,44);
+        }
+        return j;
+    }
+    function digits(c:Cursor):void {
+        if(!Parse.digit(Read.peek(c))){throw "invalid JSON number";}
+        while(Parse.digit(Read.peek(c))){c.i++;}
+    }
+    function exponent(c:Cursor):bool {
+        let ch=Read.peek(c);
+        if(ch!=101 && ch!=69){return false;}
+        c.i++;
+        if(Read.peek(c)==43 || Read.peek(c)==45){c.i++;}
+        this.digits(c);
+        return true;
+    }
+    function number(c:Cursor):Json {
+        let at=c.i;
+        if(Read.peek(c)==45){c.i++;}
+        if(Read.peek(c)==48){c.i++;}else{this.digits(c);}
+        let real=Read.peek(c)==46;
+        if(real){c.i++;this.digits(c);}
+        if(this.exponent(c)){real=true;}
+        if(c.i-at>256){throw "invalid JSON number";}
+        if(!real){return this.integer(c,at);}
+        let v=this.make(6);
+        v.text=Utf.decode(c.p+at,c.i-at);
+        if(!Parse.finite(Parse.real(v.text))){throw "non-finite JSON number";}
+        return v;
+    }
+    function integer(c:Cursor,at:int):Json {
+        let v=this.make(1);
+        if(c.i-at<19){
+            let p=at;
+            let neg=Memory.get8(c.p+p)==45;
+            if(neg){p++;}
+            let n:long=0;
+            while(p<c.i){n=n*10+Memory.get8(c.p+p++)-48;}
+            v.value=neg?-n:n;
+        }else{v.value=Parse.integer(Utf.decode(c.p+at,c.i-at));}
+        return v;
+    }
+    function token(c:Cursor,s:string,kind:int,value:int):Json {
+        for(ch of s){if(Read.take(c)!=ch){throw "invalid JSON token";}}
+        let j=this.make(kind);j.value=value;return j;
+    }
+    function value(c:Cursor,depth:int):Json {
+        if(depth>128 || c.budget--<=0){throw "wire value budget";}
+        Read.space(c);
+        let b=Read.peek(c);
+        if(b==91 || b==123){return this.sequence(c,depth,b==123);}
+        if(b==34){let j=this.make(4);j.text=this.str(c);return j;}
+        if(b==110){return this.token(c,"null",0,0);}
+        if(b==116){return this.token(c,"true",2,1);}
+        if(b==102){return this.token(c,"false",2,0);}
+        return this.number(c);
+    }
+    // Compiler requests also carry source paths, module boundaries and edges.
+    function compilerValues():int {return 1048576;}
+    function parse(c:Cursor):Json {
+        let j=this.value(c,0);
+        Read.finish(c);
+        return j;
+    }
+}
+export {JSON,Json}

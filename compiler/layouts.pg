@@ -1,0 +1,110 @@
+import {C, Context, Layout, Part} from "./context.pg";
+import {Chars} from "./chars.pg";
+
+// A layout id is nominal during checking. At the ABI boundary its storage is int[].
+component Layouts {
+    function number(c:C):int {
+        let i=c.at[c.pos];
+        Context.need(c,1);
+        let v=0;
+        while(i<c.src.length && Chars.digit(c.src[i])){
+            v=v*10+c.src[i]-48;
+            if(v>1048576){Context.fail(c,305);}
+            i=i+1;
+        }
+        return v;
+    }
+    function lookup(c:C,unit:int,key:int):int {
+        let i=0;
+        while(i<c.layouts.length){
+            let item=c.layouts[i];
+            if(item.unit==unit && item.name==key){return 10000+i;}
+            i=i+1;
+        }
+        return 0;
+    }
+    function imported(c:C,key:int):int {
+        let units=c.included[c.unit];
+        let i=0;
+        while(i<units.length){
+            let ty=this.lookup(c,units[i],key);
+            if(ty!=0){return ty;}
+            i=i+1;
+        }
+        return 0;
+    }
+    function accepts(c:C,ty:int,want:int):bool {
+        let kind=ty;
+        while(kind>=10000 && kind<20000){
+            if(kind==want){return true;}
+            kind=c.layouts[kind-10000].base;
+        }
+        return false;
+    }
+    function field(item:Layout,key:int):int {
+        let i=0;
+        while(i<item.fields.length){
+            if(item.fields[i].name==key){return i;}
+            i=i+1;
+        }
+        return -1;
+    }
+    function add(c:C,item:Layout,key:int,kind:int,n:int):void {
+        let stride=1;
+        if(kind!=1){stride=c.layouts[kind-10000].size;}
+        let count=n;
+        if(count==0){count=1;}
+        if(count>(1048576-item.size)/stride){Context.fail(c,305);}
+        if(key==250 || key==252 || this.field(item,key)>=0){Context.fail(c,303);}
+        if(key!=0){
+            let part:Part={name:key,kind:kind,start:item.size,stride:stride,count:n};
+            item.fields.push(part);
+        }
+        item.size=item.size+stride*count;
+    }
+    function key(c:C):int {
+        let p=c.at[c.pos];
+        let k=Context.name(c);
+        if(c.src[p]==95 && Chars.word(c.src,p,c.src.length)==p+1){return 0;}
+        return k;
+    }
+    function fields(c:C,item:Layout):void {
+        let names:int[]=[this.key(c)];
+        while(Context.eat(c,44)){names.push(this.key(c));}
+        Context.need(c,58);
+        let kind=1;
+        if(!Context.eat(c,210)){kind=this.required(c);}
+        let n=0;
+        if(Context.eat(c,91)){
+            n=this.number(c);
+            if(n==0){Context.fail(c,305);}
+            Context.need(c,93);
+        }
+        Context.need(c,59);
+        let i=0;
+        while(i<names.length){this.add(c,item,names[i],kind,n);i=i+1;}
+    }
+    function required(c:C):int {
+        let id=this.lookup(c,c.unit,Context.name(c));
+        if(id==0){Context.fail(c,302);}
+        return id;
+    }
+    function parse(c:C):void {
+        Context.need(c,248);
+        let name=Context.name(c);
+        if(this.lookup(c,c.unit,name)!=0){Context.fail(c,301);}
+        let item:Layout={name:name,unit:c.unit,base:0,size:0,fields:[]};
+        if(Context.eat(c,249)){
+            item.base=this.required(c);
+            let parent=c.layouts[item.base-10000];
+            item.size=parent.size;
+            let i=0;
+            while(i<parent.fields.length){item.fields.push(parent.fields[i]);i=i+1;}
+        }
+        Context.need(c,123);
+        while(!Context.eat(c,125)){this.fields(c,item);}
+        if(item.size==0){Context.fail(c,305);}
+        c.layouts.push(item);
+    }
+}
+export {Layouts}

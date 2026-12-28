@@ -1,0 +1,71 @@
+document StackPlot {
+    style {
+        .plot {padding:17px 20px 18px}
+        .tools {display:flex;alignItems:center;justifyContent:space-between;gap:14px;flexWrap:wrap}
+        .tools h2,.guide {display:flex;alignItems:center;gap:9px}
+        .tools h2 svg {width:19px;height:19px}
+        .switch {display:flex;padding:3px;gap:2px;background:#eff2f4;borderRadius:8px}
+        .switch label {borderRadius:6px;fontSize:12px;fontWeight:570;color:#586779;padding:5px 13px}
+        .switch label:has(input:checked) {background:#fff;color:var(--ink);boxShadow:0 1px 3px #1a304426}
+        label:has(input:focus-visible) {outline:2px solid #0d9b7a;outlineOffset:2px}
+        .plot:has(#files-mode:checked) .flame,.plot:has(#stacks-mode:checked) .by-file {display:none}
+        .axis {display:flex;justifyContent:space-between;color:#748191;font:11px var(--mono);padding:15px 0 8px}
+        .depth {maxHeight:332px;overflow:auto}
+        .frames {
+            position:relative;minWidth:580px;--step:23px;height:calc(var(--levels) * var(--step));
+            background:linear-gradient(90deg,#e9edf1 1px,transparent 1px);backgroundSize:25% 100%;
+            borderRight:1px solid #e9edf1;overflow:hidden
+        }
+        .slice {
+            display:block;position:absolute;top:calc(var(--y) * var(--step));left:var(--x);width:var(--w);
+            color:#132c38;background:var(--tone);height:var(--step);lineHeight:var(--step);whiteSpace:nowrap;
+            fontFamily:var(--mono);fontSize:11.5px;fontWeight:500;overflow:hidden;textOverflow:ellipsis;
+            textIndent:6px;borderRadius:3px;boxShadow:inset -1px -1px white
+        }
+        .slice:hover {boxShadow:inset 0 0 0 2px #223344;filter:saturate(1.4)}
+        .guide {marginTop:12px;color:var(--muted);fontSize:12px}
+        .guide svg {flex:none;color:#4e6971}
+        .by-file {display:flex;flexDirection:column;maxHeight:312px;overflow:auto;marginTop:12px}
+        .file-row {
+            display:grid;alignItems:center;textAlign:right;font:12px var(--mono);padding:10px 8px;
+            gridTemplateColumns: minmax(0,1fr) minmax(0,2fr) 70px 95px 116px;gap:16px;borderTop:1px solid var(--rule)
+        }
+        .file-row:hover {background:var(--paper)}
+        .file-row span:first-child {textAlign:left;overflow:hidden;textOverflow:ellipsis}
+        @media(max-width:850px){
+            .plot {padding:14px}
+            .file-row {gridTemplateColumns:1.4fr 1fr 52px 78px;gap:8px}
+            .file-row span:last-child {display:none}
+        }
+        @media(max-width:650px) {
+            .frames {minWidth:0;--step:21px}
+            .axis {fontSize:10px}
+            .tools h2 {fontSize:16px}
+            .tools h2 svg {display:none}
+            .tools {gap:4px}
+            .switch label {padding:5px 9px}
+            .guide {fontSize:11px}
+            .file-row {gridTemplateColumns:minmax(0,1fr) 52px 73px}
+            .file-row .meter {display:none}
+            .slice {textIndent:3px;fontSize:10px;textOverflow:clip}
+        }
+    }
+    render {
+        <section class="plot card" aria-label="Profile chart">
+            <div class="tools">
+                <h2><svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><path stroke="#107861" stroke-width="2" d="M1 3h18M1 8h7m2 0h9M1 13h3m2 0h2m2 0h6M1 18h2"/></svg>Time breakdown</h2>
+                <div class="switch" role="group" aria-label="View by">
+                    <label><input id="stacks-mode" type="radio" class="sr" name="view" checked={true}/>Call stacks</label>
+                    <label><input id="files-mode" type="radio" class="sr" name="view"/>Files · {files}</label>
+                </div>
+            </div>
+            <div class="flame">
+                <div class="axis"><span>0%</span><span>25%</span><span>50%</span><span>75%</span><span>100%</span></div>
+                <div class="depth"><div class="frames" style={height}>{bars}</div></div>
+                <p hidden={hasBars}>No call stacks were recorded.</p>
+                <p class="guide"><svg width="14" height="15" viewBox="0 0 14 15" fill="none" aria-hidden="true"><path d="M2 2l10 6-4 1 2 4-2 1-2-4-3 3Z" stroke="currentColor" stroke-linejoin="round"/></svg>Width shows time in each call path. Select a frame to inspect its function.</p>
+            </div>
+            <div class="by-file">{fileRows}</div>
+        </section>
+    }
+}

@@ -1,0 +1,74 @@
+import {Document,Bind} from "packages/pgx";
+import {Surface} from "./surface.pg";
+import {Keyboard} from "./keys.pg";
+import {IO,JsonData,Project,Path,System} from "packages/node";
+import {FrameFields} from "./fields.pg";
+import {Page} from "./page.pg";
+
+component MediaPage {
+    function shaders(out:int[],root:string,names:string[]):void {
+        Page.text(out,"const GLSL = {");
+        for(name of names){
+            let files=[name+".vert",name+".frag"];
+            for(file of files){
+                Page.quoted(out,file);
+                Page.text(out,": ");
+                Page.quoted(out,IO.text(root+"/shaders/"+file));
+                Page.text(out,",\n");
+            }
+        }
+        Page.text(out,"};\n");
+    }
+    function notices(out:int[],root:string,data:string):void {
+        if(!JsonData.has(data,"notices")){return;}
+        for(path of JsonData.strings(data,"notices")){
+            let s=StringUtils.replaceAll(IO.text(root+"/"+path),"*/","* /");
+            Page.text(out,"/*!\n");
+            Page.text(out,StringUtils.replaceAll(s,"</script","<\\/script"));
+            Page.text(out,"\n*/\n");
+        }
+    }
+    // Emit the initial status before the inline module and the payload.
+    function loadingPage(html:string,data:string):string {
+        let title=JsonData.text(data,"title");
+        let message=JsonData.has(data,"web.loading")?JsonData.text(data,"web.loading"):title;
+        let player="platform/media/web/player.pgx";
+        let view=Document.parse(player,Project.sdk(player),[Bind.text("message",message)]);
+        let head="";
+        if(!html.includes("<title")){head="<title>"+Bind.escape(title)+"</title>";}
+        if(!html.includes("viewport")){
+            head=head+"<meta name=\"viewport\" content=\"width=device-width,initial-scale=1,viewport-fit=cover\">";
+        }
+        let page=StringUtils.replace(html,"<pengu-root",head+"<style>"+view.css+"</style>\n<pengu-root");
+        return StringUtils.replace(page,"</pengu-root>",view.html+Surface.html(data)+"</pengu-root>");
+    }
+    function pack(out:int[],html:string,file:string):void {
+        let data=IO.text(file);let root=Path.parent(file);
+        let bytes=IO.bytes(root+"/"+JsonData.text(data,"payload"));
+        let code=IO.bytes(root+"/"+JsonData.text(data,"module"));
+        out.resize((bytes.length+code.length)*4/3+196608,0);
+        out.resize(0,0);
+        let page=this.loadingPage(html,data);
+        Page.start(out,page);
+        if(System.env("PENGU_DEVTOOLS")=="1"){FrameFields.emit(out,root+"/frame.schema");}
+        this.notices(out,root,data);
+        Page.text(out,"const MEDIA = JSON.parse(");
+        Page.quoted(out,data);
+        Page.text(out,");\n");
+        this.shaders(out,root,JsonData.strings(data,"programs"));
+        Page.text(out,"const WASM = ");
+        Page.base64(out,code);
+        Page.text(out,";\nconst PACK = ");
+        Page.base64(out,bytes);
+        Page.text(out,";\n");
+        Page.text(out,"const SCANS = "+Keyboard.table()+";\nconst PLAYER = ");
+        Page.base64(out,Project.entry(System.sdk()+"/platform/media/web/player.pg",false));
+        Page.text(out,";\n");
+        Page.script(out,"abi.mjs");
+        Page.script(out,"media/session.mjs");
+        let scripts:string[]=["gl","media","sound","input","player"];
+        for(script of scripts){Page.script(out,"media/web/"+script+".mjs");}
+        Page.end(out,page);
+    }
+}
+export {MediaPage}

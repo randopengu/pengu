@@ -1,0 +1,65 @@
+import {Memory,Pointer} from "../../native/sys/memory.pg";
+import {Parse} from "../../native/sys/parse.pg";
+import {Engine,Binding} from "./engine.pg";
+
+component CName {
+    host function c_sqrt(x:decimal):decimal;
+    host function c_hypot(x:decimal,y:decimal):decimal;
+}
+component Address {
+    host function mathGcd():long;
+    host function mathCeilDiv():long;
+    host function mathSqrt():long;
+    host function mathHypot():long;
+}
+component NativeMath {
+    function register():Binding[] {
+        let list:Binding[]=[];
+        Engine.bind(list,"gcd","(ii)i",Address.mathGcd(),0);
+        Engine.bind(list,"ceilDiv","(ii)i",Address.mathCeilDiv(),0);
+        Engine.bind(list,"sqrt","(F)F",Address.mathSqrt(),0);
+        Engine.bind(list,"hypot","(FF)F",Address.mathHypot(),0);
+        Engine.register("pengu.math.v1",list);
+        return list;
+    }
+    function gcd(a:int,b:int):int {
+        if(a<0 || b<0){throw "gcd expects nonnegative integers";}
+        let x=a;let y=b;while(y!=0){let next=x%y;x=y;y=next;}
+        return x;
+    }
+    function ceilDiv(a:int,b:int):int {
+        if(a<0 || b<=0){throw "ceilDiv expects nonnegative numerator and positive divisor";}
+        return a/b+(a%b!=0?1:0);
+    }
+    function sqrt(x:decimal):decimal {
+        if(!Parse.finite(x) || x<0.0){throw "sqrt expects a finite nonnegative operand";}
+        return CName.c_sqrt(x);
+    }
+    function hypot(x:decimal,y:decimal):decimal {
+        if(!Parse.finite(x) || !Parse.finite(y)){throw "hypot expects finite operands";}
+        let value=CName.c_hypot(x,y);
+        if(!Parse.finite(value)){throw "hypot result exceeds finite decimal range";}
+        return value;
+    }
+}
+component Export {
+    function mathGcd(env:long,args:long):void {
+        try{Memory.put32(args,NativeMath.gcd(Memory.get32(args),Memory.get32(args+8)));}
+        catch(e){Engine.fail(env,e);}
+    }
+    function mathCeilDiv(env:long,args:long):void {
+        try{Memory.put32(args,NativeMath.ceilDiv(Memory.get32(args),Memory.get32(args+8)));}
+        catch(e){Engine.fail(env,e);}
+    }
+    function mathSqrt(env:long,args:long):void {
+        try{Memory.put64(args,Pointer.number(NativeMath.sqrt(Pointer.real(Memory.get64(args)))));}
+        catch(e){Engine.fail(env,e);}
+    }
+    function mathHypot(env:long,args:long):void {
+        try{
+            let x=Pointer.real(Memory.get64(args));let y=Pointer.real(Memory.get64(args+8));
+            Memory.put64(args,Pointer.number(NativeMath.hypot(x,y)));
+        }catch(e){Engine.fail(env,e);}
+    }
+}
+export {NativeMath}

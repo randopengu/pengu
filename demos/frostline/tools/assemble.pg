@@ -1,0 +1,41 @@
+import {Fs,Path,IO,System} from "packages/node";
+import {Build} from "packages/build";
+import {MediaBuild} from "../../../tools/build/media.pg";
+
+component Frostline {
+    function root():string {return "demos/frostline";}
+    function compile():void {
+        let dist=this.root()+"/dist";
+        let stage=Build.stage(dist);
+        Build.pengu(["node","tools/build.pg","--root",".","--out",stage],this.root());
+        for(name of ["client.wasm","client.pgi","inspect.wasm","inspect.pgi","frame.schema"]){
+            System.require(Fs.file(stage+"/"+name) && Fs.size(stage+"/"+name)>0,"missing "+name);
+        }
+        if(Fs.executable("bin/pengu-native")){
+            for(name of ["client.pgi","inspect.pgi"]){Build.run("bin/pengu-native",[stage+"/"+name,"--check"]);}
+        }
+        for(shader of Fs.list(stage+"/shaders")){
+            Build.publish(stage+"/shaders/"+shader,dist+"/shaders/"+shader);
+        }
+        for(file of Fs.list(stage)){if(Fs.file(stage+"/"+file)){Build.publish(stage+"/"+file,dist+"/"+file);}}
+    }
+    function desktop():void {MediaBuild.install(this.root()+"/dist");}
+    function page():void {
+        Build.pengu(["node","art/build.pg","--root","."],this.root());
+        Build.pengu(["web","--media","dist/media.json","--template","index.pgx","--out","dist/Frostline.html"],this.root());
+    }
+    function report(web:bool):void {
+        let files=["Frostline.html","client.wasm","sector.fst","client.pgi"];
+        if(!web){files=files.concat(["pengu-window","pengu-media.node"]);}
+        for(name of files){
+            let file=this.root()+"/dist/"+name;
+            IO.print(Fs.hash(file)+"  "+file);
+        }
+    }
+    function build(web:bool):void {
+        this.compile();
+        if(!web){this.desktop();}
+        this.page();this.report(web);
+    }
+}
+export {Frostline}

@@ -1,0 +1,57 @@
+import {Json,System} from "packages/node";
+import {Units,Graph} from "./units.pg";
+import {Cache,Store} from "./cache.pg";
+import {Invoke} from "./invoke.pg";
+
+component Incremental {
+    function project(g:Units,owned:bool):string {
+        let parts=Json.array();
+        Json.push(parts,Json.literal("link"));Json.push(parts,Json.literal(g.root));
+        Json.push(parts,Json.list(g.paths));Json.push(parts,Graph.links(g));Json.push(parts,Json.flag(owned));
+        return Cache.sha(Json.dump(parts));
+    }
+    function previous(c:Store,project:string):int {
+        let name=Cache.read(c,"last",project);
+        let input=Json.array();
+        if(name==0 || Json.kind(name)!="string"){return input;}
+        let key=Json.text(name);
+        if(key.length!=64 || StringUtils.contains(key,"/")){return input;}
+        let old=Cache.read(c,"images",key);
+        if(old!=0 && Json.count(Json.item(old,1))>0){
+            for(i in 0..3){Json.push(input,Json.item(old,i));}
+        }
+        return input;
+    }
+    function lower(g:Units,project:string,owned:bool):int {
+        let args=Graph.args(g);
+        Json.push(args,g.cache.streams);Json.push(args,this.previous(g.cache,project));
+        Json.push(args,Json.flag(owned));
+        let words=Graph.invoke(g,"incremental",args).words;
+        let n=words.length;
+        let end=words[n-1];let total=words[n-2];
+        Json.setInt(g.cache.stats,"functions_reused",words[n-3]);
+        let packet=Json.array();
+        Json.push(packet,Json.item(args,0));
+        Json.push(packet,Json.words(words.slice(end,n-3)));
+        Json.push(packet,Json.words(words.slice(0,end)));
+        Json.push(packet,Json.integer(total));
+        return packet;
+    }
+    function compile(compiler:string,source:string,path:string,root:string,owned:bool,dir:string):int {
+        let g=Graph.load(compiler,source,root,dir);
+        let c=g.cache;let project=this.project(g,owned);
+        let inputs=Json.array();Json.push(inputs,Json.literal(project));Json.push(inputs,Json.list(c.digests));
+        let key=Cache.sha(Json.dump(inputs));
+        let packet=Cache.read(c,"images",key);
+        let hit=packet!=0;
+        if(!hit){packet=this.lower(g,project,owned);}
+        let image=Invoke.emit(path,Json.item(packet,2),owned);
+        if(!hit){Cache.write(c,"images",key,packet);}
+        Cache.write(c,"last",project,Json.literal(key));
+        let total=Json.number(Json.item(packet,3));
+        let reused=hit?total:Json.num(c.stats,"functions_reused");
+        System.error(Cache.report(c,total,reused,hit));
+        return image;
+    }
+}
+export {Incremental}

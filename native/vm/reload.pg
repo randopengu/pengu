@@ -1,0 +1,145 @@
+import {Program,FieldList,Func} from "../image/model.pg";
+import {Operation} from "../image/operation.pg";
+import {EngineAPI} from "../jit/llvm.pg";
+import {Allocator} from "../sys/memory.pg";
+import {OSR} from "./osr.pg";
+import {Runtime,Session,Counters} from "./runtime.pg";
+import {State} from "./state.pg";
+import {Wire} from "./wire.pg";
+import {Cache} from "./derived.pg";
+
+component Compatible {
+    function types(a:int[],b:int[]):bool {
+        if(a.length!=b.length){return false;}
+        for(i in 0..a.length){if(a[i]!=b[i]){return false;}}
+        return true;
+    }
+    function table(a:int[][],b:int[][]):bool {
+        if(a.length!=b.length){return false;}
+        for(i in 0..a.length){if(!this.types(a[i],b[i])){return false;}}
+        return true;
+    }
+    function layout(a:FieldList,b:FieldList):bool {
+        if(a.name!=b.name || a.opaque!=b.opaque || a.names.length!=b.names.length){return false;}
+        for(i in 0..a.names.length){if(a.names[i]!=b.names[i]){return false;}}
+        return this.types(a.types,b.types);
+    }
+    function fields(a:FieldList[],b:FieldList[]):bool {
+        if(a.length!=b.length){return false;}
+        for(i in 0..a.length){if(!this.layout(a[i],b[i])){return false;}}
+        return true;
+    }
+    function globals(a:Program,b:Program):bool {
+        if(a.globals.length!=b.globals.length){return false;}
+        for(i in 0..a.globals.length){
+            let x=a.globals[i];let y=b.globals[i];
+            if(x.name!=y.name || x.ty!=y.ty){return false;}
+        }
+        return true;
+    }
+    function schema(a:Program,b:Program):void {
+        if(!this.globals(a,b)){throw "persistent state schema changed; explicit restart required";}
+        if(!this.fields(a.records,b.records) || !this.fields(a.enums,b.enums) || !this.table(a.sums,b.sums)){
+            throw "nominal type schema changed; explicit restart required";
+        }
+    }
+    function targets(a:Program,b:Program):bool {
+        if(a.signatures.length!=b.signatures.length || a.closures.length!=b.closures.length){return false;}
+        for(i in 0..a.signatures.length){
+            let x=a.signatures[i];let y=b.signatures[i];
+            if(x.result!=y.result || !this.types(x.types,y.types)){return false;}
+        }
+        for(i in 0..a.closures.length){
+            let x=a.closures[i];let y=b.closures[i];
+            if(x.ty!=y.ty || x.target!=y.target || !this.types(x.captures,y.captures)){return false;}
+        }
+        return true;
+    }
+    function effects(a:Program,b:Program,x:Cache,y:Cache):bool {
+        if(a.effects.length!=b.effects.length){return false;}
+        for(i in 0..a.effects.length){
+            let u=a.effects[i];let v=b.effects[i];
+            if(u.slot!=v.slot || u.target!=v.target){return false;}
+        }
+        return this.types(x.depth,y.depth) && this.table(x.dependents,y.dependents);
+    }
+    function signature(a:Func,b:Func):bool {
+        return a.name==b.name && a.params==b.params && a.result==b.result && a.visibility==b.visibility &&
+            a.owner==b.owner && a.factory==b.factory && a.derived==b.derived && a.tasks==b.tasks &&
+            this.types(a.locals,b.locals);
+    }
+    function method(a:Func,b:Func):bool {
+        if(a.code.length!=b.code.length || !this.signature(a,b)){return false;}
+        for(i in 0..a.code.length){if(!Operation.same(a.code[i],b.code[i])){return false;}}
+        return true;
+    }
+    // A kernel includes its complete reachable graph. A single reverse
+    // traversal invalidates every caller of a changed definition, including
+    // mutual recursion, closure targets and implicit effect dependencies.
+    function unchanged(old:Session,next:Session):bool[] {
+        let a=old.r.p;let b=next.r.p;
+        let n=b.methods.length;let keep=arrayFill(n,false);
+        if(!this.targets(a,b) || !this.effects(a,b,old.cache,next.cache)){return keep;}
+        let parents:int[][]=[];let changed:int[]=[];
+        for(i in 0..n){parents.push([]);}
+        for(i in 0..n){
+            keep[i]=i<a.methods.length && this.method(a.methods[i],b.methods[i]);
+            if(!keep[i]){changed.push(i);continue;}
+            for(edge of b.methods[i].edges){parents[edge].push(i);}
+        }
+        this.invalidate(keep,parents,changed);
+        return keep;
+    }
+    function invalidate(keep:bool[],parents:int[][],changed:int[]):void {
+        while(changed.length>0){
+            for(i of parents[changed.pop()]){
+                if(!keep[i]){continue;}
+                keep[i]=false;
+                changed.push(i);
+            }
+        }
+    }
+}
+component Reload {
+    function counters(c:Counters,old:Counters):void {
+        c.compileNs=old.compileNs;c.compilations=old.compilations;c.bytes=old.bytes;c.functions=old.functions;
+        c.vmCalls=old.vmCalls;c.jitCalls=old.jitCalls;
+        for(i in 0..old.workers.length){c.workers[i]=old.workers[i];}
+        c.reloads=old.reloads+1;c.reused=old.reused;c.invalidated=old.invalidated;
+    }
+    function transfer(next:Session,old:Session,keep:bool[]):void {
+        for(i in 0..old.engines.length){
+            if(i<keep.length && keep[i]){
+                next.hits[i]=old.hits[i];
+                if(old.engines[i].code!=0){next.counters.reused++;}
+                EngineAPI.transfer(next.engines[i],old.engines[i]);
+            }else if(old.engines[i].code!=0){next.counters.invalidated++;}
+        }
+        OSR.migrate(next.loops,old.loops,keep);
+    }
+    function restore(next:Session,old:Session):void {
+        let dst=next.committed;let src=old.committed;
+        Allocator.memcpy(State.address(dst.data),State.address(src.data),8*src.used);
+        Allocator.memcpy(State.address(dst.roots),State.address(src.roots),8*src.roots.length);
+        dst.used=src.used;
+        for(line of old.startup){next.startup.push(StringUtils.substring(line,0,line.length));}
+        next.r.effects=true;
+    }
+    // The caller verifies p before replacing a running program. All admission
+    // checks and copies finish before the first transfer of an LLVM engine.
+    function replace(old:Session,p:Program):Session {
+        Compatible.schema(old.r.p,p);
+        let r=old.r;
+        let next=Runtime.prepare(p,r.data.length/131072,old.threshold,old.loops.threshold,
+            old.irLimit/1048576,r.service,r.request.context);
+        try{
+            Wire.loadGlobals(next.r);
+            this.restore(next,old);
+            this.counters(next.counters,old.counters);
+            let keep=Compatible.unchanged(old,next);
+            this.transfer(next,old,keep);
+            return next;
+        }catch(e){Runtime.close(next);throw e;}
+    }
+}
+export {Reload}

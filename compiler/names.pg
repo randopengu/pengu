@@ -1,0 +1,53 @@
+import {C, Context} from "./context.pg";
+import {Chars} from "./chars.pg";
+component Names {
+    function matches(c:C, start:int, n:int, key:string):bool {
+        if(n!=key.length){return false;}
+        let i=0;
+        while(i<n){
+            if(c.src[start+i]!=key[i]){return false;}
+            i=i+1;
+        }
+        return true;
+    }
+    function isKey(c:C,key:int,s:string):bool {
+        if(key>=1000000){return false;}
+        if(key<100000){return key>=200 && key<200+c.keys.length && c.keys[key-200]==s;}
+        let p=c.at[key-100000];
+        return this.matches(c,p,Chars.word(c.src,p,c.src.length)-p,s);
+    }
+    function keyword(c:C, start:int, n:int):int {
+        let i=0;
+        while(i<c.keys.length){
+            if(this.matches(c,start,n,c.keys[i])){return 200+i;}
+            i=i+1;
+        }
+        return 100000+c.count;
+    }
+    function same(c:C,start:int,other:int,n:int):bool {
+        let j=0;
+        while(j<n){
+            if(c.src[start+j]!=c.src[other+j]){return false;}
+            j=j+1;
+        }
+        if(other+n>=c.src.length){return true;}
+        let ch=c.src[other+n];
+        return !Chars.letter(ch) && !Chars.digit(ch);
+    }
+    function id(c:C, start:int, end:int):int {
+        let hash=1;
+        let i=start;
+        while(i<end){hash=(hash*31+c.src[i])&4095;i=i+1;}
+        let tries=0;
+        while(c.intern[hash]!=0){
+            let ix=c.intern[hash]-1;
+            if(this.same(c,start,c.at[ix],end-start)){return c.tok[ix];}
+            hash=(hash+1)&4095;
+            tries=tries+1;
+            if(tries>=4096){Context.failAt(c,114,start);}
+        }
+        c.intern[hash]=c.count+1;
+        return this.keyword(c,start,end-start);
+    }
+}
+export {Names}

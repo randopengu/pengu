@@ -1,0 +1,73 @@
+import {Wamr} from "./api.pg";
+import {Allocator,Arena,Memory} from "../../native/sys/memory.pg";
+import {Utf} from "../../native/sys/utf8.pg";
+import {Buffer} from "../../native/sys/io.pg";
+
+struct Machine { instance:long,env:long,mem:long }
+struct Binding { name:string,signature:string,callback:long,attachment:long }
+
+component Engine {
+    function begin():void {
+        if((Wamr.wasm_runtime_init()&1)==0){throw "cannot initialize Wasm runtime";}
+        Wamr.wasm_runtime_set_log_level(0);
+    }
+    function bind(list:Binding[],name:string,signature:string,fn:long,attachment:long):void {
+        let item:Binding={name:name,signature:signature,callback:fn,attachment:attachment};
+        list.push(item);
+    }
+    function register(name:string,list:Binding[]):void {
+        // WAMR sorts the array in place and keeps it until runtime shutdown.
+        let table=Arena.alloc(32*list.length);
+        for(i in 0..list.length){
+            let p=table+32*i;
+            Memory.put64(p,Utf.cstr(list[i].name));
+            Memory.put64(p+8,list[i].callback);
+            Memory.put64(p+16,Utf.cstr(list[i].signature));
+            Memory.put64(p+24,list[i].attachment);
+        }
+        if((Wamr.wasm_runtime_register_natives_raw(Utf.cstr(name),table,list.length)&1)==0){
+            throw "cannot register host imports for "+name;
+        }
+    }
+    function compile(bytes:Buffer):long {
+        // The interpreter owns a writable copy for the module lifetime.
+        let copy=Arena.alloc(bytes.n);
+        Allocator.memcpy(copy,bytes.data,bytes.n);
+        let error=Arena.alloc(512);
+        let m=Wamr.wasm_runtime_load(copy,bytes.n,error,512);
+        if(m==0){throw "validate native WASM: "+Utf.stringOf(error);}
+        return m;
+    }
+    function open(module:long,fuel:int):Machine {
+        let args=Arena.alloc(16);
+        Memory.put32(args,262144);
+        Memory.put32(args+4,0);
+        Memory.put32(args+8,1024);
+        let error=Arena.alloc(512);
+        let inst=Wamr.wasm_runtime_instantiate_ex(module,args,error,512);
+        if(inst==0){throw "instantiate native WASM: "+Utf.stringOf(error);}
+        let env=Wamr.wasm_runtime_create_exec_env(inst,262144);
+        if(env==0){
+            Wamr.wasm_runtime_deinstantiate(inst);
+            throw "create Wasm execution environment";
+        }
+        Wamr.wasm_runtime_set_instruction_count_limit(env,fuel);
+        let machine:Machine={instance:inst,env:env,mem:Wamr.wasm_runtime_get_default_memory(inst)};
+        return machine;
+    }
+    function close(m:Machine):void {
+        Wamr.wasm_runtime_destroy_exec_env(m.env);
+        Wamr.wasm_runtime_deinstantiate(m.instance);
+    }
+    function fail(env:long,message:string):void {
+        Wamr.wasm_runtime_set_exception(Wamr.wasm_runtime_get_module_inst(env),Utf.cstr(message));
+    }
+    function check(m:Machine,success:int,name:string):void {
+        let error=Wamr.wasm_runtime_get_exception(m.instance);
+        if((success&1)!=0 && error==0){return;}
+        let text=Utf.stringOf(error);
+        if(StringUtils.contains(text,"instruction limit")){text="fuel exhausted: "+text;}
+        throw "trap in "+name+": "+text;
+    }
+}
+export {Engine,Machine,Binding}

@@ -1,0 +1,34 @@
+shader fragment Post {
+uniform scene:texture2D;
+uniform uFx:vec4,uEnv:vec4;
+input uv:vec2;
+output color:vec4;
+import "packages/p3d/shaders/filmic.pg";
+function main():void{
+    let q:vec2=uv*2.-1.;
+    let edge:f32=dot(q,q);
+    let rush:f32=sin(3.141593*clamp(uEnv.w/54.,0.,1.));
+    let c:vec3=texture(scene,uv).rgb;
+    if(rush>.001){
+        let trail:vec3=vec3(0.);
+        for(let k:int=1;k<=6;k++){
+            trail+=textureLod(scene,uv-q*(rush*.0034*f32(k)),0.).rgb;
+        }
+        let weight:f32=smoothstep(.14,1.65,edge)*rush;
+        c=mix(c,trail/6.,weight*.82)+vec3(.0,.13,.23)*weight;
+    }
+    let a:vec3=textureLod(scene,uv,2.).rgb;
+    let b:vec3=textureLod(scene,uv,4.).rgb;
+    let halo:vec3=max(vec3(.0),a-.63)*.29+max(vec3(.0),b-.49)*.36;
+    if(uEnv.y>.0){
+        let wide:vec3=textureLod(scene,uv,5.).rgb;
+        halo+=max(vec3(0.),wide-.46)*.13;
+        c=p3Grade(c);
+    }
+    c=(c+halo)*(1.03-.17*edge);
+    c+=uFx.y*vec3(.53,.008,.003)*(.063+edge*edge*.7);
+    c+=uFx.z*vec3(.05,.22,.21)*edge;
+    c=mix(c,vec3(.029,.07,.104),uFx.w);
+    color=vec4(c,1.);
+}
+}

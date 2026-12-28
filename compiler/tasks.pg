@@ -1,0 +1,94 @@
+import {C, Context, Method} from "./context.pg";
+import {Copies} from "./copies.pg";
+import {Functions} from "./functions.pg";
+import {Generics} from "./generics.pg";
+import {Storage} from "./storage.pg";
+import {Operators} from "./operators.pg";
+import {Unions} from "./unions.pg";
+import {Write} from "./write.pg";
+import {Locals} from "./locals.pg";
+
+component Tasks {
+    function signature(c:C,f:Method):void {
+        if(f.types.length>1 || f.receiver!=0 || f.res!=1){Context.fail(c,380);}
+        if(f.types.length==1 && f.types[0]!=1){Context.fail(c,380);}
+    }
+    function kernel(c:C,id:int):int {
+        this.signature(c,c.methods[id]);
+        let list=c.ext.kernels;
+        let n=Unions.member(list,id);
+        if(n>=0){return n;}
+        list.push(id);
+        return list.length-1;
+    }
+    function declare(c:C,f:Method):void {
+        this.signature(c,f);
+        f.tasks=true;
+        let end=Copies.close(c,f.start,123,125);
+        let i=f.start;
+        while(i<end){
+            if(c.tok[i]==292){return;}
+            i=i+1;
+        }
+        let body=Functions.fresh(c,f.owner);
+        body.types=f.types;
+        body.params=f.params;
+        body.defaults=f.defaults;
+        body.modes=f.modes;
+        // Awaited calls spawn the kernel directly, bypassing the public entry.
+        Functions.signature(f,body);
+        body.start=f.start;body.res=f.res;
+        if(c.profile==2 && body.types.length==0){
+            body.types=[1];body.params=[Copies.fresh(c)];body.defaults=[-1];body.modes=[0];
+            body.aux= -1;
+        }
+        f.flavor=8;f.aux=c.methods.length;
+        c.methods.push(body);
+        this.kernel(c,f.aux);
+    }
+    function spawn(c:C,target:int):int {
+        let m=c.ext;
+        let current=c.methods[c.current];
+        if(!current.tasks || current.futureCount>=16){Context.fail(c,381);}
+        let slot=current.futureCount;
+        current.futureCount=slot+1;
+        m.pending=m.pending|(1<<slot);
+        m.parallel=m.parallel|4;
+        Write.two(c,42,target,slot);
+        return 60000+slot;
+    }
+    function bind(c:C,key:int,id:int):void {
+        let names=c.ext.futures;
+        if(Unions.member(names,key)>=0 || Locals.find(c,key)>=0){Context.fail(c,152);}
+        names.resize(id-60000,0);
+        names.push(key);
+    }
+    function direct(c:C):bool {return Context.peek(c)==214 || c.tok[c.pos+1]==40;}
+    function join(c:C):int {
+        return this.wait(c,60000+Unions.member(c.ext.futures,Context.name(c)));
+    }
+    function wait(c:C,id:int):int {
+        let slot=id-60000;
+        if(slot<0 || slot>=16 || (c.ext.pending&(1<<slot))==0){Context.fail(c,382);}
+        c.ext.pending=c.ext.pending^(1<<slot);
+        Write.one(c,43,slot);
+        return 1;
+    }
+    function wrapper(c:C,f:Method):void {
+        if(f.params.length!=0){Write.one(c,3,0);}
+        this.spawn(c,f.aux);
+        c.ext.pending=0;
+        Write.one(c,43,0);
+    }
+    function invoke(c:C,id:int,args:int[],n:int):int {
+        Generics.defaults(c,id,args,n);
+        let target=Generics.realize(c,id,args);
+        let f=c.methods[target];
+        if(n!=f.types.length){Storage.supply(c,target,n);}
+        if(f.flavor==8){return this.spawn(c,f.aux);}
+        if(f.tasks){Context.fail(c,381);}
+        Operators.call(c,target);
+        return f.res;
+    }
+}
+export {Tasks}

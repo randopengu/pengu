@@ -1,0 +1,22 @@
+shader library Atmosphere {
+function mist(eye:vec3,ray:vec3,depth:f32):vec3 {
+    // Columns follow the direction of the sun entering the open courtyards.
+    let zone:f32=eye.z<2500.?720.:(eye.z<5850.?4230.:8120.);
+    let center:vec3=vec3(0.,385.,zone);
+    let beam:vec3=normalize(sun);
+    let warm:f32=p3Shaft(eye,ray,depth,center+vec3(-570.,0.,134.),beam,293.,1430.);
+    warm+=.66*p3Shaft(eye,ray,depth,center+vec3(-205.,0.,55.),beam,79.,1390.);
+    warm+=.53*p3Shaft(eye,ray,depth,center+vec3(940.,0.,275.),beam,160.,1430.);
+    let cool:f32=p3Shaft(eye,ray,depth,center+vec3(310.,0.,-357.),normalize(vec3(.05,1.,.32)),274.,950.);
+    let scatter:f32=.67+.91*pow(max(0.,dot(ray,beam)),4.);
+    let sunbeam:vec3=vec3(1.,.74,.49)*warm*.218*scatter;
+    let frost:vec3=vec3(.11,.53,1.)*cool*.144;
+    let back:f32=1.-exp(-depth*.000129);
+    let air:vec3=vec3(.035,.078,.10)*back;
+    if(abs(uLight.w)>.01){
+        let f:f32=p3Halo(eye,ray,depth,uLight.xyz,220.);
+        air+=f*f*(uLight.w<0.?vec3(.025,.21,.37):vec3(.32,.065,.007));
+    }
+    return air+sunbeam+frost;
+}
+}

@@ -1,0 +1,97 @@
+import {Chat,Transcript} from "./transcript.pg";
+import {Port} from "../../../native/vm/ports.pg";
+import {Memory,Arena,Pointer} from "../../../native/sys/memory.pg";
+import {IO,Posix} from "../../../native/sys/io.pg";
+import {Utf} from "../../../native/sys/utf8.pg";
+import {Out} from "../../../native/sys/writer.pg";
+
+component Shell {
+    function line(c:Chat):int {
+        IO.print(1,"You  › ");
+        let p=Arena.alloc(4097);let n=0;
+        while(true){
+            let got=Posix.read(0,p+n,1);
+            if(got<0){throw "standard input failed";}
+            if(got==0){if(n==0){return -3;}break;}
+            if(Memory.get8(p+n)==10){break;}
+            if(n<4096){n++;}else{n=this.discard(p);break;}
+        }
+        return this.input(c,p,n);
+    }
+    function input(c:Chat,p:long,count:int):int {
+        let n=count;
+        if(n>4096){IO.err("Input exceeds 4096 UTF-8 bytes");return 0;}
+        while(n>0 && Memory.get8(p+n-1)==13){n--;}
+        let text=Utf.decode(p,n);
+        if(text=="/reset"){return -2;}
+        if(text=="/exit"){return -3;}
+        for(i in 0..n){c.text[i]=Memory.get8(p+i);}
+        return n;
+    }
+    function discard(p:long):int {
+        while(Posix.read(0,p,1)>0){if(Memory.get8(p)==10){break;}}
+        return 4097;
+    }
+    function receive(c:Chat):int {
+        if(c.args.interactive){
+            let m=Arena.mark();c.size=this.line(c);Arena.release(m);
+        }else if(c.received){return -3;}
+        else{c.received=true;c.text=c.args.message;c.size=c.text.length;}
+        return c.size;
+    }
+    function setting(c:Chat,i:int):long {
+        if(i==0){return c.args.context;}
+        if(i==1){return c.args.limit;}
+        if(i==2){return c.args.mode;}
+        if(i==3){return Pointer.boolean(c.args.interactive);}
+        throw "invalid setting";
+    }
+    function scalar(c:Chat,r:Port):long {
+        let x=bridgeNarrow(r.args[0]);
+        if(r.id==1){return this.setting(c,x);}
+        if(r.id==2){return bridgeZeroExtend(this.receive(c));}
+        if(r.id==3){if(c.first==0){c.first=IO.nanos();}c.current=x;return 0;}
+        if(r.id==4){Transcript.finish(c,x,r.args[1]!=0);return 0;}
+        if(r.id==5){
+            c.width=x;
+            if(c.args.interactive){IO.out("Qwen Chat  /  Pengu   ·   Native LLVM   ·   "+c.args.workers+" workers   ·   /reset   /exit");}
+            return 0;
+        }
+        if(r.id!=6){throw "unknown terminal operation";}
+        if(!c.args.interactive){throw "prompt exceeds context";}
+        IO.err("Context is full. Use /reset or a shorter message.");
+        return 0;
+    }
+    function record(c:Chat,r:Port):void {
+        if(c.dump==0){throw "missing output";}
+        let mark=Arena.mark();let p=Arena.alloc(r.n*4);
+        for(i in 0..r.n){Memory.put32(p+4*i,Memory.get32(r.x+8*i));}
+        IO.write(Posix.fileno(c.dump),p,r.n*4);
+        Arena.release(mark);
+    }
+    function words(c:Chat,r:Port):void {
+        if(r.id==300){
+            if(c.size!=r.n){throw "message length mismatch";}
+            for(i in 0..r.n){Memory.put64(r.x+8*i,c.text[i]);}
+        }else if(r.id==301){
+            this.begin(c,r);
+        }else if(r.id==302){this.write(c,r);}
+        else if(r.id==303){this.record(c,r);}
+        else{throw "unknown buffer operation";}
+    }
+    function begin(c:Chat,r:Port):void {
+        while(c.input.length>0){c.input.pop();}
+        while(c.output.length>0){c.output.pop();}
+        for(i in 0..r.n){c.input.push(Memory.get32(r.x+8*i));}
+        c.first=0;c.answer.n=0;
+        if(c.args.interactive){IO.print(1,"Qwen Chat › ");}
+        c.started=IO.nanos();
+    }
+    function write(c:Chat,r:Port):void {
+        c.output.push(c.current);
+        let start=c.answer.n;
+        for(i in 0..r.n){Out.byte(c.answer,Memory.get8(r.x+8*i));}
+        if(!c.args.json){IO.write(1,c.answer.data+start,r.n);}
+    }
+}
+export {Shell}

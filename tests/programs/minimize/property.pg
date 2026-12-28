@@ -1,0 +1,10 @@
+component Properties {
+    function identity(n:int):int {return n;}
+    function candidate(n:int):int {
+        if(n>=7){return n+1;}
+        return n;
+    }
+    function consistent(n:int):bool {
+        return this.candidate(n)==this.identity(n);
+    }
+}

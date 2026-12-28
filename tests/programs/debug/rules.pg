@@ -1,0 +1,11 @@
+component Rules {
+    function lookup(xs:int[],index:int):int {
+        let cursor=index;
+        cursor++;
+        return xs[cursor];
+    }
+    function divide(n:int,d:int):int {
+        return n/d;
+    }
+}
+export {Rules}

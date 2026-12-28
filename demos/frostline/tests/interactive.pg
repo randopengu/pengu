@@ -1,0 +1,51 @@
+import {Browser} from "packages/test/browser.pg";
+import {Assert} from "packages/test";
+import {Path,Json,IO} from "packages/node";
+
+component Interactive {
+    function mode(id:int,n:int):void {Browser.wait(id,"canvas[data-mode='"+n+"']");}
+    function key(id:int,name:string):void {Browser.query(id,"keyboard",["press",name]);}
+    function stick(id:int):string {return Json.text(Browser.query(id,"style",["#knob","transform"]));}
+    function touch(id:int):void {
+        Browser.touches(id,"touchStart",[51,125,305]);
+        Browser.touches(id,"touchMove",[51,189,242]);
+        Browser.pause(id,110);let displaced=this.stick(id);
+        Browser.touches(id,"touchStart",[51,189,242,83,693,232]);
+        Browser.touches(id,"touchMove",[51,189,242,83,658,253]);
+        Browser.pause(id,75);Assert.equal(this.stick(id),displaced,"second contact keeps stick");
+        Browser.touches(id,"touchEnd",[]);
+        Browser.pause(id,100);Assert.notEqual(this.stick(id),displaced,"stick returned to center");
+        Browser.action(id,"tap","#touch [data-key='KeyQ']");Browser.pause(id,470);
+        Browser.action(id,"tap","#touch [data-key='Space']");Browser.pause(id,530);
+        Browser.action(id,"tap","#touch [data-key='KeyP']");
+    }
+    function desktop(id:int):void {
+        Browser.query(id,"keyboard",["down","w"]);
+        Browser.pointer(id,"mouse","move",260,201);
+        Browser.action(id,"mouse","down");Browser.pause(id,840);
+        Browser.action(id,"mouse","up");Browser.query(id,"keyboard",["up","w"]);
+        Browser.pointer(id,"mouse","wheel",0,1);
+        Browser.pointer(id,"mouse","wheel",0,-1);
+        this.key(id,"Digit2");this.key(id,"m");Browser.pause(id,480);this.key(id,"p");
+    }
+    function play(page:int,touch:bool):void {
+        Browser.page(page,854,480,touch,true);
+        Browser.visit(page,"demos/frostline/dist/Frostline.html");this.mode(page,1);
+        if(touch){Browser.pointer(page,"touchscreen","tap",120,278);}
+        else{Browser.pointer(page,"mouse","click",114,277);}
+        this.mode(page,2);
+        Assert.isTrue(Json.truth(Browser.query(page,"isVisible",["#touch"]))==touch,"touch UI");
+        if(touch){this.touch(page);}else{this.desktop(page);}
+        this.mode(page,3);
+        Browser.action(page,"screenshot",Path.absolute(touch?"logs/pause-mobile.png":"logs/pause.png"));
+        if(touch){Browser.pointer(page,"touchscreen","tap",108,270);}else{this.key(page,"Enter");}
+        this.mode(page,2);Browser.pause(page,590);
+        Browser.action(page,"screenshot",Path.absolute(touch?"logs/mobile.png":"logs/played.png"));
+        Browser.clean(page);
+        IO.print((touch?"touch":"desktop")+" title → input → pause → resume, offline");
+    }
+    function main():void {
+        let id=Browser.start(true);this.play(id,false);this.play(id,true);Browser.close(id);
+    }
+}
+export {Interactive}

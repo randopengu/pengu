@@ -1,0 +1,25 @@
+// Non-cryptographic fingerprints (FNV-1a 32-bit). Not for security — use host crypto for that.
+
+component HashFingerprint {
+    function fnv1a32(data: string): int {
+        let hash: int = -2128831035;
+        let i = 0;
+        while (i < data.length) {
+            const c = data[i];
+            hash = hash ^ c;
+            hash = hash * 16777619;
+            i = i + 1;
+        }
+        return hash;
+    }
+
+    function djb2(data: string): int {
+        let hash = 5381;
+        let i = 0;
+        while (i < data.length) {
+            hash = hash * 33 + data[i];
+            i = i + 1;
+        }
+        return hash;
+    }
+}

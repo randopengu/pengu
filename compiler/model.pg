@@ -1,0 +1,30 @@
+// Additional descriptors collected during declaration checking and lowering.
+struct Enumeration { unit:int, name:int, members:int[] }
+struct Signature { params:int[], res:int }
+struct Closure { ty:int, target:int, captures:int[] }
+struct Instance { unit:int, owner:int, shape:int, defaults:int[], ctor:int, startup:int, factory:int }
+struct Finalizer {
+    mode:int, result:int, error:int, jumps:int, paths:int, loops:int, switches:int
+}
+struct Model {
+    positions:int[],nullSource:int, guard:int, when:int, ranges:int[], previous:int[][], reused:int,
+    futures:int[], pending:int, cleanups:Finalizer[],
+    enums:Enumeration[], sums:int[][],patterns:int[][], signatures:Signature[], closures:Closure[],
+    instances:Instance[], initializers:int[], handlers:int[], generated:int,
+    boxes:int[], lambdaEnd:int, narrowed:int[], receiver:int, workers:int, logging:int, parallel:int, services:int[], kernels:int[]
+}
+component ModelTable {
+    function empty():Model {
+        let m:Model={positions:[],nullSource:-1,guard:0,when:-1,ranges:[],previous:[],reused:0,futures:[],pending:0,cleanups:[],enums:[],sums:[],patterns:[],signatures:[],closures:[],instances:[],
+            boxes:[],lambdaEnd:0,narrowed:arrayFill(256,0),initializers:[],handlers:[],generated:0,receiver:0,workers:0,logging:0,parallel:0,services:arrayFill(12,-1),kernels:[]};
+        return m;
+    }
+    function vector(ty:int):bool {
+        return (ty>=10000 && ty<20000) || (ty%10000>=1000);
+    }
+    function packed(ty:int):bool {return ty>=10000 && ty<20000;}
+    function enumeration(ty:int):bool {return ty>=20000 && ty<21000;}
+    function unionType(ty:int):bool {return ty>=30000 && ty<31000;}
+    function callable(ty:int):bool {return ty>=40000 && ty<41000;}
+}
+export {Finalizer, Enumeration, Signature, Closure, Instance, Model, ModelTable}

@@ -1,0 +1,22 @@
+import {Gauge} from "./gauge.pg";
+
+component Meter {
+    function percent(raw:int):int effects()
+        input(raw>=0) input(raw<=99)
+        output(result==raw+1) output(result<=100) {
+        return raw+1;
+    }
+    function measure(sample:int):int|string effects(Gauge)
+        output((result is int)==(sample>=0 && sample<=99))
+        output(result is string || result==sample+1) {
+        const raw:int=try Gauge.read(sample);
+        return this.percent(raw);
+    }
+    function main():int effects(Gauge) output(result==42) {
+        if(this.measure(-1)!="below range"){return -1;}
+        if(this.measure(100)!="above range"){return -2;}
+        let value=this.measure(41);
+        if(value is int){return value;}
+        return -3;
+    }
+}

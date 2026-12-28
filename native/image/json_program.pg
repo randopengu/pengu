@@ -1,0 +1,77 @@
+import {Json,JSON} from "../sys/json.pg";
+import {Program,Model,Func,Closure,Effect,Signature,Ty} from "./model.pg";
+import {Names,Operation} from "./operation.pg";
+import {Fields} from "./json_types.pg";
+import {JsonOp} from "./json_op.pg";
+import {JsonValues} from "./json_values.pg";
+
+component JsonProgram {
+    function method(j:Json,n:Names):Func {
+        Fields.check(j,["name","params","result","locals","code","internal","owner","factory",
+            "relation","async_coordinator"]);
+        let f=Model.method(JSON.key(j,"name"));
+        f.visibility=JSON.boolKey(j,"internal")?0:2;
+        f.result=Fields.ty(j,"result");
+        let owner=Fields.optional(j,"owner");
+        if(owner.kind!=0){f.owner=Fields.type(JSON.check(owner,4).text);}
+        f.factory=JSON.boolKey(j,"factory");f.derived=JSON.boolKey(j,"relation");
+        f.tasks=JSON.boolKey(j,"async_coordinator");
+        f.locals=Fields.types(j,"locals",256);
+        let params=Fields.types(j,"params",16);
+        f.params=params.length;
+        if(f.params>f.locals.length){throw "invalid function parameter layout";}
+        for(i in 0..params.length){if(params[i]!=f.locals[i]){throw "mismatched parameter type";}}
+        for(item of Fields.list(j,"code",8192,true)){f.code.push(JsonOp.parse(item,n));}
+        return f;
+    }
+    function nominal(p:Program,j:Json):void {
+        for(item of Fields.list(j,"records",4096)){
+            Fields.check(item,["name","fields","instance"]);
+            let r=Model.fields(JSON.key(item,"name"));r.opaque=JSON.boolKey(item,"instance");
+            for(field of Fields.list(item,"fields",64,true)){
+                Fields.check(field,["name","ty"]);
+                r.names.push(JSON.key(field,"name"));r.types.push(Fields.ty(field));
+            }
+            p.records.push(r);
+        }
+        for(item of Fields.list(j,"enums",4096)){
+            Fields.check(item,["name","members"]);
+            let r=Model.fields(JSON.key(item,"name"));
+            for(member of Fields.list(item,"members",256,true)){r.names.push(JSON.check(member,4).text);}
+            p.enums.push(r);
+        }
+        for(item of Fields.list(j,"sums",4096)){
+            Fields.check(item,["members"]);
+            p.sums.push(Fields.types(item,"members",8));
+        }
+    }
+    function calls(p:Program,j:Json):void {
+        for(item of Fields.list(j,"signatures",4096)){
+            Fields.check(item,["params","result"]);
+            let sig:Signature={types:Fields.types(item,"params",16),result:Fields.ty(item,"result")};
+            p.signatures.push(sig);
+        }
+        for(item of Fields.list(j,"closures",16384)){
+            Fields.check(item,["ty","function","captures"]);
+            let c:Closure={ty:Fields.ty(item),target:Fields.index(item,"function"),captures:Fields.types(item,"captures",16)};
+            p.closures.push(c);
+        }
+        for(item of Fields.list(j,"effects",256)){
+            Fields.check(item,["slot","function"]);
+            let e:Effect={slot:Fields.index(item,"slot"),target:Fields.index(item,"function")};
+            p.effects.push(e);
+        }
+        for(id of Fields.list(j,"lifecycle",16384)){p.lifecycle.push(Fields.natural(id));}
+    }
+    function read(j:Json):Program {
+        Fields.check(j,["version","state","functions","records","enums","lifecycle","signatures","closures","sums","effects"]);
+        if(JSON.intKey(j,"version")!=1){throw "unsupported program version";}
+        let p=Model.program();p.version=1;
+        this.nominal(p,j);this.calls(p,j);
+        for(item of Fields.list(j,"state",256,true)){p.globals.push(JsonValues.global(p,item));}
+        let names=Operation.names();
+        for(item of Fields.list(j,"functions",16384,true)){p.methods.push(this.method(item,names));}
+        return p;
+    }
+}
+export {JsonProgram}

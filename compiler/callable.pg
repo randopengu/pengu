@@ -1,0 +1,42 @@
+import {C, Context} from "./context.pg";
+import {Signature, Closure} from "./model.pg";
+import {Unions} from "./unions.pg";
+import {Write} from "./write.pg";
+
+component Callable {
+    function intern(c:C,params:int[],res:int):int {
+        let types=c.ext.signatures;
+        let i=0;
+        while(i<types.length){
+            let t=types[i];
+            if(t.res==res && Unions.same(t.params,params)){return 40000+i;}
+            i=i+1;
+        }
+        if(i>=1000 || params.length>16){Context.fail(c,370);}
+        let s:Signature={params:params,res:res};
+        types.push(s);
+        return 40000+i;
+    }
+    function make(c:C,id:int,n:int):int {
+        let f=c.methods[id];
+        let captures:int[]=[];
+        let params:int[]=[];
+        let i=0;
+        while(i<f.types.length){
+            if(i<n){captures.push(f.types[i]);}
+            else{params.push(f.types[i]);}
+            i=i+1;
+        }
+        let ty=this.intern(c,params,f.res);
+        let target:Closure={ty:ty,target:id,captures:captures};
+        Write.one(c,40,c.ext.closures.length);
+        c.ext.closures.push(target);
+        return ty;
+    }
+    function invoke(c:C,ty:int):int {
+        Write.two(c,41,ty,c.catcher);
+        if(c.catcher!=-1){c.catcher=c.used-1;}
+        return c.ext.signatures[ty-40000].res;
+    }
+}
+export {Callable}

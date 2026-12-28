@@ -1,0 +1,10 @@
+component Nul {
+    function main():int {
+        let s=StringUtils.fromUnits([65,0,66,55357,56832]);
+        if(s.length!=5 || s[1]!=0 || s[2]!=66){return 0;}
+        return 42;
+    }
+    function echo(text:string):string {return text+StringUtils.fromUnits([90,0,81]);}
+    function invalid():string {return StringUtils.fromUnits([55296]);}
+}
+export {Nul}

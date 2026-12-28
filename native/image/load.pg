@@ -1,0 +1,28 @@
+import {Buffer,IO} from "../sys/io.pg";
+import {Memory} from "../sys/memory.pg";
+import {JSON} from "../sys/json.pg";
+import {JsonImage} from "./json_image.pg";
+import {Read} from "../sys/read.pg";
+import {Program} from "./model.pg";
+import {Decode} from "./decode.pg";
+import {Verify} from "./verify.pg";
+
+component Load {
+    function buffer(b:Buffer):Program {
+        if(b.n<1 || b.n>4194304){throw "image size limit";}
+        let c=Read.fromBuffer(b);
+        Read.space(c);
+        let p=Read.peek(c)==91?Decode.image(Read.image(c)):JsonImage.read(JSON.parse(c));
+        try{Verify.program(p);}
+        catch(e){throw "image bytecode verification: "+e;}
+        return p;
+    }
+    function file(path:string):Program {return this.buffer(IO.load(path,4194304));}
+    function embedded(address:long):Program {
+        let length=Memory.get64(address);
+        if(length<1 || length>4194304){throw "image size limit";}
+        let b:Buffer={data:address+8,n:bridgeNarrow(length)};
+        return this.buffer(b);
+    }
+}
+export {Load}

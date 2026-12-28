@@ -1,0 +1,17 @@
+import { HashMap } from 'packages/stdlib/hashmap.cg';
+import { Set } from 'packages/stdlib/set.cg';
+
+component DependencyGraph {
+    @instance
+    state {
+        relations: HashMap<string, Set<string> >;
+        effectMap: HashMap<string, Set<string> >;
+    }
+
+    function create(relations: HashMap<string, Set<string> >, effectMap: HashMap<string, Set<string> >): DependencyGraph {
+        const graph: DependencyGraph = DependencyGraph();
+        graph.relations = relations;
+        graph.effectMap = effectMap;
+        return graph;
+    }
+}

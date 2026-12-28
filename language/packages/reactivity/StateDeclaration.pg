@@ -1,0 +1,7 @@
+component StateDeclaration {
+    @instance
+    state {
+        name: string;
+        type: string;
+    }
+}

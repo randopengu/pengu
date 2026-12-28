@@ -1,0 +1,13 @@
+// Smoke: packages/vdom/index.pg re-exports
+import { VDOMDiff, VNode, Patch } from '../../../packages/vdom/index.pg';
+
+component VdomIndexSmoke {
+    function main(): void {
+        const differ: VDOMDiff = VDOMDiff();
+        const node: VNode = VNode();
+        const patch: Patch = Patch();
+        if (differ != null && node != null && patch != null) {
+            log("vdom index ok");
+        }
+    }
+}

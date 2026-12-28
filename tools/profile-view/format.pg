@@ -1,0 +1,52 @@
+import {Json,MathLib} from "packages/node";
+
+component Metric {
+    function number(row:int,key:string):decimal {return Json.numeric(Json.get(row,key));}
+    function digits(n:decimal,places:int):string {
+        if(n<0.0){return "−"+this.digits(-n,places);}
+        let scale=places==1?10:100;
+        let k=MathLib.round(n*scale);
+        let tail=""+k%scale;
+        if(places==2 && k%scale<10){tail="0"+tail;}
+        return ""+(k/scale)+"."+tail;
+    }
+    function count(n:decimal):string {
+        if(n<0.0){return "−"+this.count(-n);}
+        if(n>=1000000000.0){return this.digits(n/1000000000.0,2)+"B";}
+        let k=MathLib.round(n);
+        if(k<1000){return ""+k;}
+        let d=""+(k%1000);
+        if(k%1000<10){d="00"+d;}else if(k%1000<100){d="0"+d;}
+        return this.count(k/1000)+","+d;
+    }
+    function span(ns:decimal):string {
+        if(ns<0.0){return "−"+this.span(-ns);}
+        if(ns==0.0){return "0 ns";}
+        if(ns<1000.0){return this.count(ns)+" ns";}
+        if(ns<1000000.0){return this.digits(ns/1000.0,1)+" µs";}
+        if(ns<1000000000.0){return this.digits(ns/1000000.0,2)+" ms";}
+        return this.digits(ns/1000000000.0,2)+" s";
+    }
+    function bytes(n:decimal):string {
+        if(n<1024.0){return this.count(n)+" B";}
+        if(n<1048576.0){return this.digits(n/1024.0,1)+" KiB";}
+        if(n<1073741824.0){return this.digits(n/1048576.0,1)+" MiB";}
+        return this.digits(n/1073741824.0,1)+" GiB";
+    }
+    function share(value:decimal,total:decimal):decimal {
+        if(total<=0.0){return 0.0;}
+        return MathLib.clamp(value/total)*100.0;
+    }
+    function percent(value:decimal,total:decimal):string {
+        let p=this.share(value,total);
+        if(p>0.0 && p<0.05){return "<0.1%";}
+        return this.digits(p,1)+"%";
+    }
+    function method(name:string):string {
+        let parts=name.split("::");return parts[parts.length-1];
+    }
+    function file(name:string):string {
+        let parts=name.split("/");return parts[parts.length-1];
+    }
+}
+export {Metric}

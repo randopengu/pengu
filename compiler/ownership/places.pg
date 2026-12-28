@@ -1,0 +1,95 @@
+import {C, Context} from "../context.pg";
+import {ModelTable} from "../model.pg";
+
+struct Frame { locals:int[], stack:int[] }
+
+// Values are scalars (0), fresh aggregates (-1), or places. Two 8-bit
+// indices identify an owner and its binding. Mode and projection bits
+// distinguish shared, exclusive, owned and partial access.
+component Places {
+    function heap(t:int):bool {return ModelTable.vector(t) || (t>=100 && t<1000);}
+    function value(t:int):int {return this.heap(t)?-1:0;}
+    function at(root:int,via:int,mode:int):int {return 1+root+via*256+mode*65536;}
+    function root(v:int):int {return (v-1)%256;}
+    function via(v:int):int {return ((v-1)/256)%256;}
+    function mode(v:int):int {return ((v-1)/65536)%4;}
+    function local(c:C,f:Frame,p:int,access:int):void {
+        let i=0;
+        while(i<f.locals.length){
+            let v=f.locals[i];
+            i=i+1;
+            if(v<=0 || this.root(p)!=this.root(v) || this.via(p)==this.via(v)){continue;}
+            let other=this.mode(v);
+            if(other!=0 && (other!=1 || access!=1)){Context.fail(c,1002);}
+        }
+    }
+    function check(c:C,f:Frame,p:int,access:int):void {
+        if(p<=0){return;}
+        if(access==0 && p>65536){Context.fail(c,1003);}
+        if(access==2 && this.mode(p)==1){Context.fail(c,1002);}
+        this.local(c,f,p,access);
+        this.inFlight(c,f,p,access);
+        if(access==0){f.locals[this.root(p)]=0;}
+    }
+    function inFlight(c:C,f:Frame,p:int,access:int):void {
+        let i=0;
+        while(i<f.stack.length){
+            let other=f.stack[i];i=i+1;
+            if(other<=0 || this.root(other)!=this.root(p)){continue;}
+            if(access!=1 || (this.via(other)!=this.via(p) && this.mode(other)==2)){
+                Context.fail(c,1002);
+            }
+        }
+    }
+    function load(c:C,f:Frame,i:int):void {
+        if(!this.heap(c.types[i])){f.stack.push(0);return;}
+        let p=f.locals[i];
+        if(p==0){Context.fail(c,1001);}
+        this.check(c,f,p,1);f.stack.push(p);
+    }
+    function pop(c:C,f:Frame):int {
+        if(f.stack.length==0){Context.fail(c,1007);}
+        return f.stack.pop();
+    }
+    function store(c:C,f:Frame,i:int):void {
+        let v=this.pop(c,f);
+        if(!this.heap(c.types[i])){return;}
+        let mode=c.modes[i];
+        if(mode==0){
+            this.check(c,f,v,0);
+            this.check(c,f,f.locals[i],2);
+            f.locals[i]=this.at(i,i,0);
+            return;
+        }
+        if(v<=0 || this.mode(v)!=0){Context.fail(c,1003);}
+        this.check(c,f,v,mode);
+        f.locals[i]=this.at(this.root(v),i,mode)+((v-1)&262144);
+    }
+    function project(c:C,f:Frame,ty:int):void {
+        let v=this.pop(c,f);
+        this.check(c,f,v,1);
+        if(!this.heap(ty)){f.stack.push(0);return;}
+        if(v<=0){Context.fail(c,1003);}
+        f.stack.push(1+((v-1)|262144));
+    }
+    function arguments(c:C,f:Frame,modes:int[]):void {
+        let n=modes.length;
+        if(n>f.stack.length){Context.fail(c,1007);}
+        let args:int[]=arrayFill(n,0);
+        let i=n;
+        while(i>0){i=i-1;args[i]=f.stack.pop();}
+        let used:int[]=arrayFill(f.locals.length,0);
+        i=0;
+        while(i<n){
+            let p=args[i];
+            let mode=modes[i];i=i+1;
+            if(p<=0){continue;}
+            let root=this.root(p);
+            let old=used[root];
+            if(old!=0 && (old!=2 || mode!=1)){Context.fail(c,1004);}
+            used[root]=mode+1;
+            this.check(c,f,p,mode);
+        }
+    }
+}
+export {Frame, Places}

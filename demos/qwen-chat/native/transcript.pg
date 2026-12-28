@@ -1,0 +1,75 @@
+import {Options} from "./options.pg";
+import {IO,Posix} from "../../../native/sys/io.pg";
+import {Memory,Convert,Arena,Pointer} from "../../../native/sys/memory.pg";
+import {Writer,Out} from "../../../native/sys/writer.pg";
+import {Heap} from "../../../native/sys/heap.pg";
+import {Utf} from "../../../native/sys/utf8.pg";
+
+struct Chat {
+    args:Options,received:bool,text:int[],size:int,input:int[],output:int[],
+    answer:Writer,started:long,first:long,current:int,width:int,dump:long
+}
+component Transcript {
+    function open(o:Options):Chat {
+        let c:Chat={args:o,received:false,text:arrayFill(4096,0),size:0,input:[],output:[],
+            answer:Out.make(16777216),started:0,first:0,current:0,width:0,dump:0};
+        if(o.dump!=""){
+            c.dump=Posix.fopen(Utf.cstr(o.dump),Utf.cstr("wbx"));
+            if(c.dump==0){throw "cannot create new output file "+o.dump;}
+        }
+        return c;
+    }
+    function number(n:long):string {return Pointer.getString(Heap.digits(n));}
+    function ids(w:Writer,values:int[]):void {
+        Out.byte(w,91);
+        for(i in 0..values.length){Out.comma(w,i);Out.number(w,values[i]);}
+        Out.byte(w,93);
+    }
+    // A generation limit can split a UTF-8 sequence across two tokens.
+    function answer(s:Writer):string {
+        let w=Out.make(3*s.n+4);let i=0;
+        while(i<s.n){
+            try{
+                let c=Utf.code(s.data+i,s.n-i);
+                Out.room(w,4);
+                w.n+=Utf.emit(w.data+w.n,c);
+                i+=Utf.length(Memory.get8(s.data+i));
+            }catch(err){
+                Out.room(w,3);w.n+=Utf.emit(w.data+w.n,65533);i++;
+                while(i<s.n && (Memory.get8(s.data+i)&192)==128){i++;}
+            }
+        }
+        return Utf.decode(w.data,w.n);
+    }
+    function json(c:Chat,pos:int,ended:bool,pre:long,time:long):void {
+        let w=Out.make(33554432);
+        Out.raw(w,"{\"width\":");Out.number(w,c.width);
+        Out.raw(w,",\"backend\":\"llvm\",\"workers\":");Out.number(w,c.args.workers);
+        Out.raw(w,",\"input\":");this.ids(w,c.input);
+        Out.raw(w,",\"output\":");this.ids(w,c.output);
+        Out.raw(w,",\"answer\":");Out.text(w,this.answer(c.answer));
+        Out.raw(w,",\"ended\":");Out.boolValue(w,ended);
+        Out.raw(w,",\"position\":");Out.number(w,pos);
+        Out.raw(w,",\"prefillMs\":");Out.number(w,pre);
+        Out.raw(w,",\"decodeMs\":");Out.number(w,(time+500000)/1000000);
+        Out.raw(w,",\"tokensPerSecond\":");
+        let steps=c.output.length-(ended?0:1);
+        if(steps>0 && time>0){
+            let ratio=steps*1000000000000.0/Convert.fromLong(time);
+            Out.real(w,Convert.fromLong(Convert.toLong(ratio+0.5))/1000.0);
+        }else{Out.raw(w,"null");}
+        Out.byte(w,125);Out.line(w,1);
+    }
+    function finish(c:Chat,pos:int,ended:bool):void {
+        let first=c.first==0?c.started:c.first;
+        let pre=(first-c.started+500000)/1000000;
+        let elapsed=IO.nanos()-first;
+        if(c.args.json){this.json(c,pos,ended,pre,elapsed);return;}
+        IO.out("");
+        if(!c.args.interactive || c.args.stats){
+            let last=ended?"EOS":"limit";
+            IO.err("Prompt "+this.number(pre)+" ms | Generated "+c.output.length+" tokens | "+last);
+        }
+    }
+}
+export {Transcript,Chat}

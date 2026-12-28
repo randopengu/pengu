@@ -1,0 +1,131 @@
+import {Vec,v,add,diff,mul} from "packages/p3d/math/vector3.pg";
+import {Geometry} from "packages/p3d/build/mesh.pg";
+import {Fibers} from "packages/p3d/build/fibers.pg";
+
+component Hair {
+    state {seed:int=1973;}
+    function random():decimal {
+        this.seed=(this.seed*16807+1011)%65521;
+        return this.seed/65521.0;
+    }
+    function offset(x:decimal,y:decimal,z:decimal):Vec {
+        return v((this.random()-0.5)*x,(this.random()-0.5)*y,(this.random()-0.5)*z);
+    }
+    function tuft(a:Vec,b:Vec,c:Vec,d:Vec,size:decimal,bend:decimal,wind:int,n:int):void {
+        for(let i=0;i<n;i=i+1){
+            let r=mul(this.offset(1.1,1.05,1.14),size);
+            let tangent=mul(diff(d,c),(this.random()-0.48)*0.59);
+            let root=add(add(a,r),v(0,-0.35,-1.13));
+            let p=add(add(b,r),this.offset(1.37,0.91,1.09));
+            let q=add(add(c,mul(r,0.83)),this.offset(0.94,0.81,0.84));
+            let tip=add(add(d,mul(r,0.59)),add(tangent,this.offset(0.77,0.62,0.79)));
+            let params=v(this.random(),wind&7,bend*(0.86+0.28*this.random()));
+            Fibers.guide(root,p,q,tip,params,14);
+        }
+    }
+    function fringe():void {
+        // Parting over the right temple. The underlayer grazes the brow.
+        for(let i=0;i<18;i=i+1){
+            let u=i/17.0;
+            let spread=this.random()*1.4;
+            let end= -1.81-u*5.31-spread+this.random()*2.6-1.19;
+            let y= -0.32+6.36*u+this.random()*2.37;
+            this.tuft(v(2.9+u*1.61,5.11+1.3*u,0.73-3.1*u),
+                v(2.03-u*2.69,6.05+5.94*u,4.08-1.85*u),
+                v(-2.53-u*3.25,3.68+5.16*u+1.05*this.random(),3.07+spread),
+                v(end,y,3.05+spread-4.72*u),1.14,0.87+0.51*u,i,17);
+        }
+        this.tuft(v(1,4.63,0.63),v(1,7,4.1),v(-3,4,3.44),v(-5,0.35,3),0.56,1.07,4,9);
+        this.tuft(v(2,6,0),v(3,6.8,4.6),v(-1,4.91,3.91),v(-2.2,1.18,3.4),0.28,0.79,2,7);
+        this.tuft(v(2,6,0),v(2,8.36,4),v(-1,6,4.8),v(-6,1.2,3.08),0.53,1.1,4,9);
+    }
+    function crown():void {
+        for(let i=0;i<17;i=i+1){
+            let u=i/16.0;
+            let z= -16.2*u;
+            let h=this.random()*1.86-1.98*u;
+            this.tuft(v(3.26,7.01+u*0.89,z-1.3),
+                v(1.26+u,12.58+h,z+2.9),
+                v(-6.72,11.39+h+this.random()*2.12,z+2.81),
+                v(-6.35-this.random()*4.46,2.28+h+this.random()*5.62,z-1.15),1.74,0.98,i,21);
+        }
+    }
+    function part():void {
+        for(let i=0;i<14;i=i+1){
+            let u=i/13.0;
+            let z= -u*13.0;
+            this.tuft(v(2.65,5.88+2.6*u,z-1.71),
+                v(5.84-u*1.72,9.82+2.81*u,z+2.18),
+                v(8.12,6.18+3.2*u,z+0.28),
+                v(7.37+this.random()*1.14,1.19+3.06*u+this.random()*2.17,z-4.02),1.39,0.39,i,17);
+        }
+        for(let i=0;i<9;i=i+1){
+            let z= -i*0.51;
+            this.tuft(v(3.61,5.61,z),v(5.97,6,2.74+z),
+                v(7.25,1.92,0.73+z),v(7.01,-1.46+this.random()*2.2,-2.5+z),
+                0.86,0.28,i,12);
+        }
+    }
+    function sides(s:int):void {
+        for(let i=0;i<16;i=i+1){
+            let u=i/15.0;
+            let z= -2.6-13.62*u;
+            let end=6.92+this.random()*1.15;
+            this.tuft(v(s*5.76,5.53,z),v(s*7.57,6.81,z+1.4),
+                v(s*8.33,2.24,z),v(s*end,1.55-u*2.91+this.random()*2.86,z-3.33),
+                1.31,s<0?1.2:0.56,i,12);
+        }
+    }
+    function flyaway():void {
+        for(let i=0;i<14;i++){
+            let x=3.2-this.random()*1.49;
+            let y=this.random()*2.5;
+            let z=this.random()*1.2;
+            this.tuft(v(x,5.3,0.6),v(x+0.39,4.32+y,3.49+z),v(x-3.92,3.51+y,2.83+z),
+                v(x-2.6-i*0.37,0.24+y*1.09,3.72),0.35,1.34,i,6);
+            this.tuft(v(-4.3,5.12,-2.11),v(-6.13,5.8,3.07),
+                v(-7.41,1.72,1.61-z),v(-7.2,-2.78+y*2.12,-0.9-z),1.37,0.69,i,9);
+            this.tuft(v(4.16,5.14,-0.98),v(4.91,6.15,3.15),
+                v(7.42,2.07+z,1.84),v(7.12+z*0.45,-0.41+y,-0.73-z),0.76,0.42,i,10);
+        }
+    }
+    function wave():void {
+        for(let i=0;i<13;i++){
+            let y=this.random()*1.93;
+            let z=this.random()*2.31;
+            this.tuft(v(2.26,5.1,0.85),v(2.29,4.73+y,4.21),
+                v(-2.22-z,5.93-y,3.74),v(-6.08-z,y-0.34,3.25),0.68,1.09,i,10);
+            this.tuft(v(2.85,5.81,0.21),v(5.17,6.34+y,3.12),
+                v(4.65+z,3.33+y,2.1),v(5.47+z,1.13+y,-0.9),0.43,0.62,i,6);
+        }
+    }
+    function crownLayers():void {
+        for(let i in 0..19){
+            let u=i/18.0;
+            let depth= -13.1*u;
+            let fall=this.random()*4.89;
+            let width=this.random()*1.79;
+            this.tuft(v(3.05,6.5,depth),v(4.74,11.27+width,depth+1.52),
+                v(-6.54,10.23+width,depth+2.35),v(-7.23-width,1.21+fall,depth-1.5),
+                1.6,0.69+width*0.26,i,13);
+            this.tuft(v(1.5,5.64,depth),v(4.82,9.27+width,depth+1.54),
+                v(6.28,8.01,depth+1.53),v(8.68,4.08+fall*0.36,depth-2.37),
+                0.98,0.42,i,6);
+        }
+    }
+    function parting():void {
+        for(let i in 0..10){
+            let z=0.48-i*0.61;
+            let j=this.random()*2.12;
+            this.tuft(v(2.66,6.27,z),v(3.96+j*0.4,10.93+0.37*i,z+1.54),
+                v(-0.15,11.81+j,z+1.66),v(-4.35-j,6.12+j,z-0.47),0.89,0.47,i,12);
+            this.tuft(v(2.44,6.13,z),v(4.21,9.11+j+0.39*i,z+0.59),
+                v(6.71,9.59,z+2.58),v(7.56,3.75+j,z-2.1),1.13,0.39,i,10);
+        }
+    }
+    function build():void {
+        Geometry.use(44);
+        this.wave();this.flyaway();this.fringe();this.crown();this.part();this.sides(1);this.sides(-1);this.crownLayers();this.parting();
+    }
+}
+export {Hair}

@@ -1,0 +1,35 @@
+import {Json} from "packages/node";
+import {Features,Write,Candidate} from "../../native/debug/features.pg";
+
+component TraceReader {
+    function operand(report:int):string {
+        let facts=Json.get(report,"facts");
+        if(facts==0){return "";}
+        if(Json.get(facts,"index")!=0){return ""+Json.num(facts,"index");}
+        if(Json.get(facts,"right")!=0 && Json.str(facts,"right")=="0"){return "0";}
+        return "";
+    }
+    function record(row:int,roots:int[]):Write {
+        let t:Write={
+            row:row,key:Json.str(row,"file")+":"+Json.num(row,"line"),
+            eligible:Json.str(row,"op")=="store" && Json.str(row,"type")=="int",version:Json.num(row,"version"),
+            inputs:Json.ints(Json.get(row,"value_inputs")),
+            before:Json.str(row,"before"),after:Json.str(row,"after"),
+            frame:Json.num(row,"frame"),slot:Json.num(row,"slot"),
+            depth:roots.includes(Json.num(row,"version"))?0:-1,feedsSame:false,feedsBad:false,
+            sameSlot:false,copies:false,takesBad:false
+        };
+        return t;
+    }
+    function extract(report:int):Candidate[] {
+        let rows:Candidate[]=[];let bad=this.operand(report);
+        if(bad==""){return rows;}
+        let frame=Json.num(Json.get(report,"site"),"frame");
+        let bounds=Json.get(Json.get(report,"facts"),"index")!=0;
+        let writes:Write[]=[];
+        let roots=Json.ints(Json.get(Json.get(report,"facts"),"operand_inputs"));
+        for(row of Json.values(Json.get(report,"changes"))){writes.push(this.record(row,roots));}
+        return Features.linked(writes,bad,frame,bounds);
+    }
+}
+export {TraceReader,Candidate}

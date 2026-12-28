@@ -1,0 +1,13 @@
+// Validation package index
+// Validation utilities and schema-based validation
+
+// Import all components
+import { Validator } from './validator';
+import { ValidationSchema, Rule, ValidationResult, Data } from './schema';
+
+// Export all components
+export { Validator };
+export { ValidationSchema };
+export { Rule };
+export { ValidationResult };
+export { Data };

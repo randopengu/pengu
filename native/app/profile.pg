@@ -1,0 +1,98 @@
+import {IO} from "../sys/io.pg";
+import {Out,Writer} from "../sys/writer.pg";
+import {Read} from "../sys/read.pg";
+import {Word,Words} from "../image/words.pg";
+import {Ownership} from "../image/ownership.pg";
+import {Program} from "../image/model.pg";
+import {Profiler,Profile,Metric,Paths} from "../vm/profile.pg";
+import {Run} from "../vm/state.pg";
+import {Session} from "../vm/runtime.pg";
+import {Text} from "../vm/text.pg";
+import {Report} from "./report.pg";
+
+component ProfileReport {
+    // Only install debug metadata after the executable has passed verification.
+    function open(r:Run,map:string,lines:bool):void {
+        if(map!="-"){this.load(r.p,map);}
+        Profiler.open(r,lines);
+    }
+    function load(p:Program,file:string,debug:bool=false):void {
+        let data=Read.image(Read.fromBuffer(IO.load(file,4194304)));
+        let w:Words={data:data,at:0,version:4};
+        for(f of p.methods){
+            let count=Word.index(w);
+            f.lines=[];
+            for(i in 0..count){
+                let pc=Word.index(w);let line=Word.index(w);
+                if(pc>f.code.length || line==0){throw "invalid profile location";}
+                f.lines.push(pc);f.lines.push(line);
+            }
+            if(debug){
+                f.bindings=[];f.slots=[];
+                for(slot in 0..f.locals.length){
+                    f.bindings.push(Word.units(w));f.slots.push(slot);
+                }
+            }
+        }
+        if(w.at!=data.length){throw "unexpected profile metadata";}
+    }
+    function metrics(w:Writer,r:Run,rows:Metric[],methods:bool):void {
+        Out.byte(w,91);let n=0;
+        for(v of rows){
+            if(v.hits==0 && v.selfNs==0 && v.bytes==0){continue;}
+            Out.comma(w,n++);
+            Out.raw(w,"{\"id\":");Out.number(w,v.id);
+            Report.number(w,"line",v.line);
+            if(methods){
+                Out.raw(w,",\"name\":");Out.text(w,r.p.methods[v.id].name);
+                Report.number(w,"calls",v.hits);
+                Report.number(w,"inclusive_ns",v.totalNs);
+            }else{Report.number(w,"visits",v.hits);}
+            Report.number(w,"self_ns",v.selfNs);
+            Report.number(w,"arena_bytes",v.bytes);
+            Out.byte(w,125);
+        }
+        Out.byte(w,93);
+    }
+    function stacks(w:Writer,t:Paths):void {
+        Report.number(w,"omitted_calls",t.dropped);
+        Out.raw(w,",\"stacks\":[");
+        for(i in 1..t.count){
+            Out.comma(w,i-1);
+            Out.raw(w,"{\"id\":");Out.number(w,t.method[i]);
+            Report.number(w,"parent",t.parent[i]-1);
+            Report.number(w,"calls",t.hits[i]);
+            Report.number(w,"self_ns",t.ns[i]);
+            Out.byte(w,125);
+        }
+        Out.byte(w,93);
+    }
+    function failure(w:Writer,r:Run):void {
+        Out.raw(w,",\"error\":");Out.text(w,Text.failure(r));
+        Out.raw(w,",\"site\":");Report.site(w,r);
+        if(bridgeU32Lt(r.faultId,r.p.methods.length)){
+            let f=r.p.methods[r.faultId];
+            Report.number(w,"error_line",Ownership.line(f,r.faultPc));
+        }
+    }
+    function write(rt:Session,id:int):void {
+        let r=rt.r;let p=Profiler.get(r);
+        let w=Out.make(16777216);
+        Out.raw(w,"{\"schema\":\"pengu-profile-v1\",\"tier\":");Out.text(w,rt.tier);
+        Out.raw(w,",\"entry\":");Out.text(w,r.p.methods[id].name);
+        Report.number(w,"runs",rt.hits[id]);
+        Report.number(w,"max_depth",p.peak);
+        Report.number(w,"compile_ns",rt.counters.compileNs);
+        Report.number(w,"worker_items",rt.counters.workers[4]+rt.counters.workers[5]);
+        let duration:long=0;let bytes:long=0;
+        for(v of p.methods){duration+=v.selfNs;bytes+=v.bytes;}
+        Report.number(w,"duration_ns",duration);
+        Report.number(w,"arena_bytes",bytes);
+        Out.raw(w,",\"functions\":");this.metrics(w,r,p.methods,true);
+        Out.raw(w,",\"lines\":");this.metrics(w,r,p.sites,false);
+        this.stacks(w,p.paths);
+        if(r.status!=0){this.failure(w,r);}
+        Out.byte(w,125);Out.line(w,2);
+    }
+}
+export {ProfileReport}

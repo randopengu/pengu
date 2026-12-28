@@ -1,0 +1,58 @@
+import {JSON,Json} from "../sys/json.pg";
+import {Parse} from "../sys/parse.pg";
+import {Program,Model,Func} from "./model.pg";
+import {Fields} from "./json_types.pg";
+import {JsonProgram} from "./json_program.pg";
+import {JsonValues} from "./json_values.pg";
+
+component JsonImage {
+    function expose(p:Program,row:Json):void {
+        if(row.kind!=7 || row.items.length!=2){throw "invalid image entry";}
+        let id=Fields.natural(row.items[1]);
+        if(!bridgeU32Lt(id,p.methods.length)){throw "invalid image entry";}
+        let f=p.methods[id];f.alias=Model.alias(f.name);
+        Model.expose(p,id,JSON.check(row.items[0],4).text);f.visibility=1;
+    }
+    function owner(p:Program,name:string):Func {
+        for(f of p.methods){if(f.name==name && f.visibility!=0){return f;}}
+        throw "unknown default argument owner";
+    }
+    function defaults(p:Program,j:Json):void {
+        if(j.kind!=8 || j.keys.length>p.methods.length){throw "invalid image defaults";}
+        for(index in 0..j.keys.length){
+            let f=this.owner(p,j.keys[index]);let args=j.items[index];
+            if(args.kind!=7 || f.params!=args.items.length){throw "invalid image defaults";}
+            for(i in 0..f.params){
+                let v=args.items[i];
+                this.argument(p,f,i,v);
+            }
+        }
+    }
+    function argument(p:Program,f:Func,i:int,v:Json):void {
+        if(v.kind!=0){f.defaults.push(JsonValues.read(p,f.locals[i],v));}
+        else if(f.defaults.length!=0){throw "non-trailing default argument";}
+    }
+    function contracts(p:Program,j:Json):void {
+        if(j.kind!=8 || j.keys.length>p.methods.length){throw "invalid image contracts";}
+        for(i in 0..j.keys.length){
+            let id=Parse.i32(j.keys[i]);
+            if(!bridgeU32Lt(id,p.methods.length)){throw "invalid contract owner";}
+            let f=p.methods[id];let item=j.items[i];
+            Fields.check(item,["line","input","output","names"]);
+            f.line=Fields.index(item,"line");f.pre=Fields.index(item,"input");f.post=Fields.index(item,"output");
+            if(f.pre>256 || f.post>256){throw "contract count limit";}
+            for(name of Fields.list(item,"names",16,true)){f.names.push(JSON.check(name,4).text);}
+        }
+    }
+    function read(j:Json):Program {
+        Fields.check(j,["ownership","format","program","entries","defaults","contracts"]);
+        if(JSON.key(j,"format")!="pengu.image/1"){throw "unsupported Pengu image version";}
+        let p=JsonProgram.read(JSON.at(j,"program"));
+        p.strict=JSON.boolKey(j,"ownership");
+        for(row of Fields.list(j,"entries",p.methods.length,true)){this.expose(p,row);}
+        this.defaults(p,JSON.at(j,"defaults"));
+        if(JSON.index(j,"contracts")>=0){this.contracts(p,JSON.at(j,"contracts"));}
+        return p;
+    }
+}
+export {JsonImage}

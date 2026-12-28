@@ -1,0 +1,36 @@
+import {Media} from "pengu:media";
+import {BufferGeometry} from "../geometries/buffer-geometry.pg";
+
+// Both WebGL2 and desktop GL implement Pengu's typed media interface.
+// Upload a packed sequence of vec3 fields once, then draw as many spans as needed.
+component WebGLRenderer {
+    function upload(offset:int,vertices:int,attributes:int):void {
+        if(offset<0 || vertices<=0 || attributes<1 || attributes>8){throw "Invalid vertex stream";}
+        let strideBytes=12*attributes;
+        if(vertices>(Media.resourceSize()-offset)/strideBytes){throw "Truncated vertex stream";}
+        Media.vertexBuffer(offset,vertices*strideBytes);
+        for(let i=0;i<attributes;i=i+1){
+            Media.attribute(i,3,strideBytes,i*12);
+        }
+    }
+    function beginPass(unit:int,w:int,h:int,program:int):void {
+        Media.renderTo(unit,w,h);
+        Media.viewport(0,0,w,h);
+        Media.blend(0);
+        Media.depthTest(0);
+        Media.clear(2);
+        Media.useProgram(program);
+    }
+    function presentPass(x:int,y:int,w:int,h:int,program:int):void {
+        Media.depthTest(0);
+        Media.resolveTarget();
+        Media.viewport(x,y,w,h);
+        Media.clear(1);
+        Media.useProgram(program);
+    }
+    function draw(first:int,count:int,total:int):void {
+        if(!BufferGeometry.valid(first,count,total)){throw "Invalid triangle span";}
+        Media.triangles(first,count);
+    }
+}
+export {WebGLRenderer}

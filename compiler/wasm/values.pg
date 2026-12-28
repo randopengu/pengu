@@ -1,0 +1,71 @@
+import {Context} from "../context.pg";
+import {ModelTable} from "../model.pg";
+import {W, Bytes} from "./bytes.pg";
+import {Numbers} from "./numbers.pg";
+import {Aggregate} from "./aggregate.pg";
+
+component ValuesWasm {
+    function pack(w:W,ty:int,tag:int):void {
+        let tmp=Bytes.temp(w,ty);
+        Bytes.set(w,tmp);
+        Bytes.val(w,16);Bytes.sys(w,8);Bytes.arg(w,34,w.local);
+        Bytes.val(w,tag);Bytes.transfer(w,1,true,0);
+        Bytes.get(w,w.local);Bytes.get(w,tmp);Bytes.transfer(w,ty,true,8);
+        Bytes.get(w,w.local);
+    }
+    function variant(w:W,op:int,ty:int,tag:int):void {
+        if(op==36){Bytes.val(w,tag);return;}
+        let member=w.c.ext.sums[ty-30000][tag];
+        if(op==37){this.pack(w,member,tag);return;}
+        if(op==39){Bytes.arg(w,34,w.local);}
+        Bytes.transfer(w,1,false,0);
+        Bytes.val(w,tag);w.out.push(70);
+        if(op==38){return;}
+        w.out.push(69);Bytes.arg(w,4,64);w.out.push(0);w.out.push(11);
+        Bytes.get(w,w.local);
+        Bytes.transfer(w,member,false,8);
+    }
+    function aggregate(w:W,p:int,ty:int):int {
+        let count=w.c.code[p+1];
+        let next=p+2;
+        let i=0;
+        let record=w.c.code[p]==3;
+        while(i<count){
+            let t=ty-1000;
+            if(record){
+                next=next+1+w.c.code[next];
+                t=w.c.shapes[ty-100].fields[i].ty;
+            }
+            next=this.initial(w,next,t);
+            i=i+1;
+        }
+        Aggregate.literal(w,ty,count,record);
+        return next;
+    }
+    function initial(w:W,p:int,ty:int):int {
+        let code=w.c.code;
+        let tag=code[p];
+        if(tag==0){
+            if(ty==4){Numbers.text(w,p+2);}
+            else{Numbers.literal(w,ty,p+2);}
+            return p+3+code[p+2];
+        }
+        if(tag==1){Bytes.val(w,code[p+1]);return p+2;}
+        if(ModelTable.unionType(ty)){
+            let index=code[p+3];
+            let member=w.c.ext.sums[ty-30000][index];
+            let next=this.initial(w,p+4,member);
+            this.pack(w,member,index);
+            return next;
+        }
+        return this.aggregate(w,p,ty);
+    }
+    function temporaries(w:W):void {
+        w.out.push(4);w.out.push(127);
+        w.out.push(1);w.out.push(126);
+        w.out.push(1);w.out.push(124);
+        w.out.push(1);w.out.push(127);
+        w.out.push(1);w.out.push(125);
+    }
+}
+export {ValuesWasm}

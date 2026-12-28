@@ -1,0 +1,89 @@
+import {Guards} from "./guards.pg";
+import {C, Context} from "./context.pg";
+import {ModelTable} from "./model.pg";
+import {Write} from "./write.pg";
+
+import {Boxing} from "./boxing.pg";
+component Unions {
+    function member(types:int[],ty:int):int {
+        let i=0;
+        while(i<types.length){if(types[i]==ty){return i;}i=i+1;}
+        return -1;
+    }
+    function index(c:C,ty:int,t:int):int {
+        if(!ModelTable.unionType(ty)){Context.fail(c,340);}
+        let index=this.member(c.ext.sums[ty-30000],t);
+        if(index<0){Context.mismatch(c,340,ty,t);}
+        return index;
+    }
+    function same(a:int[],b:int[]):bool {
+        if(a.length!=b.length){return false;}
+        let i=0;
+        while(i<a.length){if(a[i]!=b[i]){return false;}i=i+1;}
+        return true;
+    }
+    function intern(c:C,types:int[]):int {
+        if(types.length<2){Context.fail(c,340);}
+        let sums=c.ext.sums;
+        let base=30000;
+        if(types[types.length-1]>=50000){sums=c.ext.patterns;base=55000;}
+        let i=0;
+        while(i<sums.length){
+            if(this.same(sums[i],types)){return base+i;}
+            i=i+1;
+        }
+        if(i>=1000){Context.fail(c,340);}
+        sums.push(types);
+        return base+i;
+    }
+    function add(c:C,types:int[],ty:int):void {
+        if(ModelTable.unionType(ty)){
+            let items=c.ext.sums[ty-30000];
+            let j=0;
+            while(j<items.length){this.add(c,types,items[j]);j=j+1;}
+            return;
+        }
+        if(this.member(types,ty)>=0){return;}
+        if(types.length>=8 || ty==3){Context.fail(c,340);}
+        let i=types.length;
+        types.push(ty);
+        while(i>0 && types[i-1]>ty){types[i]=types[i-1];i=i-1;}
+        types[i]=ty;
+    }
+    function convert(c:C,t:int,to:int,op:int):void {
+        let index=this.index(c,t,to);
+        if(op==38){Guards.test(c,t,index);}
+        else{Write.two(c,op,t,index);}
+    }
+    function read(c:C,slot:int):int {
+        Write.one(c,3,slot);
+        let ty=Boxing.read(c,c.types[slot]);
+        let narrow=c.ext.narrowed[slot];
+        if(narrow!=0 && Context.peek(c)!=61 && Context.peek(c)!=301 && Context.peek(c)!=306){
+            this.convert(c,ty,narrow,39);
+            return narrow;
+        }
+        return ty;
+    }
+
+    function nonNull(c:C,ty:int):int {
+        let idx=this.index(c,ty,7);
+        let types=c.ext.sums[ty-30000];
+        if(types.length!=2){Context.fail(c,340);}
+        return types[1-idx];
+    }
+    function compareNull(c:C,ty:int,k:int):int {
+        if(c.last>=0 && c.code[c.last]==36 && c.code[c.last+1]==7){
+            c.used=c.last;c.pc=c.pc-1;c.last=c.ext.nullSource;
+        }else{Write.op(c,20);}
+        this.convert(c,ty,7,38);
+        if(k==8509){
+            let guard=Guards.current(c);
+            Write.two(c,16,33,2);
+            Guards.remember(c,-guard);
+        }
+        else if(k!=15677){Context.fail(c,163);}
+        return 2;
+    }
+}
+export {Unions}

@@ -1,0 +1,41 @@
+import {Reflection,Shape,Column} from "packages/layout";
+import {Json,Fs,System} from "packages/node";
+import {Invoke} from "../invoke.pg";
+import {Diagnostics} from "../errors.pg";
+import {Tools} from "../../integration/common.pg";
+
+// Field offsets and strides are expressed in signed 32-bit words.
+component Schema {
+    function parse(path:string):Shape[] {
+        System.require(Fs.size(path)<=131072,"layout module exceeds 128 KiB");
+        let src=Tools.units(Tools.lines(path));
+        let words=Invoke.unary(Tools.compiler(),"schema",src);
+        Diagnostics.check(words,[path],src,[src.length]);
+        return Reflection.read(words);
+    }
+    function find(types:Shape[],name:string):int {
+        for(i in 0..types.length){if(Reflection.same(types[i].name,name)){return i;}}
+        throw "Unknown layout "+name;
+    }
+    function read(types:Shape[],kind:int,data:int[],at:int):int {
+        if(kind<0){return Json.integer(data[at]);}
+        return this.unpack(types,kind,data,at);
+    }
+    function unpack(types:Shape[],kind:int,data:int[],base:int=0):int {
+        let shape=types[kind];
+        if(base<0 || base>data.length-shape.size){throw "truncated record";}
+        let result=Json.object();
+        for(field of shape.fields){
+            let name=StringUtils.fromUnits(field.name);
+            let at=base+field.pos;
+            if(field.count==0){Json.put(result,name,this.read(types,field.kind,data,at));}
+            else{
+                let items=Json.array();
+                for(i in 0..field.count){Json.push(items,this.read(types,field.kind,data,at+i*field.stride));}
+                Json.put(result,name,items);
+            }
+        }
+        return result;
+    }
+}
+export {Schema}

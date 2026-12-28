@@ -1,0 +1,69 @@
+import {Arena} from "../sys/memory.pg";
+import {Check} from "./check.pg";
+import {Source} from "./source.pg";
+import {Runtime} from "../vm/runtime.pg";
+import {Reload} from "../vm/reload.pg";
+
+component MergedTests {
+    function defaults():void {
+        let p=Source.compile("component P{\n  function score(x:int?=null, y:int|string=20):int{\n   if(y is int){"+
+            "return (x ?? 22)+y;}\n   return 0;\n  }\n  function run():int{return this.score();}\n }");
+        Source.sequence(p,["run","score","score","score"],["42","42","42","42"],
+            ["[]","[]","[20,22]","[null,20]"]);
+        Source.run("component Box{@instance state{v:int?=null;}\n  constructor(x:int?=null){this.v=x;}\n"+
+            "  function get():int{return this.v ?? 20;}\n }\n component Child extends Box{constructor(){"+
+            "super();}}\n component P{\n  function value<T>(fallback:T,x:T?=null):T{return x ?? fallback;}\n"+
+            "  function run():int{let c=Child();return c.get()+this.value<int>(22);}\n }","42","run");
+    }
+    function switches():void {
+        let p=Source.compile("component P{\n  state{hits:int=0;}\n  function key(x:int|string|null):int|string|null{"+
+            "this.hits=this.hits+1;return x;}\n  function run(x:int|string|null):int{\n   let n:int=0;\n"+
+            "   switch(this.key(x)){\n    case null:{n=42;}\n    case \"a\":{n=41;}\n    case 7:{n=40;}\n"+
+            "    default:{n=39;}\n   }\n   return n;\n  }\n  function now():int{return this.hits;}\n }");
+        Source.sequence(p,["run","now","run","now","run","now","run","now"],
+            ["42","1","41","2","40","3","39","4"],
+            ["[null]","[]","[\"a\"]","[]","[7]","[]","[8]","[]"]);
+    }
+    function narrowing():void {
+        Source.reject("component P{function run(x:int|string):int{let y:int|string=x;\n     if(y is int){switch(0){"+
+            "case 0:{y=\"bad\";}}return y+1;}return 0;}}");
+        Source.reject("component P{function run(x:int|string):int{let y:int|string=x;\n     if(y is int){let i:int=0;"+
+            "while(i<2){switch(i){case 0:{y=\"bad\";}}i=i+1;}return y+1;}return 0;}}");
+        Source.run("component P{function run(x:int|string):int{\n  let y:int|string=x;\n  if(y is int){switch(0){"+
+            "case 0:{y=\"good\";}}if(y is string){return y.length+38;}}\n  return 0;}}","42","run","[2]");
+    }
+    function reload():void {
+        let p=Source.compile("component P{function f(x:int?=null):int{return x ?? 40;}function run():int{return this.f()+2;}"+
+            "function other():int{return 7;}}");
+        let s=Runtime.open(p,2,1,0,2);
+        try{
+            Check.value(s,"run","42");Check.value(s,"f","40");Check.call(s,"other");
+            let next=Reload.replace(s,Source.compile("component P{function f(x:int?=41):int{return x ?? 40;}function run():int{return this.f()+2;}"+
+            "function other():int{return 7;}}"));
+            try{
+                Check.number(next.counters.invalidated,1,"sum default caller");
+                Check.number(next.counters.reused,2,"unchanged bodies");
+                Check.value(next,"run","43");Check.value(next,"f","41");
+                Source.reject("component P{function f(x:int?=\"bad\"):int{return x ?? 40;}function run():int{return this.f()+2;}"+
+            "function other():int{return 7;}}");
+                Check.value(next,"run","43");
+            }finally{Runtime.close(next);}
+        }finally{Runtime.close(s);}
+    }
+    function loops():void {
+        Check.boundaries(Source.compile("component P{\n state{n:int=0;}\n function amount(x:int?=null):int{return x ?? 2;}\n"+
+            " function run(k:int):int{\n  let i:int=0;\n  while(i<k){\n   let v:int|string|null=null;\n"+
+            "   if(i%2==0){v=i;}else{v=\"add\";}\n   switch(v){\n    case \"add\":{try{this.n=this.n+this.amount();"+
+            "}finally{this.n=this.n+1;}}\n    default:{if(v is int){this.n=this.n+v;}}\n   }\n   i=i+1;\n  }\n"+
+            "  return this.n;\n }\n function now():int{return this.n;}\n }"),"run","[4]",360,true,"now");
+    }
+    function run():void {
+        let mark=Arena.mark();
+        this.defaults();Arena.release(mark);
+        this.switches();Arena.release(mark);
+        this.narrowing();Arena.release(mark);
+        this.reload();Arena.release(mark);
+        this.loops();Arena.release(mark);
+    }
+}
+export {MergedTests}

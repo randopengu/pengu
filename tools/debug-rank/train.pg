@@ -1,0 +1,23 @@
+import {IO,System,Json,Fs,Process,Path} from "packages/node";
+import {Fit,Sample} from "./native/learn.pg";
+import {Corpus} from "./corpus.pg";
+import {Programs} from "./native/programs.pg";
+import {Weights} from "./weights.pg";
+
+component Trainer {
+    function main():void {
+        let args=Process.args();
+        System.require(args.length>=2,"train.pg <training directory> <new weights.bin> [variants]");
+        let path=args[1];
+        System.require(!Fs.file(path),"Output already exists");
+        let count=args.length>2?Json.number(Json.parse(args[2])):18;
+        let data=Corpus.read(args[0],Programs.train(),count);
+        let samples:Sample[]=[];
+        for(e of data){let item:Sample={gold:e.gold,rows:e.rows};samples.push(item);}
+        let temp=Fs.temp(Path.parent(path))+"/weights";
+        Fs.binary(temp,Weights.pack(Fit.train(samples)));
+        System.require(Fs.link(temp,path),"Could not create weights file");
+        IO.print("Trained on "+data.length+" traces. Wrote "+Fs.size(path)+" bytes   SHA-256 "+Fs.hash(path));
+    }
+}
+export {Trainer}

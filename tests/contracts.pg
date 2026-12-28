@@ -1,0 +1,85 @@
+import {Json,Fs,IO,Path,System} from "packages/node";
+import {Check} from "./check.pg";
+import {Prover} from "../proof/driver.pg";
+
+component Contracts {
+    function replay(dir:string):int {
+        let n=0;
+        for(name of Fs.list(dir)){
+            let folder=dir+"/"+name;
+            if(!Fs.directory(folder)){continue;}
+            let saved=Json.parse(Fs.utf8(folder+"/queries.json"));
+            for(q of Json.values(saved)){
+                let p=Check.command(folder,Prover.binary(),[Json.str(q,"query")],0,5000);
+                Check.equal(Check.trim(p.stdout),Json.str(q,"expected"),Json.str(q,"purpose"));n++;
+            }
+        }
+        return n;
+    }
+    function proof(work:string,safe:string,bad:string):void {
+        let dir=work+"/smt";
+        let good=Check.report(work,["prove",safe,"--smt-out",dir]);
+        let functions=Json.values(Json.get(good,"functions"));
+        Check.expect(Json.yes(good,"ok") && functions.length==4,"four safe contracts");
+        let queries=0;
+        for(item of functions){
+            Check.equal(Json.str(item,"status"),"PROVED",Json.str(item,"function"));
+            queries+=Json.num(item,"queries");
+        }
+        Check.expect(this.replay(dir)==queries,"replay every SMT query");
+        let img=work+"/out.pgi";
+        Check.run(work,["build",safe,"--prove","-o",img]);
+        Check.equal(Fs.hash(img),Json.str(good,"image_sha256"),"checked file");
+        Check.equal(Check.run(work,["run",img,"--args","[2]"]),"3","image");
+        Check.call(work,["run",img,"--prove","--args","[2]"],1);
+        Check.equal(Check.run(work,["run",safe,"--prove","--args","[1]"]),"2","checked source");
+        Check.call(work,["run",safe,"--prove","--args","[-1]"],1);
+        let denied=Check.call(work,["run",bad,"--prove","--args","[1]"],2);
+        Check.equal(denied.stdout,"","failed proof must block execution");
+        Check.call(work,["build",bad,"--prove","-o",work+"/bad.pgi"],2);
+        Check.expect(!Fs.file(work+"/bad.pgi"),"failed proof must block publication");
+        Check.call(work,["check",bad,"--prove"],2);
+        Check.call(work,["check",Check.example("hello.pg"),"--prove"],2);
+        IO.print("Replayed "+queries+" SMT-LIB obligations and reachability queries.");
+    }
+    function failed(work:string,file:string,name:string):int {
+        let report=Json.parse(Check.call(work,["prove",file,name],2).stdout);
+        return Json.item(Json.get(report,"functions"),0);
+    }
+    function refuted(work:string,file:string,name:string,result:int):void {
+        Check.equal(Json.str(result,"status"),"REFUTED",name);
+        let args=Json.dump(Json.get(Json.get(result,"counterexample"),"args"));
+        for(tier of Check.tiers()){
+            let p=Check.call(work,["run",file,name,tier,"--args",args],1);
+            Check.expect(StringUtils.contains(p.stderr,"PGR5002"),name+" "+tier+" "+args);
+        }
+    }
+    function edges(work:string,bad:string):void {
+        let file=Check.file("tests/cases/proof.pg");
+        let results=Json.parse(Check.call(work,["prove",file,"--unroll","5"],2).stdout);
+        let functions=Json.object();
+        for(f of Json.values(Json.get(results,"functions"))){
+            let parts=StringUtils.split(Json.str(f,"function"),".");
+            Json.put(functions,parts[parts.length-1],f);
+        }
+        let proved=["clamp","remainder","sign","bits","need","invert","bounded"];
+        for(name of proved){Check.equal(Json.str(Json.get(functions,name),"status"),"PROVED",name);}
+        Check.equal(Json.str(Json.get(functions,"impossible"),"status"),"VACUOUS","impossible");
+        let unknown=["identity","live"];
+        for(name of unknown){Check.equal(Json.str(Json.get(functions,name),"status"),"INCONCLUSIVE",name);}
+        Check.equal(Json.str(this.failed(work,file,"unchecked"),"status"),"NO_CONTRACT","unchecked");
+        Check.call(work,["prove",file,"bounded","--unroll","1"],2);
+        let counter=Json.get(Json.get(functions,"magnitude"),"counterexample");
+        Check.equal(Json.dump(Json.get(counter,"args")),"[\"-9223372036854775808\"]","wide witness");
+        let names=["magnitude","caller","pick","badQuotient","zero"];
+        for(name of names){this.refuted(work,file,name,Json.get(functions,name));}
+        this.refuted(work,bad,"main",this.failed(work,bad,"main"));
+        IO.print("Checked "+Json.keys(functions).length+" functions, including six counterexamples on VM and LLVM.");
+    }
+    function main():void {
+        let work=Check.temp();let bad=Check.example("contracts/overflow.pg");
+        this.proof(work,Check.example("contracts/safe.pg"),bad);
+        this.edges(work,bad);
+    }
+}
+export {Contracts}

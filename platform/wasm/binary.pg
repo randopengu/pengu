@@ -1,0 +1,194 @@
+import {Memory,Allocator,Arena} from "../../native/sys/memory.pg";
+import {Buffer} from "../../native/sys/io.pg";
+import {Read,Cursor} from "../../native/sys/read.pg";
+import {Out,Writer} from "../../native/sys/writer.pg";
+import {Utf} from "../../native/sys/utf8.pg";
+
+// Keep an immutable view of the original code for kernel extraction.
+// Section lengths are checked before touching any untrusted bytes.
+struct Image {
+    source:Buffer,meta:Buffer,segments:Buffer,exports:Buffer,code:Buffer,
+    importedFunctions:int,hasMemory:bool,hasTable:bool
+}
+
+component Wire {
+    function buffer(p:long,n:int):Buffer {let b:Buffer={data:p,n:n};return b;}
+    function view(o:Writer):Buffer {return this.buffer(o.data,o.n);}
+    function take(c:Cursor):int {
+        if(c.i>=c.n){throw "truncated WASM";}
+        return Memory.get8(c.p+c.i++);
+    }
+    function uint(c:Cursor):int {
+        let x=0;
+        for(i in 0..5){
+            let b=this.take(c);
+            if(i==4 && b>15){throw "invalid WASM integer";}
+            x=x|((b&127)<<(7*i));
+            if(b<128){return x;}
+        }
+        throw "invalid WASM integer";
+    }
+    function count(c:Cursor):int {
+        let n=this.uint(c);
+        if(n<0 || n>c.n-c.i){throw "invalid WASM length";}
+        return n;
+    }
+    function payload(c:Cursor):Buffer {
+        let n=this.count(c);let p=c.p+c.i;c.i+=n;return this.buffer(p,n);
+    }
+    function name(c:Cursor):string {
+        let b=this.payload(c);let name=Utf.decode(b.data,b.n);
+        if(!Utf.valid(name)){throw "invalid WASM name";}
+        return name;
+    }
+    // WAMR auto-runs these Emscripten hooks during instantiation. Keep
+    // them callable only by explicit guest name, after installing fuel.
+    // Escape the prefix itself so the name mapping is one-to-one.
+    function escapeExport(name:string):bool {
+        return name=="__post_instantiate" || name=="__wasm_call_ctors" ||
+            name=="__pengu_host_timer_table" || (name.length>0 && name[0]==64);
+    }
+    function finish(c:Cursor):void {
+        if(c.i!=c.n){throw "unexpected bytes in WASM section";}
+    }
+    function leb(out:Writer,value:int):void {
+        let x=value;
+        if(x<0){throw "negative length";}
+        while(x>=128){Out.byte(out,(x&127)|128);x=x>>7;}
+        Out.byte(out,x);
+    }
+    function chunk(out:Writer,p:long,n:int):void {
+        Out.room(out,n);
+        if(n>0){Allocator.memcpy(out.data+out.n,p,n);}
+        out.n+=n;
+    }
+    function span(out:Writer,b:Buffer):void {
+        this.leb(out,b.n);this.chunk(out,b.data,b.n);
+    }
+    function section(out:Writer,id:int,body:Writer):void {
+        Out.byte(out,id);this.span(out,this.view(body));
+    }
+    function start():Writer {
+        let out=Out.make(16777216);
+        Memory.put32(out.data,1836278016);Memory.put32(out.data+4,1);out.n=8;
+        return out;
+    }
+    function bytes(o:Writer,values:int[]):void {for(v of values){Out.byte(o,v);}}
+}
+
+component Binary {
+    function cursor(buf:Buffer):Cursor {
+        if(buf.n>8388608){throw "module exceeds 8 MiB limit";}
+        if(buf.n<8 || Memory.get32(buf.data)!=1836278016 || Memory.get32(buf.data+4)!=1){
+            throw "invalid WASM header";
+        }
+        let c=Read.fromBuffer(buf);c.i=8;return c;
+    }
+    function custom(image:Image,body:Buffer):void {
+        let c=Read.fromBuffer(body);
+        if(Wire.name(c)!="pengu.host.v1"){return;}
+        if(image.meta.data!=0){throw "duplicate Pengu ABI manifest";}
+        if(c.n-c.i>4194304){throw "manifest too large";}
+        image.meta=Wire.buffer(c.p+c.i,c.n-c.i);
+    }
+    function scan(buf:Buffer):Image {
+        let none=Wire.buffer(0,0);
+        let img:Image={source:buf,meta:none,segments:none,exports:none,code:none,
+            importedFunctions:0,hasMemory:false,hasTable:false};
+        let c=this.cursor(buf);
+        while(c.i<c.n){
+            let id=Wire.take(c);let body=Wire.payload(c);
+            if(id==8){throw "ABI v1 requires explicit lifecycle, not a WASM start section";}
+            if(id==0){this.custom(img,body);}
+            if(id==11){img.segments=body;}
+            if(id==7){img.exports=body;}
+            if(id==10){img.code=body;}
+        }
+        return img;
+    }
+    function checkLimits(flag:int,lo:int,hi:int,isMem:bool):void {
+        if(lo<0 || (flag==1 && bridgeU32Lt(hi,lo))){throw "invalid WASM limits";}
+        if(isMem && flag==1 && (hi<0 || hi>65536)){throw "invalid WASM memory maximum";}
+    }
+    function pageCap(isMem:bool,legacy:bool):int {return isMem?1024:(legacy?256:4096);}
+    function limits(c:Cursor,out:Writer,isMem:bool,minimum:int,legacy:bool):void {
+        let flag=Wire.uint(c);
+        if(flag!=0 && flag!=1){throw "ABI v1 requires unshared wasm32 memory and tables";}
+        let lo=Wire.uint(c);let hi=flag==1?Wire.uint(c):-1;
+        this.checkLimits(flag,lo,hi,isMem);
+        let cap=this.pageCap(isMem,legacy);
+
+        if(hi<0 || hi>cap){hi=cap;}
+        if(lo<minimum){lo=minimum;}
+        if(lo>hi){throw "WASM memory or table grow exceeds limit";}
+        Out.byte(out,1);Wire.leb(out,lo);Wire.leb(out,hi);
+    }
+    function table(c:Cursor,out:Writer,img:Image,legacy:bool):void {
+        if(img.hasTable || Wire.take(c)!=112){throw "ABI requires one funcref table at most";}
+        img.hasTable=true;
+        Out.byte(out,112);this.limits(c,out,false,legacy?256:0,legacy);
+    }
+    function entry(c:Cursor,out:Writer,img:Image,pages:int,legacy:bool):void {
+        let start=c.i;
+        let mod=Wire.name(c);let name=Wire.name(c);let kind=Wire.take(c);
+        Wire.chunk(out,c.p+start,c.i-start);
+        if(kind==0){Wire.leb(out,Wire.uint(c));img.importedFunctions++;return;}
+        if(kind==1 && mod=="env" && name=="table"){this.table(c,out,img,legacy);return;}
+        if(kind==2 && mod=="env" && name=="memory" && !img.hasMemory){
+            this.limits(c,out,true,pages,legacy);img.hasMemory=true;return;
+        }
+        throw "unsupported import "+mod+"."+name;
+    }
+    function imports(img:Image,section:Buffer,pages:int,legacy:bool):Writer {
+        let c=Read.fromBuffer(section);let out=Out.make(16777216);
+        let n=Wire.count(c);Wire.leb(out,n);
+        for(i in 0..n){this.entry(c,out,img,pages,legacy);}
+        Wire.finish(c);return out;
+    }
+    function tables(img:Image,section:Buffer):Writer {
+        let c=Read.fromBuffer(section);let out=Out.make(64);
+        let n=Wire.count(c);Wire.leb(out,n);
+        for(i in 0..n){this.table(c,out,img,false);}
+        Wire.finish(c);return out;
+    }
+    function exportName(c:Cursor,out:Writer):void {
+        let mark=Arena.mark();
+        let raw=Wire.payload(c);let data=raw.data;let n=raw.n;
+        let name=Utf.decode(data,n);
+        if(!Utf.valid(name)){throw "invalid WASM export name";}
+        let escape=Wire.escapeExport(name);
+        Arena.release(mark);
+        Wire.leb(out,n+(escape?1:0));
+        if(escape){Out.byte(out,64);}
+        Wire.chunk(out,data,n);
+    }
+    function exports(body:Buffer,timers:bool):Writer {
+        let c=Read.fromBuffer(body);let count=Wire.count(c);let out=Out.make(16777216);
+        Wire.leb(out,count+(timers?1:0));
+        for(i in 0..count){
+            this.exportName(c,out);Out.byte(out,Wire.take(c));Wire.leb(out,Wire.uint(c));
+        }
+        Wire.finish(c);
+        // Expose the imported funcref table privately for legacy timer callbacks.
+        if(timers){
+            let name="__pengu_host_timer_table";
+            Wire.leb(out,name.length);Out.raw(out,name);Out.byte(out,1);Out.byte(out,0);
+        }
+        return out;
+    }
+    // Materialize the host's import limits in the module passed to WAMR.
+    // The initial page count includes static literals before data segments.
+    function prepare(img:Image,pages:int,legacy:bool):Buffer {
+        let c=this.cursor(img.source);let out=Wire.start();
+        while(c.i<c.n){
+            let id=Wire.take(c);let body=Wire.payload(c);
+            if(id==2){Wire.section(out,id,this.imports(img,body,pages,legacy));continue;}
+            if(id==4){Wire.section(out,id,this.tables(img,body));continue;}
+            if(id==7){Wire.section(out,id,this.exports(body,legacy && img.hasTable));continue;}
+            if(id!=0){Out.byte(out,id);Wire.span(out,body);}
+        }
+        if(!legacy && !img.hasMemory){throw "ABI v1 requires env.memory";}
+        return Wire.view(out);
+    }
+}
+export {Binary,Image,Wire}

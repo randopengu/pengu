@@ -1,0 +1,22 @@
+#!/bin/sh
+set -eu
+# Native applications can start directly, even without a Node installation.
+file=$0
+while [ -L "$file" ]; do
+    link=$(readlink "$file")
+    case "$link" in
+      /*) file=$link ;;
+      *) file=$(dirname "$file")/$link ;;
+    esac
+done
+root=$(CDPATH='' cd -P "$(dirname "$file")/.." && pwd)
+node=${PENGU_NODE:-"$root/bin/node"}
+if [ -z "${PENGU_NODE:-}" ] && [ ! -x "$node" ]; then node=node; fi
+case "${1:-}" in
+    demo|play)
+        if [ -x "$root/demos/dist/pengu-play" ]; then
+            shift
+            exec "$root/demos/dist/pengu-play" "$root" "$node" "$@"
+        fi ;;
+esac
+exec "$node" "$root/tools/portable.mjs" --installed "$@"

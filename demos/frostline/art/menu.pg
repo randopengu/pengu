@@ -1,0 +1,60 @@
+import {Atlas,theme} from "./atlas.pg";
+import {Ink,rgba} from "packages/p3d/text/ink.pg";
+import {Raster} from "packages/p3d/text/raster.pg";
+import {Type} from "packages/p3d/text/typeset.pg";
+import {IO} from "packages/node";
+
+component Menu {
+    function logo():void {
+        let c=theme();
+        Atlas.tile(140,1030,196);
+        let end=Type.write("FROST",8,164,172,c.white,2);
+        end=Type.write("LINE",end+6,164,172,c.orange,2);
+        IO.check(end<1024,"Logo overflow");
+        Ink.outline(4,0);
+        Raster.polygon([12,189,94,189,107,180,25,180],c.orange);
+        Atlas.tile(141,600,58);
+        Raster.polygon([2,52,30,4,57,52,44,52,30,27,16,52],c.orange);
+        Raster.polygon([21,52,30,37,39,52],c.white);
+        Type.write("P E N G U",76,38,29,c.white);
+        Ink.rect(247,9,2,41,rgba(116,149,162));
+        Type.write("S E C T O R    /    0 7",277,37,23,c.pale);
+    }
+    function button(id:int,word:string):void {
+        let c=theme();
+        Atlas.tile(id,440,100);
+        Raster.polygon([0,0,440,0,440,74,414,100,0,100],c.orange);
+        Raster.polygon([26,34,47,50,26,66],rgba(15,20,24));
+        Type.write(word,73,61,32,rgba(11,21,27));
+        for(let x=353;x<=387;x=x+17){
+            Raster.polygon([x,74,x+23,26,x+33,26,x+10,74],rgba(191,72,25));
+        }
+    }
+    function caption(id:int,w:int,word:string,sz:int):void {
+        let c=theme();
+        Atlas.label(id,w,52,word,sz,c.pale,0,-1);
+    }
+    function build():void {
+        let c=theme();
+        this.logo();
+        Atlas.label(142,785,58,"Take both power cores. Fight your way to the roof.",29,c.white,1,-1);
+        this.button(143,"START RUN");
+        this.button(144,"RESUME");
+        this.button(145,"RETRY");
+        this.caption(146,410,"ENTER      /      LEFT CLICK",22);
+        Atlas.label(147,760,88,"PAUSED",76,c.white,2,-1);
+        Atlas.label(148,760,88,"SIGNAL LOST",68,c.white,2,-1);
+        Atlas.label(149,760,88,"SECTOR CLEAR",67,c.white,2,-1);
+        Atlas.label(150,740,52,"W A S D    Move       SHIFT    Sprint       SPACE    Jump",23,c.white,0,-1);
+        Atlas.label(151,760,52,"LMB    Fire       1 / 2    Weapons       R    Reload",23,c.white,0,-1);
+        this.caption(152,710,"P    Pause       M    Sound       F    Fullscreen",21);
+        this.caption(153,660,"Q   /   RMB    Switch weapons",22);
+        Atlas.label(154,700,52,"Use cover and keep moving between shots.",28,c.pale,1,-1);
+        Atlas.label(155,700,52,"Both cores recovered. Extraction complete.",27,c.pale,1,-1);
+        Atlas.label(156,740,52,"Left stick    Move       Right side    Aim and fire",22,c.white,0,-1);
+        this.caption(157,440,"TAP TO START",21);
+        Atlas.label(241,440,42,"C    /    Watch intro",22,c.ice,0,-1,1);
+        this.caption(158,650,"R    Restart mission",23);
+    }
+}
+export {Menu}

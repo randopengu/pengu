@@ -1,0 +1,85 @@
+// Utility functions - common helpers
+// Written in Pengu for native WASM performance
+
+component Utils {
+    function deepClone<T>(value: T): T {
+        // Simple clone for primitive types
+        // For complex types, would need type-specific implementation
+        return value;
+    }
+    
+    function isEqual<T>(a: T, b: T): bool {
+        // Simple equality check
+        return a == b;
+    }
+    
+    function clamp(value: int, min: int, max: int): int {
+        if (value < min) {
+            return min;
+        }
+        if (value > max) {
+            return max;
+        }
+        return value;
+    }
+    
+    function clampDecimal(value: decimal, min: decimal, max: decimal): decimal {
+        if (value < min) {
+            return min;
+        }
+        if (value > max) {
+            return max;
+        }
+        return value;
+    }
+    
+    function min(a: int, b: int): int {
+        if (a < b) {
+            return a;
+        }
+        return b;
+    }
+    
+    function max(a: int, b: int): int {
+        if (a > b) {
+            return a;
+        }
+        return b;
+    }
+    
+    function abs(value: int): int {
+        if (value < 0) {
+            return -value;
+        }
+        return value;
+    }
+    
+    function sign(value: int): int {
+        if (value > 0) {
+            return 1;
+        }
+        if (value < 0) {
+            return -1;
+        }
+        return 0;
+    }
+    
+    function isEmpty(value: string?): bool {
+        if (value == null) {
+            return true;
+        }
+        return value == "";
+    }
+    
+    function isNotEmpty(value: string?): bool {
+        return !this.isEmpty(value);
+    }
+    
+    function defaultIfNull<T>(value: T?, defaultValue: T): T {
+        if (value == null) {
+            return defaultValue;
+        }
+        return value;
+    }
+}
+

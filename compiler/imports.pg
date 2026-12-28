@@ -1,0 +1,40 @@
+import {C, Context} from "./context.pg";
+import {Lexer} from "./lexer.pg";
+import {Write} from "./write.pg";
+// This entry requests exactly the modules referenced by the source file.
+// The operating system resolves and confines those paths under the root.
+component Imports {
+    function listPaths(src:int[]):int[] {
+        let ends:int[]=[src.length];
+        let empty:int[][]=[];
+        let c=Context.create(src,ends,empty,empty);
+        try {
+            Lexer.scan(c);
+            this.requests(c);
+            return Context.done(c);
+        }catch(e){return Context.problem(c);}
+    }
+    function request(c:C):void {
+        if(Context.eat(c,248)){Write.quoted(c);Context.need(c,59);return;}
+        if(Context.peek(c)!=123){
+            Context.name(c);Context.need(c,216);Write.quoted(c);Context.need(c,59);
+            return;
+        }
+        Context.need(c,123);
+        while(!Context.eat(c,125)){
+            Context.name(c);
+            if(Context.peek(c)!=125){Context.need(c,44);}
+        }
+        Context.need(c,216);
+        Write.quoted(c);
+        Context.need(c,59);
+    }
+    function requests(c:C):void {
+        while(Context.peek(c)!=0){
+            if(Context.eat(c,215)){
+                this.request(c);
+            }else{Context.take(c);}
+        }
+    }
+}
+export {Imports}

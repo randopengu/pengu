@@ -1,0 +1,47 @@
+
+import {System,Json,Path,IO,Fs,Project} from "packages/node";
+import {Guest} from "packages/node/instance.pg";
+import {Launch} from "./launch.pg";
+
+component Portable {
+    function proof():void {
+        let sdk=System.sdk();
+        let file=Fs.temp("")+"/fresh.wasm";
+        Fs.binary(file,Project.entry(sdk+"/compiler/main.pg",false));
+        System.require(Fs.same(file,sdk+"/bin/pengu-compiler.wasm"),"Compiler bytes changed");
+        let id=Guest.service();
+        let report=Json.object();
+        Json.set(report,"os",System.os());Json.set(report,"arch",System.arch());
+        Json.set(report,"node",System.version());Json.set(report,"compiler",Fs.hash(file));
+        Json.setInt(report,"imports",Json.count(Guest.load(id,file)));
+        Guest.close(id);
+        // The seed and the freshly built compiler are now byte-identical.
+        let hello=Fs.temp("")+"/hello.wasm";
+        Fs.binary(hello,Project.entry(sdk+"/bootstrap/check.pg",false));
+        let app=Guest.service();Guest.load(app,hello);Guest.start(app);
+        let value=Guest.integer(app,"Hello_main",[]);Guest.close(app);
+        System.require(value==42,"Hello_main failed");
+        Json.setInt(report,"hello",value);IO.print(Json.dump(report));
+    }
+    function emit(file:string,dest:string,image:bool):void {
+        if(dest=="" || Fs.directory(dest)){throw "Expected an output filename";}
+        if(Fs.file(dest) && Path.real(file)==Path.real(dest)){throw "Choose an output distinct from the source";}
+        let data=Project.entry(file,image);
+        let dir=Path.parent(Path.absolute(dest));Fs.mkdir(dir,false);
+        let temporary=Fs.temp(dir)+"/output";
+        Fs.binary(temporary,data);Fs.rename(temporary,dest);
+    }
+    function run(command:string,args:string[]):int {
+        if(command=="self-test" && args.length==0){this.proof();return 0;}
+        if(command=="run" && (args.length==1 || args.length==2)){
+            let file=Path.absolute(args.shift());
+            return Launch.request("standalone",file,args);
+        }
+        if((command=="wasm" || command=="bytecode") && args.length==2){
+            this.emit(args[0],args[1],command=="bytecode");return 0;
+        }
+        Launch.limit("pengu self-test | run FILE.pg [Component_main] | wasm FILE.pg OUT.wasm | bytecode FILE.pg OUT.pgi");
+        return 0;
+    }
+}
+export {Portable}

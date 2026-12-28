@@ -1,0 +1,51 @@
+import {System,Json,Fs,IO,Path,Process,Result} from "packages/node";
+import {Tools} from "../integration/common.pg";
+
+// Use absolute executables and remove PATH. These operations must not shell out to a compiler.
+component NativeCalls {
+    function command(exe:string,args:string[],required:bool=true):Result {
+        let p=Process.at(exe,args,System.sdk(),true,"",45000);
+        if((required && p.status!=0) || p.status==124){System.fail(p.stderr);}
+        return p;
+    }
+    function cli(args:string[],required:bool=true):Result {
+        let runner=[Tools.file("platform/node/task.mjs"),Tools.file("integration/cli.pg")];
+        return this.command(Process.node(),runner.concat(args),required);
+    }
+    function execute(tier:string,flag:string,calls:string):int {
+        let file=Tools.file("tests/programs/native-intrinsic.pg");
+        let p=this.cli(["run",file,"root","--args","[1764.0]",flag,"--stats"]);
+        let lines=StringUtils.split(Tools.trim(p.stderr),"\n");
+        let info=Json.parse(lines[lines.length-1]);let runtime=Json.get(info,"runtime");
+        let value=Json.parse(p.stdout);
+        System.require(Json.numeric(value)==42.0 && Json.str(info,"last_execution_tier")==tier,"wrong native result or tier");
+        System.require(Json.num(runtime,calls)==1,"wrong call count "+calls);
+        let row=Json.object();Json.set(row,"tier",tier);Json.put(row,"value",value);
+        Json.put(row,"vm_calls",Json.get(runtime,"vm_calls"));Json.put(row,"jit_calls",Json.get(runtime,"jit_calls"));
+        Json.put(row,"compiled",Json.get(runtime,"compiled_functions"));return row;
+    }
+    function declaration(prefix:string):int {
+        let path=Path.real(Fs.temp(""))+"/window.pg";
+        Fs.create(path,prefix+"component WindowProbe {\n    function main():int { return SDL_Init(32); }\n}\n");
+        let p=this.cli(["check",path],false);
+        let result=Json.object();Json.put(result,"accepted",Json.flag(p.status==0));
+        Json.set(result,"diagnostic",StringUtils.replaceAll(Tools.trim(p.stderr),path,Path.name(path)));
+        return result;
+    }
+    function main():void {
+        let args=Process.args();
+        let file=args.length==1?Path.real(args[0]):Fs.temp("")+"/probe.wasm";
+        if(args.length!=1){this.cli(["build",Tools.file("tests/programs/abi/native-probe.pg"),"--target","wasm-host","-o",file]);}
+        let wasm=this.command(Tools.binary("pengu-wasm"),[file,"--invoke","NativeProbe_main"]);
+        let value=Json.parse(wasm.stdout);
+        System.require(Json.numeric(value)==42.0,"unexpected NativeProbe result");
+        let report=Json.object();Json.set(report,"env_path","");Json.put(report,"wasm_host_result",value);
+        let results=Json.array();
+        Json.push(results,this.execute("vm","--vm","vm_calls"));Json.push(results,this.execute("llvm","--jit","jit_calls"));
+        Json.put(report,"intrinsic",results);
+        Json.put(report,"bare_sdl",this.declaration(""));
+        Json.put(report,"extern_sdl",this.declaration("extern function SDL_Init(flags:int):int;\n"));
+        IO.print(Json.pretty(report));
+    }
+}
+export {NativeCalls}

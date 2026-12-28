@@ -1,0 +1,45 @@
+import {Recurrence} from "./recurrence.pg";
+import {Half} from "./half.pg";
+
+component Simd {
+    host function dotI8F32x32(data:long[],byteOffset:int,x:long[],valueOffset:int):decimal;
+}
+
+// F32 input is packed once per vector. Each Q8_0 block is 34 bytes.
+// Reduce lanes in the same order as the reference SSE2 implementation.
+component Rows {
+    state { scales:decimal[]=[]; values:long[]=[]; }
+    function prepare():void {
+        this.scales=Half.table();
+        this.values=arrayFill(8192,bridgeI64Bits(0,0));
+    }
+    function dispatch(slot:int,lo:int,to:int,rows:int,x:decimal[],out:decimal[]):void {
+        Recurrence.update(slot,lo,to,rows,x,out);
+    }
+    function run(data:long[],stride:int,n:int,x:decimal[],out:decimal[]):int {
+        if(stride<=0 || stride%34!=0 || stride/34*32>x.length){return 1;}
+        if(n<0 || n>out.length || n>data.length*8/stride){return 2;}
+        return this.multiply(data,stride/34,n,x,out);
+    }
+    function multiply(data:long[],blocks:int,n:int,x:decimal[],out:decimal[]):int {
+        let values=this.values;
+        if(blocks>values.length/16){return 1;}
+        for(let i=0;i<blocks*16;i=i+1){
+            values[i]=bridgeI64Bits(bridgeF32ToBits(x[2*i+1]),bridgeF32ToBits(x[2*i]));
+        }
+        let p=0;
+        for(let row=0;row<n;row=row+1){
+            let s=0.0;
+            for(let j=0;j<blocks;j=j+1){
+                let scale=this.scales[bridgeNarrow(data[p>>3]>>((p&6)<<3))&65535];
+                let dot=Simd.dotI8F32x32(data,p+2,values,j*32);
+                s=bridgeF32Add(s,bridgeF32Mul(scale,dot));
+                p=p+34;
+            }
+            if((bridgeF32ToBits(s)&2139095040)==2139095040){return 3;}
+            out[row]=s;
+        }
+        return 0;
+    }
+}
+export {Rows}

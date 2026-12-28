@@ -1,0 +1,58 @@
+import {Posix} from "../../../native/sys/io.pg";
+import {Utf} from "../../../native/sys/utf8.pg";
+import {Memory,Allocator,Convert,Pointer} from "../../../native/sys/memory.pg";
+import {Port} from "../../../native/vm/ports.pg";
+
+struct Store { data:long,size:long }
+component Files {
+    host function fseeko(f:long,offset:long,whence:int):int;
+    host function ftello(f:long):long;
+    host function fread(p:long,size:long,count:long,f:long):long;
+}
+// Own the bytes until all workers have joined. A truncated or replaced file
+// cannot change a running inference. Offsets remain 64 bit for large models.
+component Weights {
+    function load(path:string):Store {
+        let f=Posix.fopen(Utf.cstr(path),Utf.cstr("rb"));
+        if(f==0){throw "cannot open model "+path;}
+        try {
+            if(Files.fseeko(f,0,2)!=0){throw "cannot seek model";}
+            let n=Files.ftello(f);
+            let gib:long=1073741824;
+            if(n<=0 || n>6*gib){throw "unexpected file size";}
+            if(Files.fseeko(f,0,0)!=0){throw "cannot rewind model";}
+            let data=Allocator.malloc(n);
+            if(data==0){throw "cannot allocate model store";}
+            if(Files.fread(data,1,n,f)!=n){Allocator.free(data);throw "incomplete model read";}
+            let file:Store={data:data,size:n};
+            return file;
+        }finally{Posix.fclose(f);}
+    }
+    function start(at:decimal):long {
+        if(!(at>=0.0 && at<=9007199254740991.0)){throw "invalid byte position";}
+        let offset=Convert.toLong(at);
+        if(Convert.fromLong(offset)!=at){throw "invalid byte position";}
+        return offset;
+    }
+    function read(file:Store,r:Port,packed:bool):void {
+        let pos=this.start(Pointer.real(r.args[0]));
+        let n=bridgeNarrow(r.args[1]);
+        let width=packed?8:4;
+        if(pos>file.size || n<0 || n>file.size-pos || n>r.n*width){
+            throw "invalid byte range";
+        }
+        let src=file.data+pos;
+        if(packed){
+            if(n%8!=0){Memory.put64(r.x+(n/8)*8,0);}
+            Allocator.memcpy(r.x,src,n);
+            return;
+        }
+        for(i in 0..n/4){Memory.put64(r.x+8*i,bridgeZeroExtend(Memory.get32(src+4*i)));}
+        if(n%4!=0){
+            let dst=r.x+8*(n/4);
+            Memory.put64(dst,0);
+            Allocator.memcpy(dst,src+4*(n/4),n%4);
+        }
+    }
+}
+export {Weights,Store}

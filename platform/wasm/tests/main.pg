@@ -1,0 +1,44 @@
+import {CliTests} from "./cli_tests.pg";
+import {IO,Buffer} from "../../../native/sys/io.pg";
+import {Arena} from "../../../native/sys/memory.pg";
+import {HeapTests} from "./heap_tests.pg";
+import {FrameTests} from "./ui_tests.pg";
+import {Lifetime} from "./ui_lifetime_tests.pg";
+import {ParallelTests} from "./parallel_tests.pg";
+import {CoreTests} from "./core_tests.pg";
+import {LegacyTests} from "./legacy_tests.pg";
+import {Runtime} from "../runtime.pg";
+import {Engine} from "../engine.pg";
+import {Wamr} from "../api.pg";
+
+component Export {
+    function send(b:Buffer):void {IO.write(1,b.data,b.n);}
+    function fixture(name:string):void {
+        if(name=="--emit-cli"){this.send(CliTests.program());return;}
+        if(name=="--emit-invalid"){this.send(CliTests.bad());return;}
+        if(name=="--emit-ui"){this.send(Lifetime.program());return;}
+        if(name=="--emit-legacy"){this.send(LegacyTests.guest());return;}
+        if(name=="--emit-glue"){IO.print(1,LegacyTests.header());return;}
+        throw "unknown fixture option "+name;
+    }
+    function main(argc:int,argv:long):int {
+        try{
+            let args=IO.args(argc,argv);
+            if(argc==2){this.fixture(args[0]);return 0;}
+            if(argc==4 && args[0]=="--check"){CliTests.check(args[1],args[2]=="Darwin");return 0;}
+            if(argc!=1){throw "invalid test arguments";}
+            HeapTests.run();IO.out("Guest heap checks passed");
+            LegacyTests.run();
+            Engine.begin();
+            try{
+                let symbols=Runtime.register();
+                CoreTests.run(symbols);
+                ParallelTests.run(symbols);
+                FrameTests.run();
+                Lifetime.run(symbols);
+            }finally{Wamr.wasm_runtime_destroy();}
+            return 0;
+        }catch(e){IO.err(e);return 1;}
+        finally{Arena.release(0);}
+    }
+}

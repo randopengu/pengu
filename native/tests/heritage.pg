@@ -1,0 +1,142 @@
+import {Arena} from "../sys/memory.pg";
+import {Check} from "./check.pg";
+import {Source} from "./source.pg";
+import {Runtime} from "../vm/runtime.pg";
+import {Reload} from "../vm/reload.pg";
+import {ReloadTests} from "./reload.pg";
+
+component HeritageTests {
+    function abstractBase():void {
+        let dep="abstract component Base {state{offset:int=2;}abstract function cost(n:int):int;"+
+            "function total(n:int):int{return this.cost(n)+this.offset;}} export { Base };";
+        let start="import { Base } from \"./base.pg\"; component Probe extends Base {";
+        let good=start+"function cost(n:int):int{return n*2;}function run():int{return this.total(20);}}";
+        Check.tiers(Source.pair(good,dep,"base.pg"),"run","42");
+        let links:int[][]=[[1],[]];
+        for(tail of ["function run():int{return 42;}}","function cost(n:string):int{return 42;}function run():int{return 42;}}"]){
+            Source.rejected(Source.bundle([start+tail,dep],["main.pg","base.pg"],links),tail);
+        }
+    }
+    function constructors():void {
+        Source.run("abstract component Root{\n @instance state{n:int=0;}\n constructor(x:int){this.n=x;}\n"+
+            " private function offset():int{return 2;}\n protected function read():int{"+
+            "return this.n+this.offset();}\n abstract function cost(x:int):int;\n function total():int{"+
+            "return this.cost(this.read());}\n }\n component Middle extends Root{\n constructor(x:int){"+
+            "super(x+1);}\n function cost(x:int):int{return x*2;}\n }\n component Leaf extends Middle{\n"+
+            " constructor(x:int){super(x+1);}\n function cost(x:int):int{return super.cost(x)+2;}\n"+
+            " function run():int{return this.total();}\n }\n component Probe{function run():int{let a=Leaf(6);"+
+            "let b=Leaf(4);return a.run()+b.run()+2;}}","42","Probe.run");
+        Source.run("component A{@instance state{v:int[]=[1,2];n:int=0;}constructor(){this.n=10;}"+
+            "function add(x:int):void{this.v[0]=this.v[0]+x;}function value():int{return this.v[0]+this.n;}}\n"+
+            " component B extends A{constructor(x:int){this.n=this.n+x;}}\n component C extends B{}\n"+
+            " component Probe{function run():int{let a=C(6);let b=C(8);a.add(6);return a.value()+b.value();}}","42","run");
+        Source.run("component A{state{n:int=0;}constructor(){this.n=10;}function count():int{return this.n;}}\n"+
+            " component B extends A{constructor(){this.n=this.n+20;}function count():int{"+
+            "return super.count()+2;}}\n component P{function run():int{return A.count()+B.count();}}","42","run");
+    }
+    function declarations():void {
+        let origin=Source.pair("import { Base } from \"./base.pg\";\n struct Price{n:string}\n component Probe extends Base{"+
+            "function fee(n:int):int{return 999;}function run():int{return this.other()+20;}}","struct Price{n:int} function fee(n:int):int{return n+2;} abstract component Base{state{v:Price={"+
+            "n:20};}function total():int{return fee(this.v.n);}function other():int{return this.total();}}"+
+            "export { Base };","base.pg");
+        Check.tiers(origin,"run","42");
+        let factory=Source.pair("import { Base, Price } from \"./base.pg\";\n component Derived extends Base{}\n component Probe{"+
+            "function run():int{let v=Derived({n:40});return v.total();}}","export struct Price{n:int} abstract component Base{@instance state{v:Price={n:1};}"+
+            "constructor(p:Price){this.v=p;}function total():int{return this.v.n+2;}} export { Base };","base.pg");
+        Check.tiers(factory,"run","42");
+    }
+    function lexical():void {
+        let dep="function fee(n:int):int{return n+2;} abstract component Base{"+
+            "function read():int{let f:(int)=>int=fee;return f(20)+fee(18);}}";
+        let derived="component Child extends Base{private function fee(n:int):int{return n+100;}"+
+            "function run():int{return this.read();}}";
+        Source.run(dep+derived,"42","run");
+        let main="import {Base} from \"./base.pg\";function fee(n:int):int{return n+77;}"+derived;
+        Check.tiers(Source.pair(main,dep+"export {Base};","base.pg"),"run","42");
+        let external=StringUtils.replace(dep,"fee(18)","this.fee(18)");
+        Source.reject(external+derived,false,366);
+        Source.run("function fee(n:int):int{return n+100;} abstract component Base{"+
+            "function fee(n:int):int{return n;}function read():int{return fee(40);}}"+
+            "component Child extends Base{function fee(n:int):int{return n+2;}"+
+            "function run():int{return this.read();}}","42","run");
+    }
+    function contracts():void {
+        let p=Source.pair("import { Total, Label } from \"./contracts.pg\";\n abstract component Base implements Total{\n"+
+            " abstract function cost(n:int):int;\n function total(n:int):int{return this.cost(n)+2;}\n }\n"+
+            " component Probe extends Base implements Label{function cost(n:int):int{return n*2;}"+
+            "function label():string{return \"ok\";}function run():int{return this.total(20);}}","export interface Price{function cost(n:int):int;} export interface Total extends Price{"+
+            "function total(n:int):int;} export interface Label{function label():string;}","contracts.pg");
+        Check.tiers(p,"run","42");
+        Source.run("component A{@instance state{n:int=20;}function value(x:int):int{return this.n+x;}"+
+            "relation total():int{this.n+1}}\n component B extends A{function value(x:int):int{"+
+            "return super.value(x)+1;}}\n component P{function run():int{let b=B();return b.total+b.value(0);}"+
+            "}","42","run");
+    }
+    function visibility():void {
+        let bad=["component A extends Missing{function run():int{return 0;}}",
+            "component A extends B{} component B extends A{}",
+            "component A{state{n:int=1;}} component B extends A{state{n:string=\"x\";}function run():int{return 0;}}",
+            "component A{function f(n:int):int{return n;}} component B extends A{private function f(n:int):int{return n;}function run():int{return 0;}}",
+            "component A{private function f():int{return 1;}} component B extends A{function f():int{return 2;}}",
+            "component A{private function f():int{return 1;}} component B extends A{function run():int{return this.f();}}",
+            "component A{protected function f():int{return 1;}} component B extends A{} component Probe{function run():int{return B.f();}}",
+            "abstract component A{abstract function f():int;} component B{function run():int{return A.f();}}",
+            "abstract component A{@instance state{n:int=1;}} component B{function run():int{let a=A();return 0;}}",
+            "component A{@instance state{n:int=1;}constructor(n:int){this.n=n;}} component B extends A{constructor(){this.n=2;}}",
+            "component A{@instance state{n:int=1;}constructor(){}} component B extends A{constructor(){this.n=2;super();}}",
+            "interface I{function f(x:int):int;} component B implements I{function run():int{return 0;}}",
+            "interface I{function f(x:int):int;} component B implements I{function f(x:string):int{return 1;}}",
+            "interface I{function f(x:int):int;} component B implements I{protected function f(x:int):int{return 1;}}",
+            "interface I extends J{} interface J extends I{} component P{function run():int{return 1;}}",
+            "interface I{function f():int;} interface J{function f():string;} interface K extends I,J{} component P{function run():int{return 1;}}",
+            "component P implements Missing{function run():int{return 1;}}",
+            "component A{function f(n:int):int where input:n>0{return n;}} component B extends A{function f(n:int):int{return n;}}",
+            "abstract component A{function read():int{return this.extra;}} component B extends A{state{extra:int=42;}}",
+            "abstract component A{@instance state{n:int=0;}function read():int{return this.extra;}} component B extends A{state{extra:int=42;}} component P{function run():int{let b=B();return b.read();}}",
+            "abstract component A{function read():int{return this.later();}} component B extends A{function later():int{return 42;}}",
+            "abstract component A{function read():int{return later();}} component B extends A{function later():int{return 42;}}",
+            "abstract component A{function read():int{return later;}} component B extends A{const later=42;}"];
+        for(text of bad){Source.invalid(text);}
+    }
+    function loops():void {
+        let p=Source.compile("abstract component A{@instance state{n:int=0;}abstract function step():int;"+
+            "function loop(k:int):int{let i:int=0;while(i<k){this.n=this.n+this.step();i=i+1;}return this.n;}"+
+            "} component B extends A{function step():int{return 2;}} component Probe{function run(k:int):int{"+
+            "let b=B();return b.loop(k);}}");
+        Check.boundaries(p,"run","[6]",200);
+        Check.tiers(p,"run","42","[21]");
+    }
+    function reload():void {
+        let main="import { Base } from \"./base.pg\";component Probe extends Base{function run():int{"+
+            "return this.add();}function independent():int{return 42;}}";
+        let dep="abstract component Base{state{n:int=0;}function add():int{this.n=this.n+20;return this.n;}}"+
+            " export { Base };";
+        let s=Runtime.open(Source.pair(main,dep,"base.pg"),2,1,0,2);
+        try{
+            Check.value(s,"run","20");Check.value(s,"independent","42");
+            let updated=StringUtils.replace(dep,"n+20","n+22");
+            let next=Reload.replace(s,Source.pair(main,updated,"base.pg"));
+            try{
+                Check.number(next.counters.invalidated,1,"inherited caller");
+                Check.number(next.counters.reused,1,"independent caller");
+                Check.value(next,"run","42");
+                let changed=StringUtils.replace(updated,"n:int=0","n:long=0");
+                let links:int[][]=[[1],[]];
+                Source.rejected(Source.bundle([main,changed],["main.pg","base.pg"],links),"type change");
+                Check.value(next,"run","64");
+            }finally{Runtime.close(next);}
+        }finally{Runtime.close(s);}
+    }
+    function run():void {
+        let mark=Arena.mark();
+        this.abstractBase();Arena.release(mark);
+        this.constructors();Arena.release(mark);
+        this.declarations();Arena.release(mark);
+        this.lexical();Arena.release(mark);
+        this.contracts();Arena.release(mark);
+        this.visibility();Arena.release(mark);
+        this.loops();Arena.release(mark);
+        this.reload();Arena.release(mark);
+    }
+}
+export {HeritageTests}

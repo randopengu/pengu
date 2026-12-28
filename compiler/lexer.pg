@@ -1,0 +1,126 @@
+import {C, Context} from "./context.pg";
+import {Chars} from "./chars.pg";
+import {Names} from "./names.pg";
+component Lexer {
+    function token(c:C,start:int,k:int):void {
+        if(c.count+1>=c.tok.length){
+            // Dense form `${a}${b}` can produce more tokens than code units.
+            let size=c.tok.length*2;
+            if(size>2*(c.src.length+c.ends.length+8)){Context.failAt(c,115,start);}
+            c.tok.resize(size,0);c.at.resize(size,0);
+        }
+        if(c.count>0 && c.tok[c.count-1]==64 && k>=244 && k<=246){c.strict=true;}
+        c.at[c.count]=start;
+        c.tok[c.count]=k;
+        c.count=c.count+1;
+    }
+    function number(c:C,start:int,end:int):int {
+        let i=start;
+        while(i<end && Chars.digit(c.src[i])){i=i+1;}
+        if(i+1<end && c.src[i]==46 && Chars.digit(c.src[i+1])){
+            i=i+1;
+            while(i<end && Chars.digit(c.src[i])){i=i+1;}
+            this.token(c,start,3);
+        }else{this.token(c,start,1);}
+        return i;
+    }
+    // Pengu's equality is typed. Accept the familiar three-character
+    // spelling without introducing a second, coercing comparison.
+    function pair(c:C,i:int,a:int,b:int,end:int):int {
+        this.token(c,i,a*256+b);
+        if(b==61 && (a==33 || a==61) && i+2<end && c.src[i+2]==61){return i+3;}
+        return i+2;
+    }
+    function punct(c:C,i:int,ch:int,after:int,end:int):int {
+        if(ch==47 && (after==47 || after==42)){return Chars.comment(c,i,end);}
+        if(ch==34 || ch==39){
+            this.token(c,i,2);
+            return Chars.quote(c,i,end);
+        }
+        if(Chars.pair(ch,after)){return this.pair(c,i,ch,after,end);}
+        if(ch>126){Context.failAt(c,116,i);}
+        this.token(c,i,ch);
+        return i+1;
+    }
+    // A template is a grouped concatenation. End each fragment exactly at
+    // the next delimiter and group each expression to preserve precedence.
+    function interpolation(c:C,start:int,end:int,nesting:int):int {
+        let p=start;
+        let depth=0;
+        while(p<end){
+            let ch=c.src[p];
+            if(ch==125 && depth==0){return p;}
+            if(ch==123){depth=depth+1;}
+            if(ch==125){depth=depth-1;}
+            p=this.step(c,p,end,nesting);
+        }
+        Context.failAt(c,101,start);
+        return start;
+    }
+    function template(c:C,start:int,end:int,nesting:int):int {
+        if(nesting>64){Context.failAt(c,115,start);}
+        this.token(c,start,40);
+        let p=start+1;
+        let part=p;
+        while(p<end){
+            let ch=c.src[p];
+            if(ch==96){
+                this.token(c,part,4);this.token(c,p,41);
+                return p+1;
+            }
+            if(ch==36 && p+1<end && c.src[p+1]==123){
+                this.token(c,part,4);this.token(c,p,43);this.token(c,p+1,40);
+                p=this.interpolation(c,p+2,end,nesting+1);
+                this.token(c,p,41);this.token(c,p,43);
+                part=p+1;
+            }else if(ch==92){p=p+1;}
+            p=p+1;
+        }
+        Context.failAt(c,111,start);
+        return start;
+    }
+    function step(c:C,i:int,end:int,nesting:int):int {
+        let ch=c.src[i];
+        if(ch<=32){return i+1;}
+        if(ch==96){return this.template(c,i,end,nesting);}
+        if(Chars.letter(ch)){
+            let stop=Chars.word(c.src,i,end);
+            this.token(c,i,Names.id(c,i,stop));
+            return stop;
+        }
+        if(Chars.digit(ch)){return this.number(c,i,end);}
+        let after=0;
+        if(i+1<end){after=c.src[i+1];}
+        return this.punct(c,i,ch,after,end);
+    }
+    function moduleTokens(c:C,i:int,end:int):void {
+        let start=c.count;
+        let p=i;
+        let line=0;
+        let last=-1;
+        while(p<end){
+            let n=c.count;
+            let next=this.step(c,p,end,0);
+            if(n<c.count && p>=last){
+                line=line+1;
+                last=p;
+                while(last<end && c.src[last]!=10){last=last+1;}
+            }
+            if(line>300 || c.count-start>=32768){Context.failAt(c,117,p);}
+            p=next;
+        }
+        this.token(c,end,0);
+    }
+    function scan(c:C):void {
+        let i=0;
+        let start=0;
+        while(i<c.ends.length){
+            c.unit=i;
+            c.first[i]=c.count;
+            this.moduleTokens(c,start,c.ends[i]);
+            start=c.ends[i];
+            i=i+1;
+        }
+    }
+}
+export {Lexer}

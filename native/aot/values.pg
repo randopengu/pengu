@@ -1,0 +1,92 @@
+import {Context} from "../../compiler/context.pg";
+import {Instructions} from "../../compiler/instructions.pg";
+import {IR,Sink} from "../llvm/ir.pg";
+import {Frame,Slots} from "./frame.pg";
+import {ABI} from "./abi.pg";
+
+component ValuesIR {
+    function textLiteral(s:Frame,id:int):void {
+        let code=s.c.code;let o=s.o;let n=code[id+1];
+        IR.fmt(o,"@pg_data$ = private constant [# x i64] [",id,n);
+        for(i in 0..n){
+            if(i>0){IR.text(o,", ");}
+            IR.fmt(o,"i64 $",code[id+2+i]);
+        }
+        IR.fmt(o,"]\n@pg_text$ = private constant [3 x i64] [i64 #, i64 #, i64 ptrtoint (ptr @pg_data$ to i64)]\n",id,n);
+    }
+    function literals(s:Frame):void {
+        for(f of s.c.methods){
+            let p=f.ops;
+            for(i in 0..f.size){
+                if(s.c.code[p]==10){this.textLiteral(s,p);}
+                p=Instructions.next(s.c,p);
+            }
+        }
+    }
+    function aggregate(s:Frame,count:int,record:bool):void {
+        let o=s.o;
+        let data=0;let ptr=0;
+        if(record){
+            ptr=IR.expr(o,"call i64 @pg_heap_alloc(i64 $)",count*8);
+            data=ptr;
+        }else{
+            ptr=IR.expr(o,"call i64 @pg_heap_make(i64 $)",count);
+            data=IR.expr(o,"call i64 @pg_heap_data(i64 %v$)",ptr);
+        }
+        let base=IR.expr(o,"inttoptr i64 %v$ to ptr",data);
+        s.top-=count;
+        for(i in 0..count){
+            let p=IR.expr(o,"getelementptr i64, ptr %v$, i64 #",base,i);
+            IR.fmt(o,"  store i64 %v$, ptr %v#\n",s.stack[s.top+i],p);
+        }
+        Slots.push(s,ptr);
+    }
+    function field(s:Frame,slot:int,write:bool,keep:bool):void {
+        let v=0;
+        if(write){v=Slots.pop(s);}
+        let handle=Slots.pop(s);
+        if(keep){Slots.push(s,handle);}
+        let o=s.o;
+        let ptr=IR.expr(o,"inttoptr i64 %v$ to ptr",handle);
+        let at=IR.expr(o,"getelementptr i64, ptr %v$, i64 #",ptr,slot);
+        if(write){IR.fmt(o,"  store i64 %v$, ptr %v#\n",v,at);}
+        else{Slots.push(s,IR.expr(o,"load i64, ptr %v$",at));}
+    }
+    function method(s:Frame,name:string,arity:int,ret:bool,keep:bool):void {
+        let args=s.stack.slice(s.top-arity,s.top);
+        if(!keep){s.top-=arity;}
+        let v=IR.assign(s.o);
+        IR.text(s.o,"call i64 @pg_heap_");
+        IR.text(s.o,name);
+        ABI.rawArgs(s.o,args);
+        if(ret){Slots.push(s,v);}
+    }
+    function array(s:Frame,kind:int):void {
+        let methods:string[]=["repeat","push","pop","insert","remove","resize","slice"];
+        let count:int[]=[2,2,1,3,2,3,3];
+        this.method(s,methods[kind],count[kind],(kind&1)==0,false);
+    }
+    function stringOp(s:Frame,id:int):void {
+        let names:string[]=["concat","equal","notEqual","size","charAt","substring",
+            "replace","replaceAll","split","join","intText","digits","isEmpty",
+            "startsWith","endsWith","contains","indexOf","fromUnits"];
+        let count:int[]=[2,2,2,1,2,3,3,3,2,2,1,1,1,2,2,2,2,1];
+        this.method(s,names[id],count[id],true,false);
+    }
+    function fields(s:Frame,k:int,a:int,b:int):void {
+        if(k==12){this.aggregate(s,s.c.shapes[a-100].fields.length,true);return;}
+        if(k==46 && b== -1){this.method(s,"get",2,true,true);return;}
+        this.field(s,b,k==14,k==46);
+    }
+    function emit(s:Frame,k:int,a:int,b:int):void {
+        if(k==5){this.aggregate(s,b,false);return;}
+        if(k==6){this.array(s,b);return;}
+        if(k==7){this.method(s,"size",1,true,false);return;}
+        if(k==8){this.method(s,"get",2,true,false);return;}
+        if(k==9){this.method(s,"set",3,false,false);return;}
+        if(k==10){Slots.push(s,IR.expr(s.o,"ptrtoint ptr @pg_text$ to i64",s.at));return;}
+        if(k==11){this.stringOp(s,a);return;}
+        this.fields(s,k,a,b);
+    }
+}
+export {ValuesIR}

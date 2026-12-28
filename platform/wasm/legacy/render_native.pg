@@ -1,0 +1,88 @@
+// Compact HTML subset used by the c-host SwiftUI text view. Flatten while
+// scanning, keeping the inherited font of each open element on a stack.
+import {Out,Writer} from "../../../native/sys/writer.pg";
+import {Text} from "./glue.pg";
+import {Fields} from "../manifest.pg";
+
+struct Tree {
+    html:string,i:int,tags:string[],fonts:string[],lines:int,out:Writer
+}
+component NativeView {
+    function font(tag:string,inherited:string):string {
+        if(tag=="h1"){return "largeTitle";}
+        if(tag=="h2"){return "title";}
+        if(tag=="h3"){return "title2";}
+        if(tag=="h4" || tag=="h5" || tag=="h6"){return "headline";}
+        if(tag=="p" || tag=="span" || tag=="label"){return "body";}
+        return inherited;
+    }
+    function empty(tag:string):bool {
+        return Fields.has(["area","base","br","col","embed","hr","img","input",
+            "link","meta","param","source","track","wbr"],tag);
+    }
+    function nameChar(c:int):bool {
+        return (c>=97 && c<=122) || (c>=48 && c<=57) || c==45 || c==95;
+    }
+    function tagName(t:Tree):string {
+        t.i=Text.skip(t.html,t.i);let units:int[]=[];
+        while(t.i<t.html.length){
+            let c=Text.lower(t.html[t.i]);
+            if(!this.nameChar(c)){break;}
+            units.push(c);t.i++;
+        }
+        return StringUtils.fromUnits(units);
+    }
+    function append(t:Tree,text:string):void {
+        if(text.length==0){return;}
+        let font=t.fonts[t.fonts.length-1];
+        Out.comma(t.out,t.lines++);Out.raw(t.out,"{\"font\":");Out.text(t.out,font);
+        Out.raw(t.out,",\"text\":");
+        Out.text(t.out,text);
+        Out.byte(t.out,125);
+    }
+    function close(t:Tree,name:string):void {
+        let i=t.tags.length-1;
+        while(i>=0 && t.tags[i]!=name){i--;}
+        if(i<0){return;}
+        while(t.tags.length>i){t.tags.pop();t.fonts.pop();}
+    }
+    function skipTag(t:Tree):bool {
+        let quote=0;
+        while(t.i<t.html.length){
+            let c=t.html[t.i++];
+            if(quote!=0){if(c==quote){quote=0;}continue;}
+            if(c==34 || c==39){quote=c;continue;}
+            if(c==62){return t.i>=2 && t.html[t.i-2]==47;}
+        }
+        return true;
+    }
+    function tag(t:Tree):void {
+        let at=t.i++;
+        if(StringUtils.substring(t.html,at,at+4)=="<!--"){
+            let end=Text.find(t.html,"-->",t.i+3);
+            t.i=end<0?t.html.length:end+3;return;
+        }
+        let closing=t.i<t.html.length && t.html[t.i]==47;
+        if(closing){t.i++;}
+        let name=this.tagName(t);let complete=this.skipTag(t);
+        if(closing){this.close(t,name);return;}
+        if(name=="br"){this.append(t,"\n");}
+        if(name.length==0 || complete || this.empty(name)){return;}
+        t.tags.push(name);t.fonts.push(this.font(name,t.fonts[t.fonts.length-1]));
+    }
+    function text(t:Tree):void {
+        let at=t.i;
+        while(t.i<t.html.length && t.html[t.i]!=60){t.i++;}
+        this.append(t,Text.trim(StringUtils.substring(t.html,at,t.i)));
+    }
+    function tree(html:string):Writer {
+        let t:Tree={html:html,i:0,tags:[],fonts:["body"],lines:0,out:Out.make(67108864)};
+        Out.raw(t.out,"{\"version\":1,\"lines\":[");
+        while(t.i<html.length){
+            if(html[t.i]==60){this.tag(t);}else{this.text(t);}
+        }
+        if(t.lines==0){throw "native UI: no text lines in tree";}
+        Out.raw(t.out,"]}");return t.out;
+    }
+}
+export {NativeView}

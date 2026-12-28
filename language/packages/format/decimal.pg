@@ -1,0 +1,58 @@
+import {BinaryDigits,DecimalInterval} from "./binary-digits.pg";
+
+component DecimalText {
+    private function zeros(n:int):string {return StringUtils.fromUnits(arrayFill(n,48));}
+    private function compare(prefix:string,zeros:int,other:string):int {
+        let length=prefix.length+zeros;
+        if(length!=other.length){return length-other.length;}
+        for(i in 0..length){
+            let digit=i<prefix.length?prefix[i]:48;
+            if(digit!=other[i]){return digit-other[i];}
+        }
+        return 0;
+    }
+    private function up(s:string,at:int):bool {
+        if(at==s.length){return false;}
+        if(s[at]!=53){return s[at]>53;}
+        for(let i=at+1;i<s.length;i++){if(s[i]!=48){return true;}}
+        return s[at-1]%2!=0;
+    }
+    private function place(digits:string,exponent:int):string {
+        let point=digits.length+exponent;
+        let end=digits.length;
+        while(end>1 && digits[end-1]==48){end--;}
+        let s=digits.slice(0,end);
+        if(point>21 || point<= -6){
+            let tail=end>1?"."+s.slice(1):"";
+            return s.charAt(0)+tail+(point>0?"e+":"e")+(point-1);
+        }
+        if(point<=0){return "0."+this.zeros(-point)+s;}
+        if(point>=end){return s+this.zeros(point-end);}
+        return s.slice(0,point)+"."+s.slice(point);
+    }
+    // At the first precision that admits a round trip, choose the nearer
+    // decimal. Ties go to an even last digit.
+    private function shortest(bounds:DecimalInterval):string {
+        let s=bounds.center;
+        let n:long=0;
+        let edge=bounds.closed?0:1;
+        for(let i=0;i<17 && i<s.length;i++){
+            n=n*10+(s[i]-48);
+            let places=s.length-i-1;
+            let a=""+n;let b=""+(n+1);
+            let lower=this.compare(a,places,bounds.low)>=edge;
+            let upper=this.compare(b,places,bounds.high)<= -edge;
+            if(lower || upper){
+                let pick=upper && (!lower || this.up(s,i+1));
+                return this.place(pick?b:a,places+bounds.scale);
+            }
+        }
+        throw "No round-trip decimal";
+    }
+    function format(x:decimal):string {
+        if(x==0.0){return "0";}
+        let sign=x<0.0?"-":"";
+        return sign+this.shortest(BinaryDigits.interval(x));
+    }
+}
+export {DecimalText}

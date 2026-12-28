@@ -1,0 +1,91 @@
+// Each mutation changes one expression on one line. No marker is sent to the VM.
+struct Fault {body:string[],good:string,bad:string}
+struct Pair {healthy:string,failing:string,line:int,arg:int,group:string}
+
+component Programs {
+    function mutation(lines:string[],correct:string,broken:string):Fault {
+        let f:Fault={body:lines,good:correct,bad:broken};return f;
+    }
+    function train():string[] {
+        return ["offset","counter","cap","via","difference","units","stride","input","interval","product"];
+    }
+    function test():string[] {
+        return ["mirror","page","budget","trim","bucket","sample","pad","fraction"];
+    }
+    function training(group:string,n:int):Fault {
+        if(group=="offset"){return this.mutation([
+            "let pos=n-1;","pos=pos+#;","@","return data[pos]+fee;"],"0","1");}
+        if(group=="counter"){return this.mutation([
+            "let count=0;","while(count<n-1){","    count++;","}","count+=#;","@","return fee+data[count];"],"0","1");}
+        if(group=="cap"){return this.mutation([
+            "let end=n+#;","let pos=end-1;","@","return data[pos]+fee;"],"0","1");}
+        if(group=="via"){return this.mutation([
+            "let start=n-2;","let cursor=start+#;","@","let copy=cursor;","return fee+data[copy];"],"1","2");}
+        if(group=="difference"){return this.mutation([
+            "let left=n+1;","let right=n+#;","@","let d=left-right;","return fee+120/d;"],"0","1");}
+        return this.more(group,n);
+    }
+    function more(group:string,n:int):Fault {
+        if(group=="units"){return this.mutation([
+            "let span=n;","span-=#;","@","let total=fee+60;","return total/span;"],""+(n-1),""+n);}
+        if(group=="stride"){return this.mutation([
+            "let stride=n-1;","let step=#;","@","return data[stride*step]+fee;"],"1","2");}
+        if(group=="input"){return this.mutation([
+            "let pos=#;","@","return this.read(data,pos)+fee;"],"n-1","n");}
+        if(group=="interval"){return this.mutation([
+            "let start=n-1;","let stop=n;","stop-=#;","@","return fee+36%(stop-start);"],"0","1");}
+        return this.mutation([
+            "let width=n-#;","let scale=width*(n+1);","@","return (fee+144)/scale;"],""+(n-1),""+n);
+    }
+    function heldOut(group:string,n:int):Fault {
+        if(group=="mirror"){return this.mutation([
+            "let last=n-1;","let back=n-#;","@","let cell=last-back;","return data[cell]+fee;"],"1","0");}
+        if(group=="page"){return this.mutation([
+            "let page=(n-1)/2;","let base=page*2;","let col=#;","@","return fee+this.read(data,base+col);"],""+((n-1)%2),""+((n-1)%2+1));}
+        if(group=="budget"){return this.mutation([
+            "let limit=n+1;","let spent=n-2;","spent+=#;","let left=limit-spent;","@","return (fee+24)%left;"],"2","3");}
+        if(group=="trim"){return this.mutation([
+            "let width=n*2;","while(width>n){","    width-=1;","}","@","width-=#;","return data[width]+fee;"],"1","0");}
+        if(group=="bucket"){return this.mutation([
+            "let count=n*3;","let block=count/#;","@","return data[block]+fee;"],"4","3");}
+        if(group=="sample"){return this.mutation([
+            "let seconds=n+2;","let start=seconds-(n-1);","let duration=seconds-start;","duration-=#;","@","return (fee+n)/duration;"],""+(n-2),""+(n-1));}
+        if(group=="pad"){return this.mutation([
+            "let pad=2;","let size=n+pad;","let stop=size-#;","@","let last=stop-1;","return fee+this.read(data,last);"],"2","1");}
+        return this.mutation([
+            "let base=n*5;","let part=base%#;","@","let den=part+part;","return (fee+base)/den;"],""+(n*5+1),"5");
+    }
+    function noise(i:int):string[] {
+        let lines:string[]=["let fee=n-"+(i%4)+";"];
+        if(i%3!=0){lines.push("let countFee=n+"+(i%6)+";");lines.push("fee+=countFee;");}
+        if(i%4==1 || i%4==2){lines.push("let tax=n-n;");lines.push("fee-=tax;");}
+        if(i%5==1){lines.push("let lastFee=n-1;");lines.push("fee+=lastFee+1;");}
+        return lines;
+    }
+    function addNoise(lines:string[],i:int):void {
+        for(x of this.noise(i)){lines.push("        "+x);}
+    }
+    function build(group:string,i:int):Pair {
+        let n=3+i%9;
+        let f=this.train().includes(group)?this.training(group,n):this.heldOut(group,n);
+        let a:string[]=[];for(j in 0..n){a.push(""+(j+1));}
+        let lines:string[]=["component Sample {","    function read(xs:int[],k:int):int {return xs[k];}",
+            "    function main(n:int):int {","        let data:int[]=["+a.join(",")+"];"];
+        if(i%2==0){lines.push("        let spare=n-1;");}
+        let line=0;let early=i%3==1;
+        if(early){this.addNoise(lines,i);}
+        for(s of f.body){
+            if(s=="@"){
+                if(!early){this.addNoise(lines,i);}
+                continue;
+            }
+            lines.push("        "+s);
+            if(s.includes("#")){line=lines.length;}
+        }
+        lines.push("    }");lines.push("}");lines.push("export {Sample}");
+        let source=lines.join("\n")+"\n";
+        let pair:Pair={healthy:source.replaceAll("#",f.good),failing:source.replaceAll("#",f.bad),arg:n,line:line,group:group};
+        return pair;
+    }
+}
+export {Programs,Pair}

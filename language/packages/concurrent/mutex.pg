@@ -1,0 +1,26 @@
+// FIFO admission of callbacks on one coordinator. Unlock hands ownership
+// directly to the next callback, including during a reentrant call.
+component Mutex {
+    @instance state { locked:bool=false; waiting:(()=>void)[]=[]; }
+    function init():void {}
+    function lock(callback:(()=>void)?=null):void {
+        if(this.tryLock(callback)){return;}
+        if(callback!=null){this.waiting.push(callback);return;}
+        throw "Mutex already locked";
+    }
+    function tryLock(callback:(()=>void)?=null):bool {
+        if(this.locked){return false;}
+        this.locked=true;
+        if(callback!=null){callback();}
+        return true;
+    }
+    function unlock():void {
+        if(!this.locked){throw "Mutex is not locked";}
+        if(this.waiting.length==0){this.locked=false;return;}
+        let next=this.waiting.remove(0);
+        next();
+    }
+    function isLocked():bool {return this.locked;}
+    function getWaitQueueSize():int {return this.waiting.length;}
+}
+export {Mutex}

@@ -1,0 +1,87 @@
+import {Fs,Json,Service,IO,JsonData} from "packages/node";
+import {Wasm} from "packages/test/wasm.pg";
+import {Browser} from "packages/test/browser.pg";
+import {Assert} from "packages/test";
+
+component Pool {
+    function peak(stats:int):int {
+        let n=Json.num(stats,"peakActiveThreads");
+        Assert.isTrue(n>=2 && n<=4,"parallel thread count");
+        return n;
+    }
+    function rejection(id:int,name:string):string {
+        let reply=Service.send(id,"call",Wasm.input(name,[]));
+        Assert.isTrue(Json.get(reply,"error")!=0,"expected rejection for "+name);
+        return Json.str(reply,"error");
+    }
+    function options(id:int,file:string,expected:int):void {
+        let invalid=Service.send(id,"open",Wasm.options(file,17,Json.object()));
+        Assert.equal(Json.str(invalid,"kind"),"RangeError");
+        let reserved=Json.object();Json.set(reserved,"__pengu_dispatch","forbidden");
+        let shadow=Service.send(id,"open",Wasm.options(file,-1,reserved));
+        Assert.equal(Json.str(shadow,"kind"),"TypeError");
+        for(n of [0,1,2]){
+            Wasm.start(id,file,n);
+            Wasm.expect(id,"Jobs_batch",[],Json.num(expected,"batch"));
+            let stats=Service.call(id,"stats",Json.array());
+            Assert.equal(Json.num(stats,"threadsStarted"),n);
+            Assert.equal(Json.str(stats,"mode"),n==0?"local":"node");
+            Assert.includes(this.rejection(id,"Jobs_huge"),"65536");
+        }
+    }
+    function node(dir:string,expected:int):void {
+        let id=Wasm.service();let source=dir+"/node.mjs";
+        let imports=Wasm.load(id,dir+"/node.wasm");
+        let shape="[{\"module\":\"env\",\"name\":\"__pengu_dispatch\",\"kind\":\"function\"}]";
+        Assert.isTrue(JsonData.equal(Json.dump(imports),shape),"dispatch import");
+        Wasm.start(id,source);
+        for(name of Json.keys(expected)){Wasm.expect(id,"Jobs_"+name,[],Json.num(expected,name));}
+        let stats=Service.call(id,"stats",Json.array());
+        Assert.equal(Json.str(stats,"mode"),"node");
+        let ids=Json.ints(Json.get(stats,"threadIds"));let seen:int[]=[];
+        for(n of ids){if(!seen.includes(n)){seen.push(n);}}
+        Assert.equal(seen.length,4);Assert.isFalse(ids.includes(Json.num(stats,"threadId")));
+        IO.print("Node worker IDs "+Json.dump(Json.words(ids))+" peak "+this.peak(stats));
+        let failure=this.rejection(id,"Jobs_fail");
+        Assert.includes(failure,"parallel input 1:");Assert.includes(failure,"zero");
+        Assert.includes(this.rejection(id,"Jobs_huge"),"65536");
+        Wasm.expect(id,"Jobs_ordered",[],Json.num(expected,"ordered"));
+        this.options(id,source,expected);
+        Wasm.close(id);
+    }
+    function result(value:int,expected:int,parallel:bool):void {
+        let calls=Json.get(value,"calls");let stats=Json.get(value,"stats");let i=0;
+        for(name of Json.keys(expected)){
+            Assert.equal(Json.num(Json.item(calls,i),"value"),Json.num(expected,name),name);i++;
+        }
+        let message=Json.str(Json.item(calls,i),"error");
+        Assert.includes(message,"zero");
+        if(parallel){
+            Assert.includes(message,"parallel input 1:");
+            IO.print("Chrome dedicated worker peak "+this.peak(stats));
+        }
+        Assert.equal(Json.str(stats,"mode"),parallel?"web":"local");
+        Assert.equal(Json.num(stats,"threadsStarted"),parallel?4:0);
+        Assert.equal(Json.num(Json.item(calls,i+1),"value"),Json.num(expected,"ordered"));
+    }
+    function browser(dir:string,expected:int):void {
+        let page=Browser.start();Browser.page(page);
+        let route=Json.object();let headers=Json.object();
+        Json.set(headers,"Cross-Origin-Opener-Policy","same-origin");
+        Json.set(headers,"Cross-Origin-Embedder-Policy","require-corp");
+        Json.put(route,"headers",headers);Json.set(route,"body","<!doctype html><title>Pengu</title>");
+        Json.set(route,"contentType","text/html");
+        let map=Json.object();Json.put(map,"/",route);
+        Service.call(page,"route",map);Browser.action(page,"goto","https://pengu.test/");
+        let p=Json.object();Json.set(p,"js",Fs.utf8(dir+"/browser.js"));
+        Json.set(p,"wasm",Fs.base64(dir+"/browser.wasm"));
+        let calls=Json.array();
+        for(name of Json.keys(expected)){Json.push(calls,Json.list(["Jobs_"+name]));}
+        Json.push(calls,Json.list(["Jobs_fail"]));Json.push(calls,Json.list(["Jobs_ordered"]));
+        Json.put(p,"calls",calls);
+        this.result(Browser.runtime(page,"calls",p),expected,false);
+        this.result(Browser.runtime(page,"worker",Browser.packet("calls",p)),expected,true);
+        Browser.clean(page,false);Browser.close(page);
+    }
+}
+export {Pool}

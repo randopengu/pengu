@@ -1,0 +1,36 @@
+import layout "../src/frame.pgl";
+import {IO,Process} from "packages/node";
+import {Inputs} from "./inputs.pg";
+import {Port,Replay} from "./port.pg";
+
+// Each input line has three integers. The optional label belongs to the capture tool.
+component OneTick {
+    function run(keys:int[],all:bool,changed:bool):void {
+        let id=all?Replay.compare(keys):Replay.play("--node",keys);
+        let g=Frame.create();
+        IO.check(Port.size(id)==2184,"Unexpected trace length");
+        Port.copy(id,2146,g);
+        IO.check(g.player.z==9503 && g.kills==16,"Approach");
+        Port.copy(id,2147,g);
+        IO.check(g.player.z==(changed?9503:9506),"First forward step");
+        Port.copy(id,2183,g);
+        IO.check(g.player.health==95 && g.kills==16 && g.objective==5,"Final state");
+        IO.check(g.player.z==(changed?10013:10028) && g.mode==(changed?2:5),"Exit");
+        this.report(id,g,changed);
+        Port.close(id);
+    }
+    function report(id:int,g:Frame,changed:bool):void {
+        let name=changed?"One tick late":"Original";
+        let status=g.mode==5?"sector clear":"still playing";
+        IO.print(name+"    z = "+StringUtils.intToString(g.player.z)+"    "+status);
+        IO.print("SHA256 "+Port.hash(id));
+    }
+    function main():void {
+        let args=Process.args();
+        let all=args.length>0 && args[0]=="--all";
+        let keys=Inputs.read("tests/mission.trace");
+        this.run(keys,all,false);
+        Inputs.variant(keys);
+        this.run(keys,all,true);
+    }
+}

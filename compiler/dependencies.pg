@@ -1,0 +1,104 @@
+import {C, Context, Method} from "./context.pg";
+import {Chars} from "./chars.pg";
+import {Symbols} from "./symbols.pg";
+import {Unions} from "./unions.pg";
+import {Instructions} from "./instructions.pg";
+
+struct Reach { root:int, pending:int[], seen:int[] }
+
+component Dependencies {
+    // Built-ins have negative keyword IDs. A service is the resolved symbol
+    // in its defining module, so identically named components stay distinct.
+    function effect(c:C):int {
+        let k=Context.peek(c);
+        if(k==236 || k==240 || k==257 || k==291 || k==290){return -k;}
+        if(!Context.identifier(k) || Symbols.lexical(c,c.unit,k)<0){Context.fail(c,395);}
+        let id=Symbols.resolve(c,c.unit,k);
+        if(c.symbols[id].category!=1){Context.fail(c,395);}
+        return id+1;
+    }
+    function read(c:C,f:Method):void {
+        f.effectAt=c.pos;
+        Context.need(c,288);
+        Context.need(c,40);
+        while(!Context.eat(c,41)){
+            let id=this.effect(c);
+            if(Unions.member(f.allows,id)>=0){Context.fail(c,396);}
+            f.allows.push(id);
+            Context.take(c);
+            if(Context.peek(c)!=41){Context.need(c,44);}
+        }
+    }
+    function require(c:C,r:Reach,id:int):void {
+        let f=c.methods[r.root];
+        if(Unions.member(f.allows,id)>=0){return;}
+        c.unit=f.unit;c.pos=f.effectAt;
+        if(id<0){Context.mismatch(c,397,id,0);}
+        let symbol=c.symbols[id-1];
+        let start=c.at[symbol.start-1];
+        if(symbol.name>=100000 && symbol.name<1000000){start=c.at[symbol.name-100000];}
+        Context.mismatch(c,397,start+1,Chars.word(c.src,start,c.src.length)-start);
+    }
+    // An explicit signature is a checked boundary. Infer through unannotated
+    // code, visiting each member of a recursive group at most once per root.
+    function call(c:C,r:Reach,id:int):void {
+        if(r.seen[id]==r.root){return;}
+        r.seen[id]=r.root;
+        let target=c.methods[id];
+        if(target.effectAt<0){r.pending.push(id);return;}
+        let i=0;
+        while(i<target.allows.length){
+            this.require(c,r,target.allows[i]);
+            i=i+1;
+        }
+    }
+    function indirect(c:C,r:Reach,ty:int):void {
+        let i=0;
+        while(i<c.ext.closures.length){
+            let fn=c.ext.closures[i];
+            if(fn.ty==ty){this.call(c,r,fn.target);}
+            i=i+1;
+        }
+    }
+    function direct(c:C,r:Reach,p:int,op:int):void {
+        if(op==24){this.require(c,r,-236);}
+        if(op==31 || op==32){this.require(c,r,-240);}
+        if(op==33){this.require(c,r,-257);}
+        if(op==9 || op==14){this.require(c,r,-290);}
+        if(op==6 && c.code[p+2]>0 && c.code[p+2]<6){this.require(c,r,-290);}
+    }
+    function step(c:C,r:Reach,p:int):void {
+        let op=c.code[p];
+        if(op==42 || op==44){this.require(c,r,-291);}
+        if(op==17 || op==28 || op==42 || op==44){this.call(c,r,c.code[p+1]);return;}
+        if(op==41){this.indirect(c,r,c.code[p+1]);return;}
+        this.direct(c,r,p,op);
+    }
+    function scan(c:C,r:Reach,f:Method):void {
+        if(f.host!=0){
+            let service=Symbols.find(c,f.unit,f.owner);
+            if(service<0){Context.fail(c,395);}
+            this.require(c,r,service+1);
+            return;
+        }
+        let p=f.ops;
+        let i=0;
+        while(i<f.size){
+            this.step(c,r,p);
+            p=Instructions.next(c,p);
+            i=i+1;
+        }
+    }
+    function validate(c:C):void {
+        let r:Reach={root:0,pending:[],seen:arrayFill(c.methods.length,-1)};
+        while(r.root<c.methods.length){
+            if(c.methods[r.root].effectAt>=0){
+                r.seen[r.root]=r.root;
+                r.pending.push(r.root);
+                while(r.pending.length>0){this.scan(c,r,c.methods[r.pending.pop()]);}
+            }
+            r.root=r.root+1;
+        }
+    }
+}
+export {Dependencies}

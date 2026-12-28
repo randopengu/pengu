@@ -1,0 +1,21 @@
+abstract component Root {
+    @instance state { value:int=0; }
+    constructor(n:int){this.value=n;}
+    private function offset():int{return 2;}
+    protected function read():int{return this.value+this.offset();}
+    abstract function cost(n:int):int;
+    function total():int{return this.cost(this.read());}
+}
+component Middle extends Root {
+    constructor(n:int){super(n+1);}
+    function cost(n:int):int{return n*2;}
+}
+component Leaf extends Middle {
+    constructor(n:int){super(n+1);}
+    function cost(n:int):int{return super.cost(n)+2;}
+    function valueNow():int{return this.total();}
+}
+component Probe {
+    function run():int{let a=Leaf(6);let b=Leaf(9);return a.valueNow()+b.valueNow();}
+    function independently():int{let a=Leaf(6);return a.valueNow();}
+}

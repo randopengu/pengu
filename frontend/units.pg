@@ -1,0 +1,88 @@
+import {SourceBudget} from "../compiler/limits.pg";
+import {Json,Path,Fs,System} from "packages/node";
+import {Tools} from "../integration/common.pg";
+import {Cache,Store} from "./cache.pg";
+import {Diagnostics} from "./errors.pg";
+import {Resolve,Module} from "./resolve.pg";
+import {Invoke,Response} from "./invoke.pg";
+
+struct Units {
+    root:string,compiler:string,cache:Store,files:string[],paths:string[],
+    active:bool[],src:int[],ends:int[],links:int[][]
+}
+
+component Graph {
+    function load(compiler:string,file:string,root:string="",cache:string=""):Units {
+        System.require(Fs.file(compiler),"missing compiler image, run pengu bootstrap --install");
+        let main=Resolve.unit(file);
+        let base=root==""?Path.parent(main.file):Path.real(root);
+        let graph:Units={root:base,compiler:compiler,cache:Cache.open(cache,compiler),files:[],
+                         paths:[],active:[],src:[],ends:[],links:[]};
+        this.visit(graph,main,0);
+        return graph;
+    }
+    function find(g:Units,path:string):int {
+        for(i in 0..g.files.length){
+            if(g.files[i]==path){
+                System.require(!g.active[i],"cyclic import at "+path);
+                return i;
+            }
+        }
+        return -1;
+    }
+    function visit(g:Units,m:Module,depth:int):int {
+        Resolve.validate(m,g.root);
+        let known=this.find(g,m.file);
+        if(known>=0){return known;}
+        let id=g.files.length;
+        System.require(id<1024 && depth<64 && Fs.size(m.file)<=131072,"source module budget");
+        let src=Tools.units(Tools.lines(m.file));src.push(10);
+        System.require(g.src.length+src.length<=SourceBudget.units(false),"Pengu frontend source budget exceeded");
+        g.files.push(m.file);g.active.push(true);
+        g.paths.push(m.label==""?Path.relative(g.root,m.file):m.label);
+        for(ch of src){g.src.push(ch);}
+        g.ends.push(g.src.length);
+        let edges:int[]=[];
+        g.links.push(edges);
+        let requests=Cache.imports(g.cache,g.compiler,m.file,src);
+        Diagnostics.check(requests,[m.file],src,[src.length]);
+        let p=0;
+        while(p<requests.length){
+            let n=requests[p++];
+            System.require(n>0 && n<=requests.length-p,"invalid import path length");
+            let chars=requests.slice(p,p+n);p+=n;
+            for(ch of chars){System.require(ch!=0,"expected an explicit relative import in "+m.file);}
+            let name=StringUtils.fromUnits(chars);
+            edges.push(this.visit(g,Resolve.dependency(m,name),depth+1));
+        }
+        g.active[id]=false;
+        return id;
+    }
+    function links(g:Units):int {
+        let result=Json.array();
+        for(edges of g.links){Json.push(result,Json.words(edges));}
+        return result;
+    }
+    function args(g:Units):int {
+        let paths=Json.array();
+        for(path of g.paths){Json.push(paths,Json.words(Tools.units(path)));}
+        let args=Json.array();
+        Json.push(args,Json.words(g.src));Json.push(args,Json.words(g.ends));
+        Json.push(args,paths);Json.push(args,this.links(g));
+        return args;
+    }
+    function invoke(g:Units,name:string,args:int,tier:string="vm"):Response {
+        let r=Invoke.call(g.compiler,name,args,tier,true);
+        Diagnostics.check(r.words,g.paths,g.src,g.ends);
+        return r;
+    }
+    function web(g:Units,profile:int=1):int[] {
+        if(profile==4){this.visit(g,Resolve.runtime(Tools.file("compiler/runtime/dom.pg")),0);}
+        let first=g.paths.length;
+        this.visit(g,Resolve.runtime(Tools.file("compiler/runtime/strings.pg")),0);
+        let args=this.args(g);
+        Json.push(args,Json.integer(first));Json.push(args,Json.integer(profile));
+        return this.invoke(g,"web",args).words;
+    }
+}
+export {Graph,Units}

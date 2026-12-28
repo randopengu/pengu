@@ -1,0 +1,54 @@
+import {IO,Fs,Path,Process,System} from "packages/node";
+import {Args,Tools} from "../integration/common.pg";
+import {Download} from "./download.pg";
+
+// WAMR is an external Wasm interpreter. Build only its static library.
+// Imports, the heap, the scheduler and UI are provided by platform/wasm.
+component InstallWamr {
+    function source(stage:string,archive:string,patch:string):string {
+        let url="https://codeload.github.com/wasm-micro-runtime/wasm-micro-runtime/tar.gz/refs/tags/WAMR-2.4.6";
+        let sha="6a8de3f74671a72698b4bd61a96c1ce8966db077b2adad7b720757cfd9caff62";
+        let file=Download.verified(url,sha,stage,archive);
+        let src=stage+"/src";
+        Fs.mkdir(src,true);
+        Download.command("tar",["-xzf",file,"--strip-components=1","-C",src]);
+        Download.command("patch",["-p1","-d",src,"-i",patch]);
+        return src;
+    }
+    function build(src:string,target:string):void {
+        let options=["-S",src,"-B",target,
+            "-DCMAKE_BUILD_TYPE=Release","-DBUILD_SHARED_LIBS=OFF",
+            "-DWAMR_BUILD_INTERP=1","-DWAMR_BUILD_FAST_INTERP=1",
+            "-DWAMR_BUILD_AOT=0","-DWAMR_BUILD_JIT=0",
+            "-DWAMR_BUILD_FAST_JIT=0","-DWAMR_BUILD_LIBC_WASI=0",
+            "-DWAMR_BUILD_LIBC_BUILTIN=0","-DWAMR_BUILD_SIMD=0",
+            "-DWAMR_BUILD_INSTRUCTION_METERING=1","-DWAMR_BUILD_CUSTOM_NAME_SECTION=0",
+            "-DWAMR_BUILD_LOAD_CUSTOM_SECTION=1","-DWAMR_BUILD_MULTI_MODULE=0",
+            "-DWAMR_BUILD_REF_TYPES=1","-DWAMR_BUILD_BULK_MEMORY=1",
+            "-DWAMR_BUILD_DUMP_CALL_STACK=0","-DWAMR_DISABLE_HW_BOUND_CHECK=1",
+            "-DWAMR_BUILD_SHRUNK_MEMORY=0","-DCMAKE_C_FLAGS=-DWASM_TABLE_MAX_SIZE=4096"];
+        Download.command("cmake",options,120000);
+        Download.command("cmake",["--build",target,"--target","vmlib","--parallel","4"],600000);
+    }
+    function main():void {
+        let args=Process.args();
+        let archive=Args.take(args,"--archive",System.env("PENGU_WAMR_ARCHIVE"));
+        let dir=Path.absolute(Args.take(args,"--dir",Tools.file(".tools/wamr")));
+        Args.done(args);
+        let patch=Tools.file("tools/wamr-host.patch");
+        let key="pengu-wasm-host-v3-"+System.os()+"-"+System.arch()+"-"+Fs.hash(patch)+"-"+Fs.hash(Tools.file("tools/install-wamr.pg"));
+        let library=dir+"/libiwasm.a";
+        let stamp=dir+"/version";
+        if(Fs.file(library) && Fs.file(stamp) && Fs.utf8(stamp)==key){IO.print(library);return;}
+        Fs.mkdir(dir,false);
+        let stage=Fs.temp(dir);
+        let src=this.source(stage,archive,patch);
+        this.build(src,stage+"/build");
+        Fs.copy(src+"/LICENSE",dir+"/LICENSE");
+        Fs.create(stage+"/version",key);
+        Fs.rename(stage+"/build/libiwasm.a",library);
+        Fs.rename(stage+"/version",stamp);
+        IO.print(library);
+    }
+}
+export {InstallWamr}

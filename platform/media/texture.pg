@@ -1,0 +1,88 @@
+import {GL} from "./gl.pg";
+import {Resources,Assets} from "./resources.pg";
+import {Memory} from "../../native/sys/memory.pg";
+
+struct Target {id:int,depth:int,map:int,w:int,h:int,unit:int}
+component Texture {
+    function create(unit:int,kind:int):int {
+        if(!bridgeU32Lt(unit,16)){throw "invalid texture unit";}
+        let out=GL.slot();
+        GL.glGenTextures(1,out);
+        let id=Memory.get32(out);
+        try{
+            GL.glActiveTexture(33984+unit);
+            GL.glBindTexture(kind,id);
+            // Trilinear minification and linear magnification. Clamp 2D maps.
+            GL.glTexParameteri(kind,10241,9987);
+            GL.glTexParameteri(kind,10240,9729);
+            if(kind==3553){
+                GL.glTexParameteri(kind,10242,33071);
+                GL.glTexParameteri(kind,10243,33071);
+            }
+            GL.check("texture");
+            return id;
+        }catch(e){GL.glDeleteTextures(1,out);throw e;}
+    }
+    function dimensions(w:int,h:int):bool {
+        return bridgeU32Lt(w-1,8192) && bridgeU32Lt(h-1,8192);
+    }
+    function upload(r:Assets,p:int[]):int {
+        let unit=p[0];let w=p[1];let h=p[2];let layers=p[3];
+        if(!this.dimensions(w,h) || !bridgeU32Lt(layers,257)){throw "invalid texture dimensions";}
+        let bytes=bridgeSignExtend(w)*h*(layers>0?layers:1)*4;
+        let pixels=Resources.slice(r,p[4],bytes);
+        let kind=layers>0?35866:3553;
+        let id=this.create(unit,kind);
+        try{
+            if(layers>0){GL.glTexImage3D(kind,0,32856,w,h,layers,0,6408,5121,pixels);}
+            else{GL.glTexImage2D(kind,0,32856,w,h,0,6408,5121,pixels);}
+            GL.glGenerateMipmap(kind);
+            GL.check("texture upload");
+            return id;
+        }catch(e){GL.glDeleteTextures(1,GL.slot(id));throw e;}
+    }
+    function empty():Target {
+        let t:Target={id:0,depth:0,map:0,w:0,h:0,unit:0};return t;
+    }
+    function close(t:Target):void {
+        if(t.id!=0){GL.glDeleteFramebuffers(1,GL.slot(t.id));t.id=0;}
+        if(t.depth!=0){GL.glDeleteRenderbuffers(1,GL.slot(t.depth));t.depth=0;}
+        if(t.map!=0){GL.glDeleteTextures(1,GL.slot(t.map));t.map=0;}
+    }
+    function prepare(t:Target,unit:int):void {
+        t.map=this.create(unit,3553);t.unit=unit;
+        let id=GL.slot();let depth=GL.slot();
+        GL.glGenFramebuffers(1,id);
+        GL.glGenRenderbuffers(1,depth);
+        t.id=Memory.get32(id);t.depth=Memory.get32(depth);
+        GL.check("create framebuffer");
+    }
+    function begin(t:Target,unit:int,w:int,h:int):void {
+        if(!this.dimensions(w,h)){throw "invalid framebuffer size";}
+        if(t.id==0){this.prepare(t,unit);}
+        if(t.unit!=unit){throw "render target unit changed";}
+        GL.glActiveTexture(33984+unit);
+        GL.glBindTexture(3553,0);
+        GL.glBindFramebuffer(36160,t.id);
+        if(t.w==w && t.h==h){return;}
+        // RGBA8 color texture and a DEPTH_COMPONENT24 renderbuffer.
+        GL.glBindTexture(3553,t.map);
+        GL.glTexImage2D(3553,0,32856,w,h,0,6408,5121,0);
+        GL.glFramebufferTexture2D(36160,36064,3553,t.map,0);
+        GL.glBindRenderbuffer(36161,t.depth);
+        GL.glRenderbufferStorage(36161,33190,w,h);
+        GL.glFramebufferRenderbuffer(36160,36096,36161,t.depth);
+        if(GL.glCheckFramebufferStatus(36160)!=36053){throw "incomplete framebuffer";}
+        GL.glBindTexture(3553,0);
+        GL.check("framebuffer resize");
+        t.w=w;t.h=h;
+    }
+    function finish(t:Target):void {
+        if(t.id==0){throw "missing render target";}
+        GL.glBindFramebuffer(36160,0);
+        GL.glActiveTexture(33984+t.unit);
+        GL.glBindTexture(3553,t.map);
+        GL.glGenerateMipmap(3553);
+    }
+}
+export {Texture,Target}

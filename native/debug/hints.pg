@@ -1,0 +1,83 @@
+import {Flow} from "./flow.pg";
+import {Run} from "../vm/state.pg";
+import {IO} from "../sys/io.pg";
+import {Memory} from "../sys/memory.pg";
+import {Writer,Out} from "../sys/writer.pg";
+import {Trace,Session} from "./state.pg";
+import {Values} from "./values.pg";
+import {Tiny} from "./net.pg";
+import {Write,Features} from "./features.pg";
+import {Rank} from "./rank.pg";
+
+struct Hint {entry:int,hops:int,matches:bool,score:decimal}
+
+component Hints {
+    function weights(path:string):decimal[] {
+        let data=IO.load(path,2*Tiny.size());let bytes:int[]=[];
+        for(i in 0..data.n){bytes.push(Memory.get8(data.data+i));}
+        return Tiny.decode(bytes);
+    }
+    function record(r:Run,s:Session,i:int):Write {
+        let c=s.history[i%32];
+        let t=r.p.methods[c.id].locals[c.slot];
+        let inputs:int[]=[];
+        for(j in 0..c.origins.used){inputs.push(c.origins.ids[j]);}
+        let w:Write={
+            row:i,key:s.files[c.id]+":"+c.line,eligible:!c.parameter && t==1,
+            version:i+1,inputs:inputs,before:c.known?Values.saved(t,c.before):"",
+            after:Values.saved(t,c.after),frame:c.serial,slot:c.slot,
+            depth:Flow.has(s.operand,i+1)?0:-1,feedsSame:false,feedsBad:false,
+            sameSlot:false,copies:false,takesBad:false
+        };
+        return w;
+    }
+    function zero(r:Run,s:Session):bool {return (r.status==2 || r.status==4) && s.right==0;}
+    function select(r:Run,path:string):Hint[] {
+        let results:Hint[]=[];
+        let s=Trace.get(r);let f=s.stack[s.depth];
+        let q=r.p.methods[f.id].code[f.pc];
+        let bounds=r.status==5 && Trace.bounds(q);
+        if(!bounds && !this.zero(r,s)){return results;}
+        let writes:Write[]=[];let start=s.writes>32?s.writes-32:0;
+        for(i in start..s.writes){writes.push(this.record(r,s,i));}
+        let bad=bounds?StringUtils.intToString(bridgeNarrow(s.right)):"0";
+        let rows=Features.linked(writes,bad,f.serial,bounds);
+        if(rows.length==0){return results;}
+        let scores=Rank.scores(rows,this.weights(path));
+        for(i of Rank.unique(rows,scores)){
+            let c=rows[i];let write=writes[c.row-start];
+            let hint:Hint={entry:c.row,hops:c.hops,matches:write.after==bad,score:scores[i]};
+            results.push(hint);
+            if(results.length==3){break;}
+        }
+        return results;
+    }
+    function describe(r:Run,path:string):void {
+        let s=Trace.get(r);let hints=this.select(r,path);
+        if(hints.length==0){IO.err("No linked integer writes to rank for this failure.");return;}
+        IO.err("Possible causes (experimental ranking, verify each write):");
+        for(i in 0..hints.length){
+            let h=hints[i];let c=s.history[h.entry%32];
+            let name=r.p.methods[c.id].bindings[c.slot];let before=c.known?Values.saved(1,c.before)+" -> ":"";
+            let link=h.hops==0?"direct read":"upstream by "+h.hops;
+            IO.err("  "+(i+1)+". "+s.files[c.id]+":"+c.line+"  "+name+" = "+before+Values.saved(1,c.after)
+                +"  ("+link+(h.matches?", matches operand":"")+")");
+        }
+    }
+    function json(out:Writer,r:Run,path:string):void {
+        let hints=this.select(r,path);let s=Trace.get(r);
+        Out.raw(out,",\"ranking\":{\"model\":\"pengu-rank-1\",\"experimental\":true,\"candidates\":[");
+        for(i in 0..hints.length){
+            let h=hints[i];let c=s.history[h.entry%32];
+            Out.comma(out,i);Out.raw(out,"{\"file\":");Out.text(out,s.files[c.id]);
+            Out.raw(out,",\"line\":");Out.number(out,c.line);
+            Out.raw(out,",\"version\":");Out.number(out,h.entry+1);
+            Out.raw(out,",\"hops\":");Out.number(out,h.hops);
+            Out.raw(out,",\"matches_operand\":");Out.boolValue(out,h.matches);
+            Out.raw(out,",\"score\":");Out.real(out,h.score);
+            Out.byte(out,125);
+        }
+        Out.raw(out,"]}");
+    }
+}
+export {Hints}

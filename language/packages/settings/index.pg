@@ -1,0 +1,76 @@
+import {PortableJson} from "packages/json";
+
+struct Setting {key:string, value:string, source:string, priority:int}
+
+component Settings {
+    @instance state {entries:Setting[]=[]; typed:string[]=[]; kinds:string[]=[];}
+    private function index(key:string):int {
+        for(i in 0..this.entries.length){if(this.entries[i].key==key){return i;}}
+        return -1;
+    }
+    // Declare the schema before loading values. Plain layers supply JSON
+    // spelling for every non-string key. JSON layers preserve their actual kind.
+    function requireType(key:string,kind:string):void {
+        if(this.has(key) || this.typed.includes(key)){throw "Settings: declare once before loading "+key;}
+        if(!["string","number","bool","null","array","object"].includes(kind)){
+            throw "Settings: unsupported type "+kind;
+        }
+        this.typed.push(key);this.kinds.push(kind);
+    }
+    private function check(key:string,kind:string,value:string):void {
+        let i=this.typed.indexOf(key);
+        if(i<0){return;}
+        let expected=this.kinds[i];let actual=kind;
+        if(actual==""){
+            if(expected=="string"){return;}
+            let doc=PortableJson.parse(value);
+            actual=doc.nodes[doc.root].kind;
+        }
+        if(expected!=actual){throw "Settings: expected "+expected+" for "+key;}
+    }
+    function put(source:string,priority:int,key:string,value:string):void {
+        this.check(key,"",value);
+        this.assign(source,priority,key,value);
+    }
+    private function assign(source:string,priority:int,key:string,value:string):void {
+        let item:Setting={key:key,value:value,source:source,priority:priority};
+        let i=this.index(key);
+        if(i<0){this.entries.push(item);}
+        else if(this.entries[i].priority<=priority){this.entries[i]=item;}
+    }
+    function layer(source:string,priority:int,keys:string[],values:string[]):void {
+        if(keys.length!=values.length){throw "Settings: keys and values differ in length";}
+        for(i in 0..keys.length){this.check(keys[i],"",values[i]);}
+        for(i in 0..keys.length){this.assign(source,priority,keys[i],values[i]);}
+    }
+    function json(source:string,priority:int,text:string):void {
+        let doc=PortableJson.parse(text);
+        let root=doc.nodes[doc.root];
+        if(root.kind!="object"){throw "Settings: expected JSON object";}
+        let values:string[]=[];
+        for(id of root.children){
+            let node=doc.nodes[id];
+            this.check(root.keys[values.length],node.kind,node.text);
+            values.push(node.kind=="string"?node.text:PortableJson.render(doc,id));
+        }
+        for(i in 0..values.length){this.assign(source,priority,root.keys[i],values[i]);}
+    }
+    function has(key:string):bool {return this.index(key)>=0;}
+    function get(key:string,fallback:string=""):string {
+        let i=this.index(key);
+        if(i<0){return fallback;}
+        return this.entries[i].value;
+    }
+    function explain(key:string):Setting {
+        let i=this.index(key);
+        if(i<0){throw "Settings: missing "+key;}
+        let item=this.entries[i];
+        return {key:key,value:item.value,source:item.source,priority:item.priority};
+    }
+    function keys():string[] {
+        let result:string[]=[];
+        for(item of this.entries){result.push(item.key);}
+        return result;
+    }
+}
+export {Settings,Setting}

@@ -1,0 +1,45 @@
+import layout "../src/frame.pgl";
+import {IO} from "packages/node";
+import {Materials} from "./material.pg";
+import {BoxTree} from "packages/p3d/spatial/tree.pg";
+
+component Tree {
+    function gather(game:Frame):void {
+        let m=Materials.table();
+        let material:int[]=[0,m.DECK,m.WALL,m.VENT,m.CRATE,m.PLATE,m.DARK,m.TREAD,m.PLATE,m.GRATE];
+        for(let i=0;i<game.solids.index(game.solidEnd);i=i+1){
+            let k=game.solids[i].material;
+            if(k==10){continue;}
+            BoxTree.add(game.solids[i].minX,game.solids[i].minY,game.solids[i].minZ,
+                game.solids[i].maxX,game.solids[i].maxY,game.solids[i].maxZ,material[k]);
+        }
+        for(let i=0;i<game.pads.length;i=i+1){
+            let x=game.pads[i].x;let z=game.pads[i].z;let y=game.pads[i].y+8;
+            BoxTree.add(x-110,y-6,z-110,x+110,y+4,z+110,m.ICE);
+        }
+        BoxTree.add(-211,430,514,211,718,936,m.ICE);
+        BoxTree.add(-146,543,501,146,684,514,m.ICE);
+        for(let s= -1;s<=1;s=s+2){
+            let x=s*434;
+            BoxTree.add(x-8,72,1888,x+8,408,1900,m.FIRE);
+            x=s*495;
+            BoxTree.add(x-20,370,9240,x+20,800,9270,m.ICE);
+            x=s*380;
+            BoxTree.add(x-9,843,10233,x+9,1297,10255,m.LIME);
+        }
+        for(let j=0;j<3;j=j+1){
+            let z= -1820+j*307;
+            BoxTree.add(-143,458,z-11,143,467,z+11,m.LAMP);
+        }
+    }
+    function append(dest:int[],game:Frame):void {
+        BoxTree.reset();
+        this.gather(game);
+        let data=BoxTree.build();
+        IO.print("Ray scene: "+StringUtils.intToString(data.length/4)+" BVH nodes");
+        let n=dest.length;
+        dest.resize(n+65536,0);
+        for(let i=0;i<data.length;i=i+1){dest[n+i]=data[i];}
+    }
+}
+export {Tree}

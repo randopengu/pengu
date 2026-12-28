@@ -1,0 +1,165 @@
+import {Run,State} from "../vm/state.pg";
+import {Session,Runtime} from "../vm/runtime.pg";
+import {Text} from "../vm/text.pg";
+import {Wire} from "../vm/wire.pg";
+import {Model,Program,Func,Op,Global} from "../image/model.pg";
+import {Verify} from "../image/verify.pg";
+import {JsonProgram} from "../image/json_program.pg";
+import {JSON,Json} from "../sys/json.pg";
+import {Read} from "../sys/read.pg";
+import {IO,Buffer} from "../sys/io.pg";
+import {Utf,Bytes} from "../sys/utf8.pg";
+import {Arena} from "../sys/memory.pg";
+import {Writer,Out} from "../sys/writer.pg";
+
+struct Result {output:string,status:int,error:string,fuel:long,tier:string,logs:string[],id:int,pc:int}
+component Check {
+    state {count:int=0;}
+    function ok(test:bool,message:string):void {
+        if(!test){throw "assertion failed: "+message;}
+        this.count++;
+    }
+    function number(value:long,expected:long,message:string):void {
+        if(value!=expected){
+            throw message+": expected "+StringUtils.longToString(expected)+", got "+StringUtils.longToString(value);
+        }
+        this.count++;
+    }
+    function text(value:string,expected:string,message:string):void {
+        if(value!=expected){throw message+": expected "+expected+", got "+value;}
+        this.count++;
+    }
+    function done():void {IO.out("Native Pengu checks passed: "+this.count);}
+    function reject(p:Program,message:string,needle:string=""):void {
+        try{Verify.program(p);}
+        catch(e){
+            this.ok(needle=="" || StringUtils.contains(e,needle),message+" unexpected error "+e);
+            return;
+        }
+        throw message+" accepted invalid program";
+    }
+    function execute(s:Session,id:int):Result {
+        let r=s.r;
+        let v=Runtime.invoke(s,id);
+        let result:Result={output:"",status:r.status,error:"",fuel:r.fuel,tier:s.tier,logs:[],id:r.faultId,pc:r.faultPc};
+        if(r.status!=0){result.error=Text.failure(r);return result;}
+        let t=r.p.methods[id].result;
+        if(t!=3){
+            let w=Out.make(16777216);r.wire=262144;
+            Wire.write(w,r,t,v);result.output=Utf.decode(w.data,w.n);
+        }
+        result.logs=r.logs;
+        Runtime.commit(s);
+        return result;
+    }
+    function call(s:Session,name:string,args:string="[]",fuel:int=1000000,depth:int=64):Result {
+        let id=Model.resolve(s.r.p,name);
+        Runtime.begin(s,fuel);
+        s.r.maxDepth=depth;
+        Wire.arguments(s.r,s.r.p.methods[id],Fixture.json(args).items);
+        return this.execute(s,id);
+    }
+    function value(s:Session,name:string,expected:string,args:string="[]",fuel:int=1000000):Result {
+        let r=this.call(s,name,args,fuel);
+        if(r.status!=0){throw name+" failed: "+r.error;}
+        this.text(r.output,expected,name);
+        return r;
+    }
+    function invalidCall(s:Session,name:string,args:string):void {
+        try{this.call(s,name,args);}
+        catch(e){this.ok(e!="","empty error");return;}
+        throw "unexpected argument acceptance "+name+" "+args;
+    }
+    function same(x:Result,y:Result,caseName:string):void {
+        this.number(y.status,x.status,caseName+" status");
+        this.number(y.fuel,x.fuel,caseName+" fuel");
+        this.text(y.output,x.output,caseName+" result");
+        this.text(y.error,x.error,caseName+" error");
+        this.number(y.logs.length,x.logs.length,caseName+" log length");
+        for(i in 0..x.logs.length){this.text(y.logs[i],x.logs[i],caseName+" log "+i);}
+    }
+    function committed(a:Session,b:Session,c:Session,osr:bool,probe:string,label:string):void {
+        let y=this.call(a,probe);
+        this.same(y,this.call(b,probe),label+" committed LLVM");
+        if(osr){this.same(y,this.call(c,probe),label+" committed OSR");}
+    }
+    function boundaries(p:Program,name:string,args:string,max:int,osr:bool=true,probe:string=""):void {
+        let a=Runtime.open(p,2,0,0,2);let b=Runtime.open(p,2,1,0,2);let c=Runtime.open(p,2,100000,1,2);
+        let m=Arena.mark();
+        try{
+            for(i in 1..max+1){
+                let x=this.call(a,name,args,i);let label=name+" at fuel "+i;
+                this.same(x,this.call(b,name,args,i),label+" LLVM");
+                if(osr){this.same(x,this.call(c,name,args,i),label+" OSR");}
+                if(probe!=""){this.committed(a,b,c,osr,probe,label);}
+                Arena.release(m);
+            }
+            if(osr){this.ok(c.loops.entries>0,"OSR never activated for "+name);}
+        }finally{Runtime.close(a);Runtime.close(b);Runtime.close(c);}
+    }
+    function tiers(p:Program,name:string,expected:string,args:string="[]"):void {
+        let cost:long=0;
+        let mark=Arena.mark();
+        let initial=Runtime.open(p,2,0,0,2);
+        try{cost=1000000-this.value(initial,name,expected,args).fuel;}
+        finally{Runtime.close(initial);}
+        Arena.release(mark);
+        for(tier in 0..3){
+            let s=Runtime.open(p,2,tier==2?10000:tier,1,2);
+            try{
+                // Measure both calls from the initial state. A successful
+                // invocation can change the next path through the function.
+                let fuel=bridgeNarrow(cost);
+                this.number(this.call(s,name,args,fuel-1).status,1,"insufficient fuel for "+name);
+                let r=this.value(s,name,expected,args);
+                this.number(1000000-r.fuel,cost,"tier cost");
+            }finally{Runtime.close(s);}
+            Arena.release(mark);
+        }
+    }
+}
+component Fixture {
+    function json(text:string):Json {
+        let data=Utf.cstr(text);
+        let b:Buffer={data:data,n:bridgeNarrow(Bytes.strlen(data))};
+        return JSON.parse(Read.fromBuffer(b));
+    }
+    function raw(text:string):Program {
+        let p=JsonProgram.read(this.json(text));
+        for(i in 0..p.methods.length){
+            let f=p.methods[i];
+            if(f.visibility==0){continue;}
+            f.alias=f.name;
+            Model.expose(p,i,f.name);
+        }
+        return p;
+    }
+    function op(k:int,x:int=0,y:int=0,z:int=0):Op {
+        let q=Model.op(k);q.x=x;q.y=y;q.z=z;return q;
+    }
+    function cell(t:int,bits:long):Op {
+        let q=this.op(30,t);q.bits=bits;return q;
+    }
+    function intValue(i:int):Op {return this.cell(1,bridgeZeroExtend(i));}
+    function local(i:int):Op {return this.op(3,i);}
+    function store(i:int):Op {return this.op(4,i);}
+    function ret():Op {return this.op(21);}
+    function binary(k:int,t:int=1):Op {return this.op(15,k,t);}
+    function variable(name:string,t:int,bits:long):Global {
+        let v=Model.initial(0);v.ty=t;v.bits=bits;
+        let g:Global={name:name,ty:t,value:v};return g;
+    }
+    function add(p:Program,name:string,code:Op[],result:int=1,visible:bool=true):Func {
+        let f=Model.method(name);
+        f.result=result;f.code=code;f.alias=name;
+        p.methods.push(f);
+        if(visible){f.visibility=1;Model.expose(p,p.methods.length-1,name);}
+        return f;
+    }
+    function single(code:Op[],result:int=1):Program {
+        let p=Model.program();
+        this.add(p,"main",code,result);
+        return p;
+    }
+}
+export {Result,Check,Fixture}

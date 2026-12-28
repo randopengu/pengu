@@ -1,0 +1,90 @@
+import {C, Context} from "./context.pg";
+import {Names} from "./names.pg";
+import {Write} from "./write.pg";
+import {Locals} from "./locals.pg";
+import {Copies} from "./copies.pg";
+import {Expr} from "./expr.pg";
+import {Simple} from "./simple.pg";
+import {ModelTable} from "./model.pg";
+
+// kind 0 is an ordinary for/while, 1 is an ascending range, 2 iterates values.
+struct Cursor { kind:int, key:int, writable:bool, index:int, source:int, ty:int }
+component Iteration {
+    function kind(c:C):int {
+        let p=c.pos;
+        if(c.tok[p]==202 || c.tok[p]==203){p=p+1;}
+        if(!Context.identifier(c.tok[p])){return 0;}
+        if(Names.isKey(c,c.tok[p+1],"in")){return 1;}
+        if(Names.isKey(c,c.tok[p+1],"of")){return 2;}
+        return 0;
+    }
+    function range(c:C,it:Cursor):void {
+        Expr.read(c,1);Write.one(c,4,it.index);
+        Context.need(c,11822);
+        it.source=Locals.alloc(c,1);
+        Expr.read(c,1);Write.one(c,4,it.source);
+    }
+    function values(c:C,it:Cursor):void {
+        let ty=Expr.read(c,0);
+        if((!ModelTable.vector(ty) || ModelTable.packed(ty)) && ty!=4){Context.fail(c,169);}
+        it.ty=ty;
+        it.source=this.capture(c,ty);
+        Write.one(c,1,0);Write.one(c,4,it.index);
+    }
+    function capture(c:C,ty:int):int {
+        let op=0;
+        if(c.last>=0){op=c.code[c.last];}
+        // A named borrow is immutable and can be used directly.
+        if(op==3 && c.modes[c.code[c.last+1]]!=0){
+            c.pc=c.pc-1;c.used=c.last;
+            return c.code[c.last+1];
+        }
+        let slot=Locals.alloc(c,ty);
+        if(c.strict && ty!=4 && (op==3 || op==8 || op==13)){
+            c.modes[slot]=1;c.ids[slot]=Copies.fresh(c);
+        }
+        Write.one(c,4,slot);
+        return slot;
+    }
+    function begin(c:C,hasInit:bool):Cursor {
+        let it:Cursor={kind:0,key:0,writable:false,index:-1,source:-1,ty:1};
+        if(!hasInit){return it;}
+        it.kind=this.kind(c);
+        if(it.kind==0){
+            if(Context.peek(c)!=59){Simple.eval(c);}
+            Context.need(c,59);
+            return it;
+        }
+        it.writable=Context.eat(c,202);
+        if(!it.writable){Context.eat(c,203);}
+        it.key=Context.name(c);
+        Context.take(c);
+        it.index=Locals.alloc(c,1);
+        if(it.kind==1){this.range(c,it);}
+        else{this.values(c,it);}
+        return it;
+    }
+    function condition(c:C,it:Cursor):void {
+        if(it.kind==0){Expr.read(c,2);return;}
+        Write.one(c,3,it.index);
+        Write.one(c,3,it.source);
+        if(it.ty==4){Write.one(c,11,3);}
+        else if(it.kind==2){Write.one(c,7,it.ty);}
+        Write.two(c,15,60,1);
+    }
+    function bind(c:C,it:Cursor):void {
+        if(it.kind==0){return;}
+        let item=1;
+        if(it.kind==2){Write.one(c,3,it.source);}
+        Write.one(c,3,it.index);
+        if(it.ty==4){Write.one(c,11,4);}
+        else if(it.kind==2){Write.one(c,8,it.ty);item=it.ty-1000;}
+        Simple.bind(c,it.key,item,it.writable,0);
+    }
+    function step(c:C,it:Cursor):void {
+        if(it.kind==0){return;}
+        Write.one(c,3,it.index);Write.one(c,1,1);
+        Write.two(c,15,43,1);Write.one(c,4,it.index);
+    }
+}
+export {Cursor, Iteration}

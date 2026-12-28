@@ -1,0 +1,19 @@
+import {Fixed} from "../math/fixed.pg";
+
+// A compliant guide in its two transverse directions. At 60 Hz, advance
+// each inertia point using the two previous positions. Forces are relative
+// to an attached root, so moving the character never detaches the strand.
+component Strands {
+    function step(x:int,last:int,target:int,stiffness:int,damping:int,limit:int):int {
+        let velocity=(x-last)*(1024-damping)/1024;
+        let acceleration=(target-x)*stiffness/1024;
+        return Fixed.clamp(x+velocity+acceleration,-limit,limit);
+    }
+    function shaft(x:int,last:int,tip:int,wind:int,k:int):int {
+        return this.step(x,last,(wind*3+tip)/9,k+67,184,2800);
+    }
+    function end(x:int,last:int,mid:int,wind:int,k:int):int {
+        return this.step(x,last,mid+wind*2/3,k,124,5400);
+    }
+}
+export {Strands}

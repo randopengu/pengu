@@ -1,0 +1,37 @@
+import {Session,Verify} from "./session.pg";
+import {Guest} from "packages/node/instance.pg";
+import {Assert} from "packages/test";
+import {Process,IO,Fs} from "packages/node";
+
+component DialogTest {
+    function main():void {
+        let args=Process.args();Assert.isTrue(args.length>0,"Supply a Qwen3.5 model");
+        let id=Session.open(args[0],Verify.number(args,1,8));
+        let folder=Fs.temp("");
+        Session.action(id,"initModel",[]);
+        Session.action(id,"begin",[96]);
+        let first=Session.prompt(id,"Say blue.","direct");
+        let second=Session.call(id,"continuation",[Guest.put(id,IO.utf8("Repeat."))]);
+        let start=Guest.array(id,first);
+        let next=Session.call(id,"feed",[first]);
+        if(!Session.done(id,next)){
+            Session.action(id,"step",[next,0]);
+            start.push(next);
+        }
+        let actual=Session.call(id,"feed",[second]);
+        let input=start.concat(Guest.array(id,second));
+        Assert.equal(Session.call(id,"position",[]),input.length);
+        let dst=Guest.allocate(id,248320);
+        Session.action(id,"logits",[dst]);
+        Guest.save(id,folder+"/incremental",dst+4,248320*4);
+        Session.action(id,"reset",[]);
+        let expected=Session.call(id,"feed",[Guest.put(id,input)]);
+        Session.action(id,"logits",[dst]);
+        Guest.save(id,folder+"/fresh",dst+4,248320*4);
+        Assert.equal(expected,actual);
+        Assert.isTrue(Fs.same(folder+"/incremental",folder+"/fresh"),"All logits after a second turn");
+        Guest.close(id);
+        IO.print("Incremental conversation and fresh prefill match across all 248320 logits.");
+    }
+}
+export {DialogTest}

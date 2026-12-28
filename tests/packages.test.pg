@@ -1,0 +1,46 @@
+import {TestRunner,Assert} from "packages/test";
+import {Plan} from "packages/build";
+
+component PackageTests {
+    function order():void {
+        let all=Plan.create();
+        Plan.add(all,"base",[]);
+        Plan.add(all,"one",["base"]);
+        Plan.add(all,"two",["base","one"]);
+        Assert.array(Plan.order(all,["two","one"]),["base","one","two"]);
+    }
+    function main():void {
+        let suite=TestRunner.suite("SDK packages");
+        TestRunner.test(suite,"shared prerequisite",()=>{this.order();});
+        TestRunner.test(suite,"missing target before execution",()=>{
+            let targets=Plan.create();Plan.add(targets,"app",["lib"]);
+            Assert.throws(()=>{Plan.order(targets,["app"]);},"unknown build target: lib");
+        });
+        TestRunner.test(suite,"ambiguous target",()=>{
+            let targets=Plan.create();Plan.add(targets,"one",[]);
+            Assert.throws(()=>{Plan.add(targets,"one",[]);},"duplicate");
+        });
+        TestRunner.test(suite,"cycle with path",()=>{
+            let targets=Plan.create();Plan.add(targets,"app",["lib"]);Plan.add(targets,"lib",["app"]);
+            Assert.throws(()=>{Plan.order(targets,["app"]);},"app -> lib -> app");
+        });
+        TestRunner.test(suite,"error message",()=>{
+            Assert.throws(()=>{Assert.equal(1,2,"sample");},"expected 2, received 1");
+        });
+        TestRunner.test(suite,"mutable values",()=>{
+            let data=[3,1,4];data.push(1);
+            Assert.array(data,[3,1,4,1]);
+            Assert.notEqual(data[1],data[2]);
+            Assert.near(1.5,1.501,0.01);
+        });
+        TestRunner.test(suite,"an error leaves the next test runnable",()=>{
+            let inner=TestRunner.suite("inner");
+            TestRunner.test(inner,"fail",()=>{Assert.isTrue(false,"intentional");});
+            TestRunner.test(inner,"pass",()=>{Assert.equal("q","q");});
+            Assert.equal(inner.passed,1);
+            Assert.throws(()=>{TestRunner.finish(inner);},"intentional");
+        });
+        TestRunner.finish(suite);
+    }
+}
+export {PackageTests}

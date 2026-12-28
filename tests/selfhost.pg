@@ -1,0 +1,67 @@
+import {Fs,Json,IO} from "packages/node";
+import {Check} from "./check.pg";
+
+component SelfhostTest {
+    function compare(dir:string,index:int,example:string,entry:string,want:string):void {
+        let src=Check.example(example);
+        let img=dir+"/program"+index+".pgi";
+        let info=Check.report(dir,["build",src,"--frontend=pengu","-o",img]);
+        Check.expect(Json.yes(info,"ok") && Json.str(info,"frontend")=="pengu","source compiler");
+        let hash=Json.str(info,"image_sha256");
+        Check.equal(Fs.hash(img),hash,"digest of installed image");
+        let words=Json.ints(Json.parse(Fs.utf8(img)));
+        let other=dir+"/default"+index+".pgi";
+        Check.run(dir,["build",src,"-o",other]);
+        Check.expect(Fs.same(img,other),"explicit and default builds of "+src);
+        for(tier of Check.tiers()){
+            let ref=Check.run(dir,["run",src,entry,tier]);
+            Check.equal(Check.last(ref),want,example+" "+entry);
+            Check.equal(Check.run(dir,["run",img,entry,tier]),ref,"image "+tier);
+            Check.equal(Check.run(dir,["run",src,entry,"--frontend=pengu",tier]),ref,"explicit source "+tier);
+        }
+        Check.reject(dir,["build",src,"--frontend=pengu","-o",img]);
+        Check.equal(Fs.hash(img),hash,"no replacement");
+        Fs.write(img,Json.dump(Json.words(words.slice(0,-10))));
+        Check.reject(dir,["run",img,entry,"--vm"]);
+    }
+    function boundaries(dir:string):void {
+        let hello=Check.example("hello.pg");let opt="--frontend=pengu";
+        Check.equal(Check.run(dir,["list",hello,opt]),"[\"Hello.main\"]","public entries");
+        Check.expect(Json.get(Check.report(dir,["ir",hello,opt]),"functions")!=0,"IR functions");
+        let bad=dir+"/bad.pg";
+        Fs.create(bad,"component X { function main():int { return unknown; } }");
+        Check.reject(dir,["check",bad,opt]);
+        let file=Check.example("closures/main.pg");
+        Check.run(dir,["check",file]);Check.equal(Check.run(dir,["run",file,"shared",opt]),"42","shared closure");
+        Check.reject(dir,["check",bad,"--target=node",opt],"PGB");
+        Check.run(dir,["check",hello,opt,"--cache-dir",dir+"/cache"]);
+        Check.run(dir,["check",hello,opt,"--target=node"]);
+        Check.reject(dir,["check",hello,"--frontend=rust"]);
+        let p=Check.command(dir,Check.file("bin/pengu-native"),[hello,"--check"],-1);
+        Check.expect(StringUtils.contains(p.stderr,".pgi"),"image-only native engine");
+        Check.reject(dir,["check",Check.example("hello.pgx"),opt]);
+        Check.reject(dir,["check",Check.example("ownership/moved.pg"),opt],"PGO1001");
+        let dest=dir+"/rejected.pgi";
+        Check.reject(dir,["build",Check.example("contracts/overflow.pg"),opt,"--prove","-o",dest],"REFUTED");
+        Check.expect(!Fs.file(dest),"unproved output");
+        for(i in 0..2){
+            for(tier of Check.tiers()){
+                let args=["run",Check.example("contracts/safe.pg"),"pick","--args","[[42],0]","--ownership","--prove",tier];
+                if(i==1){args.push(opt);}
+                Check.equal(Check.run(dir,args),"42","ownership and proof");
+            }
+        }
+    }
+    function main():void {
+        let dir=Check.temp();
+        let cases=[["hello.pg","main","42"],["example.pg","main","55"],["world/main.pg","main","74"],
+            ["source-compat/main.pg","run","42"],["exceptions/main.pg","run","42"],
+            ["exceptions/main.pg","nested","\"Port🐧!\""],["ownership/valid.pg","main","42"],
+            ["incremental/app.pg","main","42"]];
+        for(i in 0..cases.length){let row=cases[i];this.compare(dir,i,row[0],row[1],row[2]);}
+        IO.print("Default source, explicit source and image agree on eight cases on VM and LLVM.");
+        this.boundaries(dir);
+        IO.print("Compiler boundaries, image verification, ownership and proof gates passed.");
+    }
+}
+export {SelfhostTest}

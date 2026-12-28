@@ -1,0 +1,10 @@
+import { DependencyTracker } from '../../../packages/reactivity/DependencyTracker.pg';
+
+component ReactivityDepSmoke {
+    function main(): void {
+        const tracker: DependencyTracker = DependencyTracker();
+        if (tracker != null) {
+            log("reactivity dep ok");
+        }
+    }
+}

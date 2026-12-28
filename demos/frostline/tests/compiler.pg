@@ -1,0 +1,72 @@
+import {Json,IO,Fs,Service,Digest,Project} from "packages/node";
+import {Assert} from "packages/test";
+import {Scripts} from "../../../platform/web/scripts.pg";
+import {Browser} from "packages/test/browser.pg";
+
+component OfflineCompiler {
+    function files(files:int,dir:string,prefix:string):void {
+        for(name of Fs.list(dir)){
+            let path=dir+"/"+name;
+            if(Fs.directory(path)){this.files(files,path,prefix+name+"/");}
+            else if(name.endsWith(".pg") || name.endsWith(".pgl")){
+                Json.set(files,prefix+name,Fs.utf8(path));
+            }
+        }
+    }
+    function compile(page:int,sources:int,entry:string,target:string,install:bool,calls:string[]):int {
+        let input=Json.object();Json.put(input,"sources",sources);
+        Json.set(input,"entry",entry);Json.set(input,"target",target);
+        Json.put(input,"calls",Json.list(calls));Json.put(input,"install",Json.flag(install));
+        return Browser.runtime(page,"compile",input);
+    }
+    function check(reply:int,path:string):void {
+        Assert.isTrue(Json.get(reply,"error")==0,Json.dump(reply));
+        Assert.equal(Json.str(reply,"hash"),Fs.hash(path),path);
+        IO.print("Chrome compiled "+path+" "+Json.num(reply,"size")+" "+Json.str(reply,"hash"));
+    }
+    function source(page:int,files:int,source:string,entry:string):int {
+        Json.set(files,"test.pg",source);
+        let info=this.compile(page,files,"test.pg","wasm",false,[entry]);
+        Assert.isTrue(Json.get(info,"calls")!=0,Json.dump(info));
+        return Json.item(Json.get(info,"calls"),0);
+    }
+    function samples(page:int,files:int):void {
+        Assert.equal(Json.number(this.source(page,files,"component App{function run():int{return 6*7;}}","App_run")),42);
+        let syntax=Fs.utf8("tests/programs/syntax/main.pg");
+        Assert.equal(Json.number(this.source(page,files,syntax,"Samples_main")),42);
+        let sample=Fs.utf8("tests/cases/binary32.pg");
+        Assert.equal(Json.number(this.source(page,files,sample,"Binary32_ties")),42);
+        Assert.near(Json.numeric(this.source(page,files,sample,"Binary32_cells")),3.75,0.0);
+        Json.set(files,"test.pg",Fs.utf8("tests/programs/ownership/moved.pg"));
+        let bad=this.compile(page,files,"test.pg","wasm",false,[]);
+        Assert.equal(Json.num(bad,"code"),1001);
+    }
+    function game(page:int):void {
+        let files=Json.object();
+        this.files(files,"demos/frostline/src","");
+        this.files(files,"compiler/runtime","pengu:runtime/");
+        this.files(files,"language/packages/p3d","packages/p3d/");
+        Json.set(files,"pengu:media",Fs.utf8("platform/media/media.pg"));
+        for(target of ["wasm","bytecode"]){
+            let artifact=this.compile(page,files,"session.pg",target,false,[]);
+            let ext=target=="wasm"?"wasm":"pgi";
+            this.check(artifact,"demos/frostline/dist/client."+ext);
+            let data=Project.compile("demos/frostline/src","session.pg",target=="bytecode");
+            Assert.equal(Digest.sha256(data),Json.str(artifact,"hash"),"Node "+target);
+        }
+    }
+    function main():void {
+        let page=Browser.start();Browser.page(page,1280,720,false,true);
+        Browser.visit(page,"demos/frostline/dist/NOTICE.txt");
+        let input=Json.object();let seed="bin/pengu-compiler.wasm";
+        Json.set(input,"compiler",Fs.base64(seed));Json.set(input,"host",Scripts.compiler());
+        Browser.runtime(page,"compiler",input);
+        let files=Json.object();this.files(files,"compiler","");this.files(files,"compiler/runtime","pengu:runtime/");
+        let fresh=this.compile(page,files,"main.pg","wasm",true,[]);
+        this.check(fresh,seed);Assert.equal(Json.count(Json.get(fresh,"imports")),0);
+        this.game(page);this.samples(page,files);
+        Browser.clean(page);Browser.close(page);
+        IO.print("Offline compiler passed bootstrap, syntax, f32, ownership diagnostics and the game.");
+    }
+}
+export {OfflineCompiler}

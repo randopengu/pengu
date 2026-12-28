@@ -1,0 +1,206 @@
+import {Allocator,Arena,Memory,Pointer} from "./memory.pg";
+
+// The *host's* native arrays have a stable three-word descriptor and a
+// separately movable backing store. Guest arrays live in the bounded VM arena.
+component Heap {
+    function alloc(bytes:long):long {return Arena.alloc(bytes);}
+    function make(n:int):long {
+        if(n<0 || n>134217720){Allocator.abort();}
+        let ptr=Arena.alloc(24+8*n);
+        Memory.put64(ptr,n);Memory.put64(ptr+8,n);Memory.put64(ptr+16,ptr+24);
+        return ptr;
+    }
+    function size(p:long):int {return Memory.get32(p);}
+    function data(p:long):long {return Memory.get64(p+16);}
+    function at(p:long,i:int):long {
+        if(!bridgeU32Lt(i,this.size(p))){Allocator.abort();}
+        return this.data(p)+8*i;
+    }
+    function get(p:long,i:int):long {return Memory.get64(this.at(p,i));}
+    function set(p:long,i:int,v:long):void {Memory.put64(this.at(p,i),v);}
+    function fill(data:long,lo:int,n:int,v:long):void {
+        if(n<=0){return;}
+        if(v==0){Allocator.memset(data+8*lo,0,8*n);return;}
+        for(i in lo..lo+n){Memory.put64(data+8*i,v);}
+    }
+    function repeat(n:int,v:long):long {
+        let p=this.make(n);
+        this.fill(this.data(p),0,n,v);
+        return p;
+    }
+    function reserve(p:long,n:int):long {
+        if(n<0 || n>134217720){Allocator.abort();}
+        let cap=Memory.get32(p+8);
+        if(n<=cap){return this.data(p);}
+        cap+=cap;
+        if(cap<4){cap=4;}
+        if(cap<n || cap>134217720){cap=n;}
+        let data=Arena.alloc(cap*8);
+        Allocator.memcpy(data,this.data(p),8*this.size(p));
+        Memory.put64(p+8,cap);Memory.put64(p+16,data);
+        return data;
+    }
+    function resize(p:long,n:int,v:long):void {
+        let data=this.reserve(p,n);
+        let old=this.size(p);
+        this.fill(data,old,n-old,v);
+        Memory.put64(p,n);
+    }
+    function push(p:long,v:long):void {
+        let n=this.size(p);
+        let data=this.reserve(p,n+1);
+        Memory.put64(data+8*n,v);Memory.put64(p,n+1);
+    }
+    function pop(p:long):long {
+        let n=this.size(p)-1;
+        let v=this.get(p,n);
+        Memory.put64(p,n);
+        return v;
+    }
+    function insert(p:long,i:int,v:long):void {
+        let n=this.size(p);
+        if(i<0 || i>n){Allocator.abort();}
+        let data=this.reserve(p,n+1)+8*i;
+        Allocator.memmove(data+8,data,8*(n-i));
+        Memory.put64(data,v);Memory.put64(p,n+1);
+    }
+    function remove(p:long,i:int):long {
+        let data=this.at(p,i);
+        let n=this.size(p)-1;
+        let v=Memory.get64(data);
+        Allocator.memmove(data,data+8,8*(n-i));Memory.put64(p,n);
+        return v;
+    }
+    function bound(i:int,n:int):int {
+        if(i<0){return i< -n?0:i+n;}
+        return i>n?n:i;
+    }
+    function slice(p:long,a:int,b:int):long {
+        let n=this.size(p);let lo=this.bound(a,n);let hi=this.bound(b,n);
+        if(hi<=lo){return this.make(0);}
+        let q=this.make(hi-lo);
+        Allocator.memcpy(this.data(q),this.data(p)+8*lo,8*(hi-lo));
+        return q;
+    }
+    function concat(a:long,b:long):long {
+        let n=this.size(a);let m=this.size(b);
+        let r=this.make(n+m);let dst=this.data(r);
+        Allocator.memcpy(dst,this.data(a),8*n);
+        Allocator.memcpy(dst+8*n,this.data(b),8*m);
+        return r;
+    }
+    function equal(a:long,b:long):bool {
+        if(a==b){return true;}
+        let n=this.size(a);
+        return n==this.size(b) && Allocator.memcmp(this.data(a),this.data(b),8*n)==0;
+    }
+    function notEqual(a:long,b:long):bool {return !this.equal(a,b);}
+    function charAt(a:long,i:int):int {
+        if(!bridgeU32Lt(i,this.size(a))){return 0;}
+        return Memory.get32(this.data(a)+8*i);
+    }
+    function substring(a:long,i:int,j:int):long {
+        return this.slice(a,i<0?0:i,j<0?0:j);
+    }
+    function isEmpty(a:long):bool {return this.size(a)==0;}
+    function startsWith(a:long,b:long):bool {
+        let n=this.size(b);
+        return this.size(a)>=n && Allocator.memcmp(this.data(a),this.data(b),8*n)==0;
+    }
+    function endsWith(a:long,b:long):bool {
+        let n=this.size(b);let i=this.size(a)-n;
+        return i>=0 && Allocator.memcmp(this.data(a)+8*i,this.data(b),8*n)==0;
+    }
+    function find(a:long,b:long,fromIndex:int):int {
+        let n=this.size(b);let max=this.size(a)-n+1;
+        for(i in fromIndex..max){
+            if(Allocator.memcmp(this.data(a)+8*i,this.data(b),8*n)==0){return i;}
+        }
+        return -1;
+    }
+    function contains(a:long,b:long):bool {return this.find(a,b,0)>=0;}
+    function indexOf(a:long,b:long):int {return this.find(a,b,0);}
+    function digits(x:long):long {
+        let v=x>0?-x:x;
+        let p=this.make(21);
+        let end=this.data(p)+168;let cursor=end;
+        while(true){
+            cursor-=8;
+            Memory.put64(cursor,48-v%10);
+            v=v/10;
+            if(v==0){break;}
+        }
+        if(x<0){cursor-=8;Memory.put64(cursor,45);}
+        Memory.put64(p,(end-cursor)/8);Memory.put64(p+16,cursor);
+        return p;
+    }
+    function intText(n:int):long {return this.digits(n);}
+    function fromUnits(p:long):long {return this.slice(p,0,this.size(p));}
+    function split(a:long,b:long):long {
+        let out=this.make(0);let p=0;let n=this.size(b);
+        if(n==0){
+            for(i in 0..this.size(a)){this.push(out,this.slice(a,i,i+1));}
+            return out;
+        }
+        while(true){
+            let end=this.find(a,b,p);
+            if(end<0){break;}
+            this.push(out,this.slice(a,p,end));
+            p=end+n;
+        }
+        this.push(out,this.slice(a,p,this.size(a)));
+        return out;
+    }
+    function join(items:long,sep:long):long {
+        let n=this.size(items);
+        if(n==0){return this.make(0);}
+        let size:long=this.size(sep);
+        size=size*(n-1);
+        for(i in 0..n){size+=this.size(this.get(items,i));}
+        if(size>134217720){Allocator.abort();}
+        let p=this.make(bridgeNarrow(size));let to=this.data(p);
+        for(i in 0..n){
+            let part=this.get(items,i);
+            if(i>0){
+                Allocator.memcpy(to,this.data(sep),8*this.size(sep));
+                to+=8*this.size(sep);
+            }
+            Allocator.memcpy(to,this.data(part),8*this.size(part));
+            to+=8*this.size(part);
+        }
+        return p;
+    }
+    function replace(a:long,b:long,c:long):long {
+        let i=this.find(a,b,0);
+        if(i<0){return a;}
+        let tail=this.slice(a,i+this.size(b),this.size(a));
+        return this.concat(this.concat(this.slice(a,0,i),c),tail);
+    }
+    function replaceAll(a:long,b:long,c:long):long {
+        let step=this.size(b);let width=this.size(c);
+        if(step==0){return a;}
+        let n=this.size(a);let src=this.data(a);
+        let start=0;let hits:long=0;
+        while(true){
+            let at=this.find(a,b,start);
+            if(at<0){break;}
+            hits++;start=at+step;
+        }
+        if(hits==0){return a;}
+        let total=n+hits*(width-step);
+        if(total<0 || total>134217720){Allocator.abort();}
+        let out=this.make(bridgeNarrow(total));
+        let to=this.data(out);start=0;
+        while(hits>0){
+            let at=this.find(a,b,start);
+            let bytes=8*(at-start);
+            Allocator.memcpy(to,src+8*start,bytes);
+            Allocator.memcpy(to+bytes,this.data(c),8*width);
+            to+=bytes+width*8;
+            start=at+step;hits--;
+        }
+        Allocator.memcpy(to,src+8*start,8*(n-start));
+        return out;
+    }
+}
+export {Heap}

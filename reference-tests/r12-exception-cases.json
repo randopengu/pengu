@@ -1,0 +1,8 @@
+[
+ ["component Probe {function run():int {let x:int=0;try{throw \"bad\";}catch(err){x=42;}return x;}}",42,{}],
+ ["component Probe {function fail():int{throw \"bad\";return 0;}function run():int{try{return this.fail();}catch(err){if(err==\"bad\"){return 42;}}return 0;}}",42,{}],
+ ["component Probe {function run():int{try{try{throw \"bad\";}catch(inner){throw inner;}}catch(outer){if(outer==\"bad\"){return 42;}}return 0;}}",42,{}],
+ ["component Probe {function run():int{throw \"uncaught\";return 42;}}",null,{"trap":"uncaught exception: uncaught"}],
+ ["component Probe {function run():int{try{let a:int[]=[1,2];return a[3];}catch(err){return 42;}return 0;}}",null,{"trap":"array index out of bounds"}],
+ ["component Probe {function run():int{try{throw 7;}catch(err){return 42;}return 0;}}",null,{"reject":"throw requires a string payload"}]
+]

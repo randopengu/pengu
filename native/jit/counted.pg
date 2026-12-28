@@ -1,0 +1,100 @@
+import {Func,Op} from "../image/model.pg";
+import {IR,Sink} from "../llvm/ir.pg";
+
+// Recognize a signed i32 induction variable and an invariant limit. A trip
+// contains at most end-head instructions. All internal edges go forward,
+// except for the one backedge after a compulsory increment by one.
+component Counted {
+    function scalar(k:int):bool {
+        if(k<=4 || k==15 || k==16){return true;}
+        if(k>=18 && k<=23){return true;}
+        return (k>=25 && k<=27) || k==30 || k==36 || k==45;
+    }
+    // A private frame is safe when no operation gives a VM helper the
+    // offset of one of its slots. Ordinary direct calls copy arguments
+    // into a separate child frame. Catch handlers still use the VM frame.
+    function localOp(q:Op):bool {
+        let k=q.tag;
+        if(this.scalar(k)){return true;}
+        if(k==35){return q.x<=24 || q.x==35;}
+        if(k==31 || k==34 || k==46){return true;}
+        return (k>=7 && k<=9) || k==13 || k==14;
+    }
+    function privateFrame(f:Func):bool {
+        if(f.derived){return false;}
+        for(q of f.code){
+            if(q.sp>=0 && q.tag!=17 && !this.localOp(q)){return false;}
+        }
+        return true;
+    }
+    function binary(q:Op,kind:int):bool {return q.tag==15 && q.y==1 && q.x==kind;}
+    function header(f:Func,i:int):bool {
+        let a=f.code[i];let b=f.code[i+1];
+        if(a.tag!=3 || b.tag!=3 || a.x==b.x){return false;}
+        if(f.locals[a.x]!=1 || f.locals[b.x]!=1){return false;}
+        return this.binary(f.code[i+2],60) && f.code[i+3].tag==19;
+    }
+    function tail(f:Func,head:int,end:int):bool {
+        let code=f.code;let counter=code[head].x;
+        let a=code[end-5];let b=code[end-4];let c=code[end-2];
+        if(a.tag!=3 || a.x!=counter || c.tag!=4 || c.x!=counter){return false;}
+        if(b.bits!=1 || (b.tag!=1 && b.tag!=30)){return false;}
+        return this.binary(code[end-3],43) && this.back(code[end-1],head);
+    }
+    function back(q:Op,head:int):bool {return q.tag==18 && q.x==head;}
+    function target(q:Op):int {
+        if(q.tag==18 || q.tag==19 || q.tag==29){return q.x;}
+        if(q.tag==28 || q.tag==41){return q.y;}
+        return -1;
+    }
+    function edge(i:int,to:int,head:int,end:int):bool {
+        if(to<0 || i==end-1){return true;}
+        if(i<head || i>=end){return to<=head || to>=end;}
+        if(to<=i || to>end){return false;}
+        return to==end || (to>=head+4 && to<=end-5);
+    }
+    function writes(slot:int,counter:int,limit:int,last:bool):bool {
+        return slot==limit || (slot==counter && !last);
+    }
+    function body(f:Func,head:int,end:int):bool {
+        let counter=f.code[head].x;let limit=f.code[head+1].x;
+        for(i in 0..f.code.length){
+            let q=f.code[i];
+            if(q.sp<0){continue;}
+            if(!this.edge(i,this.target(q),head,end)){return false;}
+            if(i<head || i>=end){continue;}
+            if(!this.scalar(q.tag)){return false;}
+            if(q.tag!=4){continue;}
+            if(this.writes(q.x,counter,limit,i==end-2)){return false;}
+        }
+        return true;
+    }
+    function proof(f:Func,head:int,osr:int):int {
+        if(head+9>f.code.length || f.code[head].sp!=0){return 0;}
+        if(!this.header(f,head)){return 0;}
+        let end=f.code[head+3].x;
+        if(end<head+9 || end>=f.code.length){return 0;}
+        if(osr>head && osr<end){return 0;}
+        if(!this.tail(f,head,end)){return 0;}
+        return this.body(f,head,end)?end:0;
+    }
+    function signed(o:Sink,slot:int):int {
+        let raw=IR.expr(o,"load i32, ptr %l$",slot);
+        return IR.expr(o,"sext i32 %v$ to i64",raw);
+    }
+    function dispatch(o:Sink,f:Func,head:int,end:int):void {
+        let a=this.signed(o,f.code[head].x);
+        let b=this.signed(o,f.code[head+1].x);
+        let delta=IR.expr(o,"sub i64 %v$, %v#",b,a);
+        let positive=IR.expr(o,"icmp sgt i64 %v$, 0",delta);
+        let trips=IR.expr(o,"select i1 %v$, i64 %v#, i64 0",positive,delta);
+        // At most 2^32 - 1 trips of at most 8192 instructions, followed
+        // by one final four-instruction test. The product fits in i64.
+        let work=IR.expr(o,"mul i64 %v$, #",trips,end-head);
+        let bound=IR.expr(o,"add i64 %v$, 4",work);
+        let fuel=IR.expr(o,"load i64, ptr %fuel");
+        let enough=IR.expr(o,"icmp uge i64 %v$, %v#",fuel,bound);
+        IR.fmt(o,"  br i1 %v$, label %b#, label %slow~\n",enough,head+8192,head);
+    }
+}
+export {Counted}

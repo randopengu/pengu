@@ -1,0 +1,106 @@
+struct Version {core:string[], pre:string[], build:string[]}
+
+component SemVer {
+    private function numeric(s:string):bool {
+        for(c of s){if(c<48 || c>57){return false;}}
+        return s.length>0;
+    }
+    private function valid(c:int):bool {
+        return (c>=48 && c<=57) || (c>=65 && c<=90) || (c>=97 && c<=122) || c==45;
+    }
+    private function parts(s:string,build:bool):string[] {
+        let fields=s.split(".");
+        for(part of fields){
+            if(part==""){throw "SemVer empty identifier";}
+            for(c of part){if(!this.valid(c)){throw "SemVer invalid identifier";}}
+            if(!build && this.numeric(part) && part.length>1 && part[0]==48){throw "SemVer leading zero";}
+        }
+        return fields;
+    }
+    function parse(s:string):Version {
+        let build:string[]=[];let pre:string[]=[];
+        let plus=s.indexOf("+");
+        let base=s;
+        if(plus>=0){build=this.parts(base.slice(plus+1),true);base=base.slice(0,plus);}
+        let dash=base.indexOf("-");
+        if(dash>=0){pre=this.parts(base.slice(dash+1),false);base=base.slice(0,dash);}
+        let core=this.parts(base,false);
+        if(core.length!=3){throw "SemVer expected major.minor.patch";}
+        for(part of core){if(!this.numeric(part)){throw "SemVer non-numeric core";}}
+        return {core:core,pre:pre,build:build};
+    }
+    private function order(x:int,y:int):int {
+        if(x==y){return 0;}
+        return x<y?-1:1;
+    }
+    private function identifier(a:string,b:string):int {
+        let x=this.numeric(a);let y=this.numeric(b);
+        if(x!=y){return x?-1:1;}
+        if(x && a.length!=b.length){return this.order(a.length,b.length);}
+        for(let i=0;i<a.length && i<b.length;i++){
+            if(a[i]!=b[i]){return this.order(a[i],b[i]);}
+        }
+        return this.order(a.length,b.length);
+    }
+    private function partsOrder(a:string[],b:string[]):int {
+        for(let i=0;i<a.length && i<b.length;i++){
+            let cmp=this.identifier(a[i],b[i]);
+            if(cmp!=0){return cmp;}
+        }
+        return this.order(a.length,b.length);
+    }
+    private function precedence(a:Version,b:Version):int {
+        let core=this.partsOrder(a.core,b.core);
+        if(core!=0){return core;}
+        if(a.pre.length==0){return b.pre.length==0?0:1;}
+        if(b.pre.length==0){return -1;}
+        return this.partsOrder(a.pre,b.pre);
+    }
+    function compare(a:string,b:string):int {return this.precedence(this.parse(a),this.parse(b));}
+    private function compatible(v:Version,ref:Version,tilde:bool):bool {
+        if(v.core[0]!=ref.core[0]){return false;}
+        if(!tilde && ref.core[0]!="0"){return true;}
+        if(v.core[1]!=ref.core[1]){return false;}
+        return tilde || ref.core[1]!="0" || v.core[2]==ref.core[2];
+    }
+    private function matches(v:Version,ref:Version,op:string):bool {
+        let cmp=this.precedence(v,ref);
+        if(op==">"){return cmp>0;}
+        if(op=="<"){return cmp<0;}
+        if(op==">="){return cmp>=0;}
+        if(op=="<="){return cmp<=0;}
+        if(op=="^" || op=="~"){return cmp>=0 && this.compatible(v,ref,op=="~");}
+        return cmp==0;
+    }
+    private function operator(token:string):string {
+        for(op of [">=","<=",">","<","=","^","~"]){if(token.startsWith(op)){return op;}}
+        return "";
+    }
+    private function clause(v:Version,s:string):bool {
+        if(s==""){throw "SemVer empty range";}
+        let pass=true;let pre=v.pre.length==0;
+        for(token of s.split(" ")){
+            if(token=="" || token=="*"){continue;}
+            let op=this.operator(token);
+            let ref=this.parse(token.slice(op.length));
+            if(ref.pre.length>0 && this.partsOrder(v.core,ref.core)==0){pre=true;}
+            if(!this.matches(v,ref,op)){pass=false;}
+        }
+        return pass && pre;
+    }
+    function satisfies(version:string,range:string):bool {
+        let v=this.parse(version);
+        let pass=false;
+        for(s of range.split("||")){if(this.clause(v,s.trim())){pass=true;}}
+        return pass;
+    }
+    function highest(versions:string[],range:string):string {
+        let best="";
+        if(versions.length==0){this.satisfies("0.0.0",range);}
+        for(v of versions){
+            if(this.satisfies(v,range) && (best=="" || this.compare(v,best)>0)){best=v;}
+        }
+        return best;
+    }
+}
+export {SemVer,Version}

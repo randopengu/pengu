@@ -1,0 +1,39 @@
+import {Matrix4} from "../math/matrix4.pg";
+
+// Parents are inserted before children. The flat update pass has no recursion.
+struct SceneGraph {
+    parent:int[],mesh:int[],local:decimal[][],world:decimal[][],
+    shown:bool[],visible:bool[]
+}
+component Scene {
+    function tag():int {return 1;}
+    function create():SceneGraph {
+        let g:SceneGraph={parent:[],mesh:[],local:[],world:[],shown:[],visible:[]};
+        return g;
+    }
+    function node(g:SceneGraph,parent:int,mesh:int):int {
+        let i=g.parent.length;
+        if(parent< -1 || parent>=i || mesh< -1){throw "Invalid scene node";}
+        g.parent.push(parent);g.mesh.push(mesh);
+        g.shown.push(true);g.visible.push(false);
+        g.local.push(Matrix4.create());g.world.push(Matrix4.create());
+        return i;
+    }
+    function update(g:SceneGraph):int {
+        let draws=0;
+        for(let i=0;i<g.parent.length;i=i+1){
+            let p=g.parent[i];
+            if(p< -1 || p>=i){throw "Parent must precede its child";}
+            if(p<0){
+                Matrix4.copy(g.world[i],g.local[i]);
+                g.visible[i]=g.shown[i];
+            }else{
+                Matrix4.product(g.world[i],g.world[p],g.local[i]);
+                g.visible[i]=g.visible[p] && g.shown[i];
+            }
+            if(g.visible[i] && g.mesh[i]>=0){draws=draws+1;}
+        }
+        return draws;
+    }
+}
+export {Scene,SceneGraph}

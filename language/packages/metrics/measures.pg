@@ -1,0 +1,65 @@
+component MetricMath {
+    function plus(a:long,b:long):long {
+        if(b<0 || a>9223372036854775807-b){throw "Metrics negative increment or overflow";}
+        return a+b;
+    }
+    function finite(x:decimal):decimal {
+        if(x-x!=0.0){throw "Metrics expected finite number";}
+        return x;
+    }
+    function toDecimal(x:long):decimal {
+        let high=bridgeNarrow(x>>60);
+        let middle=bridgeNarrow(x>>30)&1073741823;
+        let low=bridgeNarrow(x)&1073741823;
+        return (high*1073741824.0+middle)*1073741824.0+low;
+    }
+}
+
+component Counter {
+    @instance state {total:long=0;}
+    function add(delta:long=1):void {this.total=MetricMath.plus(this.total,delta);}
+    function value():long {return this.total;}
+    function merge(other:Counter):void {this.add(other.value());}
+    function rate(previous:long,seconds:decimal):decimal {
+        if(previous<0 || previous>this.total || MetricMath.finite(seconds)<=0.0){throw "Metrics invalid rate interval";}
+        return MetricMath.toDecimal(this.total-previous)/seconds;
+    }
+}
+
+component Histogram {
+    @instance state {edges:decimal[]=[]; bins:long[]=[]; total:long=0; sumValue:decimal=0.0;}
+    constructor(bounds:decimal[]){
+        this.edges=bounds.slice();
+        for(i in 0..bounds.length){
+            MetricMath.finite(bounds[i]);
+            if(i>0 && bounds[i]<=bounds[i-1]){throw "Metrics bounds must increase";}
+            this.bins.push(0);
+        }
+        this.bins.push(0);
+    }
+    function bounds():decimal[] {return this.edges.slice();}
+    function counts():long[] {return this.bins.slice();}
+    function count():long {return this.total;}
+    function sum():decimal {return this.sumValue;}
+    function observe(x:decimal):void {
+        let sum=MetricMath.finite(this.sumValue+x);
+        let lo=0;let hi=this.edges.length;
+        while(lo<hi){
+            let mid=lo+(hi-lo)/2;
+            if(x>this.edges[mid]){lo=mid+1;}else{hi=mid;}
+        }
+        this.total=MetricMath.plus(this.total,1);
+        this.bins[lo]+=1;this.sumValue=sum;
+    }
+    function merge(other:Histogram):void {
+        let bounds=other.bounds();
+        if(bounds.length!=this.edges.length){throw "Metrics incompatible bounds";}
+        for(i in 0..bounds.length){if(bounds[i]!=this.edges[i]){throw "Metrics incompatible bounds";}}
+        let sum=MetricMath.finite(this.sumValue+other.sum());
+        let bins=other.counts();
+        this.total=MetricMath.plus(this.total,other.count());
+        for(i in 0..bins.length){this.bins[i]+=bins[i];}
+        this.sumValue=sum;
+    }
+}
+export {Counter,Histogram}

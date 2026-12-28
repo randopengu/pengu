@@ -1,0 +1,7 @@
+component Probe {
+    function run():int {
+        let x:int?=null;
+        if(x==null){return 42;}
+        return 0;
+    }
+}

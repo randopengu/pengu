@@ -1,0 +1,97 @@
+import {Surface} from "./surface.pg";
+
+struct Contact {id:int,x:decimal,y:decimal,stick:bool,live:bool}
+component Controls {
+    state {
+        coarse:bool=false;locked:bool=false;axes:int=0;
+        keys:int[]=[];activate:int[]=[];points:Contact[]=[];
+    }
+    function configure(stick:int[],activate:int[],touch:bool):void {
+        this.keys=stick;this.activate=activate;this.coarse=touch;
+    }
+    function touch():int {return this.coarse?1:0;}
+    function sync():void {
+        let active=Surface.active();
+        if(!active && this.locked){Surface.unlock();}
+        Surface.display(active,active && this.coarse);
+    }
+    function key(code:int,on:bool):void {
+        if(code!=0){Surface.input(on?2:3,code,0);}
+    }
+    function tap(code:int):void {this.key(code,true);this.key(code,false);}
+    function wheel(delta:decimal):bool {
+        if(!Surface.active()){return false;}
+        Surface.input(7,delta<0.0? -1:(delta>0.0?1:0),0);
+        return true;
+    }
+    function keyDown(code:int,meta:bool,alt:bool,repeated:bool,captured:bool):bool {
+        if(code==0 || meta || alt || repeated){return false;}
+        this.down(code,captured);return true;
+    }
+    function down(code:int,captured:bool):void {
+        if(code==41 && captured){return;}
+        if(!Surface.active() && this.activate.includes(code)){Surface.focus(!this.coarse && !captured);}
+        this.key(code,true);
+    }
+    function blur():void {
+        Surface.input(8,0,0);this.axes=0;
+        for(point of this.points){point.live=false;}
+        Surface.stick(0.0,0.0);
+    }
+    function lock(on:bool):void {
+        if(this.locked && !on && Surface.active()){this.blur();}
+        this.locked=on;
+    }
+    function mouse(x:int,y:int,drag:bool):void {
+        if(!this.coarse && Surface.active() && (this.locked || drag)){Surface.input(4,x,y);}
+    }
+    function axis(i:int,on:bool):void {
+        if(i>=this.keys.length){return;}
+        let bit=1<<i;
+        if(((this.axes&bit)!=0)==on){return;}
+        this.key(this.keys[i],on);this.axes=this.axes^bit;
+    }
+    function move(x:decimal,y:decimal):void {
+        let radius=Surface.height()*0.1;if(radius<15.0){radius=15.0;}
+        let distance=bridgeF64Sqrt(x*x+y*y);
+        this.axis(0,x< -9.0);this.axis(1,x>9.0);this.axis(2,y< -9.0);this.axis(3,y>9.0);
+        this.axis(4,distance>radius);
+        let f=distance>radius?radius/distance:1.0;
+        Surface.stick(x*f,y*f);
+    }
+    // Reuse released contact slots. Pointer IDs are not dense or permanent.
+    function slot(id:int):Contact {
+        for(c of this.points){if(c.live && c.id==id){return c;}}
+        for(c of this.points){if(!c.live){c.id=id;return c;}}
+        let p:Contact={id:id,x:0.0,y:0.0,stick:false,live:false};
+        this.points.push(p);return p;
+    }
+    function press(id:int,x:decimal,y:decimal,touch:bool,button:int,captured:bool):void {
+        this.coarse=touch;Surface.focus(!touch && !captured);this.sync();
+        if(!touch || !Surface.active()){Surface.input(5,button+1,0);return;}
+        Surface.capture(id);
+        let p=this.slot(id);
+        p.live=true;p.x=x;p.y=y;p.stick=this.keys.length>0 && x<Surface.width()*0.43;
+        if(!p.stick){Surface.input(5,1,0);}
+    }
+    function drag(id:int,x:decimal,y:decimal):void {
+        for(p of this.points){
+            if(!p.live || p.id!=id){continue;}
+            let dx=x-p.x;let dy=y-p.y;
+            if(p.stick){this.move(dx,dy);return;}
+            p.x=x;p.y=y;
+            Surface.input(4,Surface.round(dx*1097.0/Surface.width()),Surface.round(dy*606.0/Surface.height()));
+            return;
+        }
+    }
+    function lift(id:int,touch:bool,button:int):void {
+        for(p of this.points){
+            if(!p.live || p.id!=id){continue;}
+            p.live=false;
+            if(p.stick){this.move(0.0,0.0);}else{Surface.input(6,button+1,0);}
+            return;
+        }
+        if(!touch){Surface.input(6,button+1,0);}
+    }
+}
+export {Controls}

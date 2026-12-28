@@ -1,0 +1,13 @@
+import {first, add, release} from "./library.pg";
+component BorrowDemo {
+    function main():int {
+        let a:int[]=[20];
+        let @borrow view=a;
+        let inc:int=first(view);
+        let @borrowMut editor=a;
+        add(editor,inc);
+        add(a,2);
+        let next=a;
+        return release(next);
+    }
+}

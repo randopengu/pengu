@@ -1,0 +1,19 @@
+component IO {
+    host(258) function dispatch(slot:int,count:int,input:decimal[],output:decimal[]):void;
+}
+
+component Batches {
+    function check(rounds:int):int {
+        let input=[0.0];
+        let out=arrayFill(17,0.0);
+        for(i in 1..(rounds+1)){
+            let rows=(i*7)%18;
+            IO.dispatch(i,rows,input,out);
+            for(j in 0..rows){
+                if(out[j]!=32.0*i+j){return i;}
+            }
+        }
+        return 0;
+    }
+}
+export {Batches}

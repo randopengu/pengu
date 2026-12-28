@@ -1,0 +1,144 @@
+import {Arena,Memory} from "../sys/memory.pg";
+import {Thread} from "../sys/thread.pg";
+import {Engine,EngineAPI} from "../jit/llvm.pg";
+import {JIT} from "../jit/compile.pg";
+import {Op,Program} from "../image/model.pg";
+import {Graph} from "../image/graph.pg";
+import {Pool,Team,Worker} from "./pool.pg";
+import {Run,State} from "./state.pg";
+import {Arrays} from "./arrays.pg";
+
+struct Plan { engines:Engine[],enabled:bool }
+component Pointer {
+    host function team(p:long):Team;
+    host function address(t:Team):long;
+}
+component Address {host function pg_dispatch():long;}
+component Jobs {
+    function plan(p:Program):Plan {
+        let j:Plan={engines:[],enabled:false};
+        for(f of p.methods){if(f.kernel){j.enabled=true;break;}}
+        if(j.enabled){for(f of p.methods){j.engines.push(EngineAPI.empty());}}
+        return j;
+    }
+    function close(j:Plan):void {for(e of j.engines){EngineAPI.close(e);}}
+    function prepare(j:Plan,r:Run,id:int,native:bool,stats:long[]):void {
+        if(!j.enabled){return;}
+        let found=false;
+        for(index of Graph.reachable(r.p,id)){
+            if(!r.p.methods[index].kernel){continue;}
+            found=true;
+            if(!native || j.engines[index].code!=0){continue;}
+            JIT.compileInto(j.engines[index],r.p,index,2097152);
+            stats[6]++;
+        }
+        if(!found){return;}
+        r.jobs=Pointer.address(Pool.open(j.engines,stats));
+        r.dispatch=Address.pg_dispatch();
+    }
+    function finish(r:Run):void {
+        if(r.jobs==0){return;}
+        let t=Pointer.team(r.jobs);
+        r.jobs=0;r.dispatch=0;
+        Pool.finish(t);
+    }
+    function available(t:Team):int {
+        for(i in 0..t.workers.length){if(!t.workers[i].used){return i;}}
+        return t.workers.length;
+    }
+    function submit(t:Team,w:Worker,q:Op,arg:long,budget:int):void {
+        let s=t.group.sync;
+        Thread.lock(s);
+        w.used=true;w.asyncUsed=true;w.single=arg;
+        w.id=q.x;w.entry=t.engines[q.x];
+        w.start=0;w.end=1;w.src=0;w.dst=0;w.quota=budget;w.extra=0;
+        w.phase=1;Thread.broadcast(s);
+        Thread.unlock(s);
+        t.count++;t.stats[7]++;
+        if(t.stats[10]<t.count){t.stats[10]=t.count;}
+    }
+    function launch(t:Team,r:Run,q:Op,at:int):long {
+        if(t.pending[q.y]>=0){return State.fail(r,9);}
+        let reserve=r.p.methods[q.x].bound;
+        if(reserve<=0){return State.fail(r,9);}
+        if(!State.spend(r,reserve)){return 0;}
+        let i=this.available(t);
+        if(!Pool.ensure(t,r,i+1)){return 0;}
+        this.submit(t,t.workers[i],q,q.arity==0?0:r.cells[at],reserve);
+        t.pending[q.y]=i;
+        return 0;
+    }
+    function receive(t:Team,r:Run,slot:int):long {
+        let i=t.pending[slot];
+        if(i<0){return State.fail(r,9);}
+        t.pending[slot]= -1;t.count--;
+        let w=t.workers[i];
+        Pool.collect(t,w);
+        t.stats[8]++;r.fuel+=w.quota-w.spent;
+        if(w.status!=0){
+            r.error="trap in native async task: "+State.reason(w.status);
+            return State.fail(r,13);
+        }
+        return w.single;
+    }
+    // A batch consumes a deterministic partition of the remaining fuel.
+    // Dispatch in parallel, then join chunks in input order for diagnostics.
+    function batch(t:Team,r:Run,id:int,base:int,n:int,count:int):void {
+        if(t.results==0){t.results=Arena.alloc(65536*8);}
+        let s=t.group.sync;Thread.lock(s);
+        for(i in 0..count){
+            let w=t.workers[i];
+            w.id=id;w.entry=t.engines[id];
+            w.src=r.dataPtr+8*base;w.dst=t.results;
+            w.start=i*n/count;w.end=(i+1)*n/count;
+            w.quota=r.fuel/n;w.extra=bridgeNarrow(r.fuel%n);
+            w.phase=1;
+        }
+        Thread.broadcast(s);Thread.unlock(s);
+        t.stats[0]++;
+        for(i in 0..count){
+            let w=t.workers[i];
+            Pool.collect(t,w);t.stats[2]++;
+            r.fuel-=w.spent;
+            if(w.status!=0 && r.status==0){
+                r.error="parallel input "+w.index+": "+State.reason(w.status);
+                r.status=13;
+            }
+        }
+    }
+    function reduce(t:Team,n:int,seed:long):long {
+        let acc=bridgeNarrow(seed);
+        for(i in 0..n){acc+=Memory.get32(t.results+8*i);}
+        return bridgeZeroExtend(acc);
+    }
+    function full(q:Op,r:Run,n:int):bool {return q.z==0 && n>=r.data.length-r.used;}
+    function apply(t:Team,r:Run,q:Op,at:int):long {
+        let h=r.cells[at];
+        let n=Arrays.size(r,h);
+        if(n>65536){
+            r.error="parallel input length "+n+" exceeds limit 65536";
+            return State.fail(r,13);
+        }
+        if(this.full(q,r,n)){return State.fail(r,8);}
+        if(t.count!=0){return State.fail(r,9);}
+        if(n>0){
+            let workers=q.y<n?q.y:n;
+            if(!Pool.ensure(t,r,workers)){return 0;}
+            this.batch(t,r,q.x,Arrays.base(r,h),n,workers);
+            if(r.status!=0){return 0;}
+        }
+        if(q.z==1){return this.reduce(t,n,r.cells[at+1]);}
+        if(n==0){return Arrays.newObject(r,0);}
+        return Arrays.copy(r,t.results,n);
+    }
+}
+component Export {
+    function pg_dispatch(r:Run,id:int,pc:int,at:int):long {
+        let q=r.p.methods[id].code[pc];
+        let t=Pointer.team(r.jobs);
+        if(q.tag==42){return Jobs.launch(t,r,q,at);}
+        if(q.tag==43){return Jobs.receive(t,r,q.x);}
+        return Jobs.apply(t,r,q,at);
+    }
+}
+export {Jobs,Plan}

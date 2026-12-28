@@ -1,0 +1,85 @@
+import {C,Context} from "./context.pg";
+import {Locals} from "./locals.pg";
+import {Write} from "./write.pg";
+import {Operators} from "./operators.pg";
+import {Branches} from "./branches.pg";
+
+struct Walk {src:int,ty:int,n:int,index:int,head:int,exit:int}
+
+component ArrayOps {
+    function arguments(id:int,ty:int):int[] {
+        if(id==124){return [ty,1,1];}
+        if(id==125 || id==126){return [ty,ty-1000,1];}
+        if(id==128){return [ty,4];}
+        return [ty];
+    }
+    function result(c:C,id:int,ty:int):int {
+        if(id==124){Write.two(c,6,ty,6);return ty;}
+        if(id==125 || id==126){return this.search(c,ty,id==125);}
+        if(id==127){Write.one(c,1,0);Write.two(c,6,ty,4);return ty-1000;}
+        if(id==128){return this.join(c,ty);}
+        Context.fail(c,170);return 0;
+    }
+    function within(c:C,w:Walk):void {
+        Write.one(c,3,w.index);Write.one(c,3,w.n);Write.two(c,15,60,1);
+    }
+    function load(c:C,w:Walk):void {
+        Write.one(c,3,w.src);Write.one(c,3,w.index);Write.one(c,8,w.ty);
+    }
+    function relative(c:C,index:int,n:int):void {
+        Write.one(c,3,index);Write.one(c,1,0);Write.two(c,15,60,1);
+        let neg=Branches.begin(c,1);
+        Write.one(c,3,n);Write.one(c,3,index);Write.two(c,15,43,1);
+        let end=Branches.otherwise(c,neg);
+        Write.one(c,3,index);Branches.close(c,end);Write.one(c,4,index);
+        Write.one(c,3,index);Write.one(c,1,0);Write.two(c,15,60,1);
+        let low=Branches.begin(c,1);
+        Write.one(c,1,0);
+        let done=Branches.otherwise(c,low);Write.one(c,3,index);
+        Branches.close(c,done);Write.one(c,4,index);
+    }
+    // Capture both the receiver and its initial length exactly once.
+    function start(c:C,src:int,ty:int,offset:int):Walk {
+        Write.one(c,3,src);Write.one(c,7,ty);
+        let n=Locals.save(c,1);
+        let i=offset;
+        if(i<0){Write.one(c,1,0);i=Locals.save(c,1);}
+        else{this.relative(c,i,n);}
+        let w:Walk={src:src,ty:ty,n:n,index:i,head:c.pc,exit:0};
+        Write.loopStart(c);this.within(c,w);
+        Write.mark(c,13,1);w.exit=Write.branch(c,19);
+        return w;
+    }
+    function finish(c:C,w:Walk):void {
+        Write.one(c,3,w.index);Write.one(c,1,1);Write.two(c,15,43,1);Write.one(c,4,w.index);
+        Write.loopEnd(c);Write.one(c,18,w.head);Write.patch(c,w.exit);
+    }
+    function search(c:C,ty:int,includes:bool):int {
+        let offset=Locals.save(c,1);
+        let needle=Locals.save(c,ty-1000);
+        let source=Locals.save(c,ty);
+        let w=this.start(c,source,ty,offset);
+        this.load(c,w);Write.one(c,3,needle);
+        Operators.binary(c,8509,ty-1000,ty-1000);
+        Write.mark(c,13,1);let found=Write.branch(c,19);
+        this.finish(c,w);Write.patch(c,found);
+        this.within(c,w);
+        if(includes){return 2;}
+        let miss=Branches.begin(c,1);Write.one(c,3,w.index);
+        let end=Branches.otherwise(c,miss);Write.one(c,1,-1);
+        Branches.close(c,end);
+        return 1;
+    }
+    function join(c:C,ty:int):int {
+        let sep=Locals.save(c,4);
+        let source=Locals.save(c,ty);
+        Write.two(c,5,1004,0);let out=Locals.save(c,1004);
+        let w=this.start(c,source,ty,-1);
+        Write.one(c,3,out);this.load(c,w);
+        Operators.convert(c,ty-1000,4);Write.two(c,6,1004,1);
+        this.finish(c,w);
+        Write.one(c,3,out);Write.one(c,3,sep);Write.one(c,11,9);
+        return 4;
+    }
+}
+export {ArrayOps,Walk}

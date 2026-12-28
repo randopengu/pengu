@@ -1,0 +1,71 @@
+import {C, Context} from "./context.pg";
+import {Symbols} from "./symbols.pg";
+import {Entry} from "./family.pg";
+
+// Resolve references from the declaring layer. A method copied to a child
+// cannot see new names in that child, or private names in a parent.
+component Access {
+    function contains(c:C,e:Entry,k:int):bool {
+        if(e.key!=0){return e.key==k;}
+        let prefix=c.tok[e.start];
+        if(prefix==203 || prefix==259){return c.tok[e.start+1]==k;}
+        if(prefix!=240 && prefix!=64){return false;}
+        let p=e.body+1;
+        while(p<e.end){
+            if(c.tok[p]==k && c.tok[p+1]==58){return true;}
+            p=p+1;
+        }
+        return false;
+    }
+    function free(c:C,e:Entry,p:int):bool {
+        if(c.tok[p-1]==46){return false;}
+        let u=c.symbols[e.layer].unit;
+        let key=c.tok[p];
+        if(Symbols.find(c,u,key)<0){return false;}
+        if(c.symbols[Symbols.resolve(c,u,key)].category!=3){return false;}
+        // The child introduces a member with the same name. Preserve the
+        // original free-function binding for direct and first-class calls.
+        if(c.freeAt.length==0){c.freeAt.resize(c.src.length+1,false);}
+        c.freeAt[c.at[p]]=true;
+        return true;
+    }
+    function check(c:C,items:Entry[],i:int,p:int):void {
+        let k=c.tok[p];
+        let j=0;
+        while(j<items.length){
+            let member=items[j];
+            if(this.contains(c,member,k)){
+                if(member.layer==items[i].layer){return;}
+                if(j>i && this.free(c,items[i],p)){return;}
+                if(j>i || member.access==227){Context.failAt(c,366,c.at[p]);}
+                return;
+            }
+            j=j+1;
+        }
+    }
+    function local(c:C,e:Entry,p:int):bool {
+        let k=c.tok[p];
+        let j=e.nameAt+1;
+        while(j<p){
+            if(c.tok[j]==k){
+                if(j<e.body && c.tok[j+1]==58){return true;}
+                if(c.tok[j-1]==202 || c.tok[j-1]==203){return true;}
+            }
+            j=j+1;
+        }
+        return false;
+    }
+    function validate(c:C,items:Entry[],i:int):void {
+        let e=items[i];
+        if(e.key==0 || e.required){return;}
+        let p=e.body+1;
+        while(p<e.end){
+            if(!Context.identifier(c.tok[p])){p=p+1;continue;}
+            if(c.tok[p-1]==46){
+                if(c.tok[p-2]==214){this.check(c,items,i,p);}
+            }else if(!this.local(c,e,p)){this.check(c,items,i,p);}
+            p=p+1;
+        }
+    }
+}
+export {Access}

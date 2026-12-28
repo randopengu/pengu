@@ -1,0 +1,131 @@
+import {Allocator,Memory,Arena,Pointer} from "../sys/memory.pg";
+import {Thread} from "../sys/thread.pg";
+import {State,Run} from "../vm/state.pg";
+import {Model} from "../image/model.pg";
+import {Port} from "../vm/ports.pg";
+import {Device} from "../vm/device.pg";
+import {SQLite} from "../sqlite/service.pg";
+import {Check} from "./check.pg";
+
+component Address {
+    host function pg_test_provider():long;
+    host function pg_test_thread():long;
+}
+component Export {
+    function pg_test_provider(req:Port):long {
+        if(req.id==256){return req.context;}
+        if(req.id==257 && req.kind==34){
+            if(Pointer.real(req.args[0])!=4294967296.0 || req.args[1]!=9 || req.n!=2){
+                req.error="invalid packed slice";return 0;
+            }
+            Memory.put64(req.x,-1);Memory.put64(req.x+8,43);return 0;
+        }
+        return PortTests.buffer(req);
+    }
+    function pg_test_thread(dst:long):long {
+        return PortTests.thread(dst);
+    }
+}
+component PortTests {
+    function buffer(req:Port):long {
+        if(req.id==258 && req.kind==32 && req.n==req.m){
+            Allocator.memcpy(req.y,req.x,req.n*8);return 0;
+        }
+        if(req.id==259 && req.kind==28 && req.n>0){
+            Memory.put64(req.x,4294967296);return 0;
+        }
+        req.error="unregistered request";return 0;
+    }
+    function thread(dst:long):long {
+        let r=State.create(Model.program(),1);
+        try{
+            r.cells[0]=256;Device.request(r,25,0,1);
+            Memory.put32(dst,r.status);
+            r.service=Address.pg_test_provider();r.request.context=12;
+            State.reset(r,100);
+            Memory.put64(dst+8,Device.request(r,25,0,1));
+        }finally{State.destroy(r);Arena.release(0);}
+        return 0;
+    }
+    function scopes(r:Run):void {
+        r.cells[0]=256;Device.request(r,25,0,1);
+        Check.number(r.status,9,"unbound provider");
+        State.reset(r,100);r.service=Address.pg_test_provider();r.request.context=10;
+        Check.number(Device.request(r,25,0,1),10,"host value");
+        let dst=Arena.alloc(16);
+        let thread=Thread.start(Address.pg_test_thread(),dst);
+        Check.ok(thread!=0,"start scoped provider thread");
+        Check.number(Thread.join(thread),0,"join scoped provider thread");
+        Check.number(Memory.get32(dst),9,"provider inherited by another thread");
+        Check.number(Memory.get64(dst+8),12,"isolated host context");
+        Check.number(Device.request(r,25,0,1),10,"outer scope after join");
+        r.cells[0]=261;Device.request(r,25,0,1);
+        Check.text(r.error,"unregistered request","unhandled request");
+        State.reset(r,100);r.cells[0]=255;Device.request(r,25,0,1);
+        Check.number(r.status,9,"host range");
+        State.reset(r,100);r.cells[0]=256;
+        Check.number(Device.request(r,0,0,6),10,"scalar provider");
+    }
+    function request(r:Run,k:int,args:long[],status:int=0):void {
+        State.reset(r,100);
+        for(i in 0..args.length){r.cells[i]=args[i];}
+        Device.request(r,k,0,args.length);
+        Check.number(r.status,status,"port "+k+" "+r.error);
+    }
+    function ranges(r:Run):void {
+        let forward=bridgeI64Bits(-2147483648,1);
+        let values:long[]=[forward,2,2,4,3,7,6,22,2,81,99];
+        for(i in 0..values.length){r.data[i]=values[i];}
+        r.used=values.length;
+        this.request(r,32,[258,0,1,2,0,8]);
+        Check.number(r.data[9],7,"forwarded source");Check.number(r.data[10],6,"copied payload");
+        this.request(r,32,[258,0,1,2,0,0],5);
+        this.request(r,32,[258,0,1,2,8,0]);
+        let pos=Pointer.number(4294967296.0);
+        this.request(r,34,[257,pos,9,0]);
+        Check.number(r.data[5],-1,"packed low cell");
+        Check.number(r.data[6],43,"packed last cell");
+        Check.number(r.data[7],22,"packed overrun");
+        this.request(r,34,[257,pos,17,0],5);
+        this.request(r,34,[257,pos,4294967295,0],5);
+        this.request(r,28,[259,8],9);
+        this.request(r,28,[259,11],5);
+        this.request(r,28,[259,4294967296],5);
+    }
+    function sql(r:Run,op:int,id:int,i:int,text:string="",size:int=0):int {
+        let n=text.length+size;
+        r.used=n+4;r.data[0]=n+3;r.data[1]=op;r.data[2]=id;r.data[3]=i;
+        for(j in 0..text.length){r.data[j+4]=text[j];}
+        r.cells[0]=500;r.cells[1]=0;
+        return bridgeNarrow(Device.request(r,28,0,2));
+    }
+    function database(r:Run):void {
+        State.reset(r,1000);r.service=0;
+        this.sql(r,1,0,0,":memory:");
+        Check.number(r.status,9,"SQLite opt-in");
+        Check.ok(StringUtils.contains(r.error,"disabled"),"SQLite diagnostic");
+        State.reset(r,1000);r.service=SQLite.service();r.request.context=SQLite.open();
+        try{
+            let db=this.sql(r,1,0,0,":memory:");Check.ok(db>0,"open database");
+            Check.number(this.sql(r,3,db,0,"SELECT 1; SELECT 2;"),-1,"single SQL statement");
+            let stmt=this.sql(r,3,db,0,"SELECT ?1, 42");Check.ok(stmt>0,"prepare statement");
+            Check.number(this.sql(r,2,db,0),-1,"early close");
+            Check.number(this.sql(r,10,stmt,1,"🐧"),0,"bind UTF-16");
+            Check.number(this.sql(r,12,stmt,0),1,"first row");
+            Check.number(this.sql(r,18,stmt,0,"",2),2,"text length");
+            Check.number(r.data[4],55357,"high surrogate");Check.number(r.data[5],56359,"low surrogate");
+            Check.number(this.sql(r,16,stmt,1,"",2),0,"read i64");Check.number(r.data[5],42,"integer row");
+            Check.number(this.sql(r,12,stmt,0),0,"end of data");
+            Check.number(this.sql(r,12,stmt,0),-1,"requires reset");
+            Check.number(this.sql(r,4,stmt,0),0,"finalize");
+            Check.number(this.sql(r,2,db,0),0,"close");
+            Check.number(this.sql(r,2,db,0),-1,"stale connection");
+        }finally{SQLite.close(r.request.context);}
+    }
+    function run():void {
+        let r=State.create(Model.program(),1);
+        try{this.scopes(r);this.ranges(r);this.database(r);}
+        finally{State.destroy(r);}
+    }
+}
+export {PortTests}

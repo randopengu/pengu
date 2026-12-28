@@ -1,0 +1,37 @@
+import {Fs,IO,Path,Json} from "packages/node";
+import {Assert,TestRunner} from "packages/test";
+import {Browser} from "packages/test/browser.pg";
+import {WebChecks} from "./web.pg";
+component SdkChecks {
+    function files(dir:string):void {
+        let arg="Дзмітрый 🐧";
+        let p=WebChecks.run(dir,["node",Path.absolute("tests/node-check.pg"),"--out","build results","--",arg,"two words"]);
+        Assert.equal(p.stdout.trim(),"42");
+        Assert.equal(Fs.utf8(dir+"/build results/probe/arg.txt"),arg);
+        WebChecks.run(dir,["node",Path.absolute("tests/programs/hello.pg"),"no_such_main"],"zero-argument entry");
+        Fs.write(dir+"/out.pg","import {IO} from \"packages/node\"; component Test {function main():void{IO.writeText(\"../escape.txt\",\"x\");}}");
+        WebChecks.run(dir,["node","out.pg"],"Path outside");
+        Assert.isFalse(Fs.file(dir+"/escape.txt"));
+    }
+    function pool(dir:string):void {
+        let jobs=WebChecks.run(dir,["node",Path.absolute("tests/cases/concurrent.pg"),"Jobs_batch","--stats"]);
+        Assert.equal(jobs.stdout.trim(),"198347187");
+        let stats=Json.parse(jobs.stderr);
+        Assert.equal(Json.str(stats,"mode"),"node");Assert.equal(Json.num(stats,"items"),65536);
+        Assert.equal(Json.num(stats,"threadsStarted"),4);
+    }
+    function views(dir:string):void {
+        let id=WebChecks.pair(dir,"tests/programs/hello.pgx");
+        Assert.array(Browser.values(id,"pengu-root h1"),["Hello, Pengu! Count: 0","Hello, Pengu! Count: 0"]);
+        Browser.clean(id);Browser.close(id);
+    }
+    function main():void {
+        let dir=WebChecks.temp();
+        let suite=TestRunner.suite("SDK");
+        TestRunner.test(suite,"Node IO, process, bytes and paths",()=>{this.files(dir);});
+        TestRunner.test(suite,"Worker pool",()=>{this.pool(dir);});
+        TestRunner.test(suite,"Independent offline roots",()=>{this.views(dir);});
+        TestRunner.finish(suite);
+    }
+}
+export {SdkChecks}

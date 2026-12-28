@@ -1,0 +1,73 @@
+import {Json,System,Fs,Process,Path} from "packages/node";
+import {Tools,Args} from "../integration/common.pg";
+import {Context} from "./session.pg";
+import {Machine} from "./machine.pg";
+import {Query} from "./query.pg";
+
+struct Options {binary:string,dir:string,budget:int,limit:int}
+
+component Prover {
+    function binary():string {
+        let path=System.env("PENGU_Z3");
+        if(path==""){path=Tools.file(".tools/bin/z3");}
+        System.require(Fs.file(path),"proof solver unavailable, run tools/install-z3.pg or set PENGU_Z3");
+        return Path.real(path);
+    }
+    function version(path:string):string {
+        let p=Process.run(path,["-version"]);
+        let words=StringUtils.split(Tools.trim(p.stdout)," ");
+        System.require(p.status==0 && words.length>=3 && words[0]=="Z3","invalid Z3 executable");
+        return "Z3 "+words[2];
+    }
+    function check(image:int,id:int,config:Options):int {
+        let report=Json.object();
+        let dir=config.dir==""?"":config.dir+"/"+id;
+        let s=Context.start(image,config.binary,dir,config.budget,config.limit);
+        Json.set(report,"function",Json.str(Context.fn(s,id),"name"));
+        let meta=Context.meta(s,id);
+        if(meta==0){Json.set(report,"status","NO_CONTRACT");return report;}
+        for(k of Json.keys(meta)){Json.put(report,k,Json.get(meta,k));}
+        if(dir!=""){Fs.mkdir(dir,true);}
+        try{
+            Machine.explore(s,id);
+            Json.set(report,"status",s.returns>0?"PROVED":"VACUOUS");
+        }catch(reason){
+            Json.set(report,"reason",reason);
+            Json.set(report,"status",s.witness==0?"INCONCLUSIVE":"REFUTED");
+            if(s.witness!=0){Json.put(report,"counterexample",s.witness);}
+            if(s.site!=0){Json.put(report,"site",s.site);}
+        }
+        Query.results(s,report);
+        return report;
+    }
+    function targets(image:int,name:string):int[] {
+        if(name!=""){return [Tools.entry(image,name)];}
+        let ids:int[]=[];
+        for(key of Json.keys(Json.get(image,"contracts"))){ids.push(Json.number(Json.parse(key)));}
+        return ids;
+    }
+    function prove(image:int,name:string,args:string[],hash:string):int {
+        let limit=Args.number(args,"--unroll",32,1,10000);
+        let ms=Args.number(args,"--timeout-ms",5000,1,120000);
+        let dir=Args.take(args,"--smt-out");
+        let ids=this.targets(image,name);
+        let config:Options={binary:this.binary(),budget:ms,limit:limit,dir:dir};
+        let version=this.version(config.binary);
+        if(dir!=""){Fs.mkdir(dir,true);}
+        let functions=Json.array();let ok=ids.length>0;
+        for(id of ids){
+            let proof=this.check(image,id,config);
+            Json.push(functions,proof);
+            if(Json.str(proof,"status")!="PROVED"){ok=false;}
+        }
+        let report=Json.object();
+        Json.put(report,"ok",Json.flag(ok));
+        Json.set(report,"status",ok?"PROVED":(ids.length==0?"NO_CONTRACT":"FAILED"));
+        Json.set(report,"image_sha256",hash);Json.set(report,"solver",version);
+        Json.setInt(report,"visit_limit",limit);Json.setInt(report,"timeout_ms_per_function",ms);
+        Json.put(report,"functions",functions);
+        if(dir!=""){Fs.createLines(dir+"/report.json",[Json.pretty(report)]);}
+        return report;
+    }
+}
+export {Prover,Options}

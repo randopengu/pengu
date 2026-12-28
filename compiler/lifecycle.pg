@@ -1,0 +1,78 @@
+import {C, Context} from "./context.pg";
+import {Functions} from "./functions.pg";
+import {Storage} from "./storage.pg";
+import {Symbols} from "./symbols.pg";
+import {Objects} from "./objects.pg";
+
+component Lifecycle {
+    function handlers(c:C,owner:int):void {
+        if(c.ext.receiver!=0){Context.fail(c,335);}
+        Context.need(c,123);
+        while(!Context.eat(c,125)){
+            Context.need(c,289);
+            let key=Context.name(c);
+            let id=Storage.find(c,owner,key);
+            if(id<0 || c.cells[id].slot<0){Context.fail(c,335);}
+            Context.need(c,290);
+            Context.need(c,61);Context.need(c,62);
+            let f=Functions.fresh(c,owner);
+            f.start=c.pos;
+            f.flavor=5;
+            c.ext.handlers.push(c.cells[id].slot);
+            c.ext.handlers.push(c.methods.length);
+            c.methods.push(f);
+            Symbols.skip(c);
+        }
+    }
+    // Constructors observe initialized dependencies. Walk the import graph
+    // iteratively because the compiler itself can run under the VM depth limit.
+    function visit(c:C,root:int,next:int[],seen:bool[],order:int[]):void {
+        let stack=[root];seen[root]=true;
+        while(stack.length>0){
+            let unit=stack[stack.length-1];
+            let edges=c.links[unit];
+            if(next[unit]==edges.length){order.push(stack.pop());continue;}
+            let child=edges[next[unit]];
+            next[unit]=next[unit]+1;
+            if(child<0 || child>=seen.length){Context.fail(c,125);}
+            if(!seen[child]){stack.push(child);seen[child]=true;}
+        }
+    }
+    function order(c:C):int[] {
+        let seen=arrayFill(c.links.length,false);
+        let next=arrayFill(c.links.length,0);
+        let order:int[]=[];
+        let i=0;
+        while(i<c.links.length){
+            if(!seen[i]){this.visit(c,i,next,seen,order);}
+            i=i+1;
+        }
+        return order;
+    }
+    function startup(c:C,flavor:int,order:int[]):void {
+        let groups:int[][]=[];
+        let i=0;
+        while(i<order.length){groups.push([]);i=i+1;}
+        i=0;
+        while(i<c.methods.length){
+            let f=c.methods[i];
+            if(f.flavor==flavor && f.receiver==0){groups[f.unit].push(i);}
+            i=i+1;
+        }
+        i=0;
+        while(i<order.length){
+            let ids=groups[order[i]];
+            let at=0;
+            while(at<ids.length){c.ext.initializers.push(ids[at]);at=at+1;}
+            i=i+1;
+        }
+    }
+    function finish(c:C):void {
+        let i=0;
+        while(i<c.ext.instances.length){Objects.factory(c,i);i=i+1;}
+        let order=this.order(c);
+        this.startup(c,3,order);
+        this.startup(c,4,order);
+    }
+}
+export {Lifecycle}

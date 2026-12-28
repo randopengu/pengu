@@ -1,0 +1,51 @@
+import {GL} from "./gl.pg";
+import {Resources,Assets} from "./resources.pg";
+import {Memory,Arena} from "../../native/sys/memory.pg";
+import {Utf} from "../../native/sys/utf8.pg";
+
+component Shaders {
+    function diagnostic(id:int,shader:bool):string {
+        let msg=Arena.alloc(4096);let size=GL.slot();
+        if(shader){GL.glGetShaderInfoLog(id,4096,size,msg);}
+        else{GL.glGetProgramInfoLog(id,4096,size,msg);}
+        let n=Memory.get32(size);
+        if(!bridgeU32Lt(n,4096)){throw "invalid shader diagnostics";}
+        return Utf.decode(msg,n);
+    }
+    function attach(r:Assets,program:int,slot:int,kind:int,ext:string):void {
+        let source=Arena.alloc(8);
+        Memory.put64(source,Utf.cstr(Resources.shader(r,slot,ext)));
+        let shader=GL.glCreateShader(kind);
+        if(shader==0){throw "cannot create GL shader";}
+        try{
+            GL.glShaderSource(shader,1,source,0);
+            GL.glCompileShader(shader);
+            let ok=GL.slot();
+            GL.glGetShaderiv(shader,35713,ok);
+            if(Memory.get32(ok)==0){throw "shader "+slot+"."+ext+": "+this.diagnostic(shader,true);}
+            GL.glAttachShader(program,shader);
+        }finally{GL.glDeleteShader(shader);}
+    }
+    function link(r:Assets,slot:int):int {
+        let id=GL.glCreateProgram();
+        if(id==0){throw "cannot create GL program";}
+        try{
+            this.attach(r,id,slot,35633,"vert");
+            this.attach(r,id,slot,35632,"frag");
+            GL.glLinkProgram(id);
+            let ok=GL.slot();
+            GL.glGetProgramiv(id,35714,ok);
+            if(Memory.get32(ok)==0){throw "link program "+slot+": "+this.diagnostic(id,false);}
+            GL.check("link");
+            return id;
+        }catch(e){GL.glDeleteProgram(id);throw e;}
+    }
+    function uniform(r:Assets,program:int,id:int):int {
+        if(!bridgeU32Lt(id,r.uniforms.length)){throw "unknown uniform";}
+        let name=r.uniforms[id];
+        let loc=GL.glGetUniformLocation(program,Utf.cstr(name));
+        if(loc<0){throw "uniform "+name+" not found";}
+        return loc;
+    }
+}
+export {Shaders}

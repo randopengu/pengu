@@ -1,0 +1,47 @@
+// The published trailer and the edit used for production have different
+// cue boundaries. Check text and timing against the actual clip length.
+component Captions {
+    function digits(part:string,n:int):int {
+        if(part.length!=n){throw "Invalid caption time field";}
+        let v=0;
+        for(c of part){
+            if(c<48 || c>57){throw "Expected caption time digits";}
+            v=10*v+c-48;
+        }
+        return v;
+    }
+    function milliseconds(time:string):int {
+        let pair=time.split(".");
+        if(pair.length!=2){throw "Missing caption milliseconds";}
+        let fields=pair[0].split(":");
+        if(fields.length<2 || fields.length>3){throw "Invalid caption timestamp";}
+        let total=0;
+        for(field of fields){
+            let n=this.digits(field,2);
+            if(n>=60){throw "Caption time out of range";}
+            total=total*60+n;
+        }
+        return total*1000+this.digits(pair[1],3);
+    }
+    function endOf(block:string,last:int,duration:int):int {
+        let cue=block.split("\n");
+        if(cue.length<2 || cue[1].trim()==""){throw "Empty caption";}
+        let times=cue[0].split(" --> ");
+        if(times.length!=2){throw "Invalid caption time range";}
+        let start=this.milliseconds(times[0]);
+        let end=this.milliseconds(times[1]);
+        if(start<last || start>=end || end>duration){throw "Invalid caption order or duration";}
+        if(start-last>2000){throw "Caption gap exceeds two seconds";}
+        return end;
+    }
+    function check(text:string,duration:int,minimum:int):void {
+        let cues=text.replaceAll("\r\n","\n").trim().split("\n\n");
+        if(cues[0]!="WEBVTT" || cues.length<=minimum){throw "Missing captions";}
+        let last=0;
+        for(i in 1..cues.length){
+            last=this.endOf(cues[i],last,duration);
+        }
+        if(duration-last>2000){throw "Captions end early";}
+    }
+}
+export {Captions}

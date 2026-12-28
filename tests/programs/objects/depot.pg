@@ -1,0 +1,19 @@
+component Depot {
+    @instance state {
+        stock:int=10;
+        label:string="warehouse";
+    }
+    constructor(n:int) {
+        this.stock=this.stock+n;
+    }
+    function init():void { this.label="ready"; }
+    private function adjusted(n:int):int { return n+1; }
+    function add(n:int):void { this.stock=this.stock+this.adjusted(n); }
+    function count():int { return this.stock; }
+    function combined(other:Depot):int { return this.count()+other.count(); }
+    function name():string {return this.label;}
+    function self():Depot {return this;}
+    static function base():int {return 10;}
+    relation available():int { this.stock*2 }
+}
+export { Depot }

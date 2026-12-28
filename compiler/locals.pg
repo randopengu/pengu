@@ -1,0 +1,77 @@
+import {C, Context, Method} from "./context.pg";
+import {Write} from "./write.pg";
+import {Boxing} from "./boxing.pg";
+component Locals {
+    function find(c:C,key:int):int {
+        let i=c.live-1;
+        while(i>=0){
+            let slot=c.slots[i];
+            if(c.ids[slot]==key){return slot;}
+            i=i-1;
+        }
+        return -1;
+    }
+    function alloc(c:C,ty:int):int {
+        if(c.next>=256 || ty==3){Context.fail(c,151);}
+        let slot=c.next;
+        c.next=slot+1;
+        c.types[slot]=ty;
+        c.ext.narrowed[slot]=0;
+        c.ids[slot]=0;
+        c.modes[slot]=0;
+        c.writable[slot]=false;
+        return slot;
+    }
+    function save(c:C,ty:int):int {
+        let slot=this.alloc(c,ty);
+        Write.one(c,4,slot);
+        return slot;
+    }
+    function bind(c:C,key:int,ty:int,writable:bool):int {
+        let i=c.base;
+        while(i<c.live){
+            if(c.ids[c.slots[i]]==key){Context.fail(c,152);}
+            i=i+1;
+        }
+        let slot=this.alloc(c,ty);
+        c.writable[slot]=writable;
+        c.slots[c.live]=slot;
+        c.ids[slot]=key;
+        c.live=c.live+1;
+        return slot;
+    }
+    function begin(c:C,f:Method):void {
+        c.lines.resize(0,0);
+        c.ext.positions.resize(0,0);
+        c.vars=f.vars;
+        c.actuals=f.actuals;
+        c.ext.futures.resize(0,0);
+        c.ext.pending=0;
+        c.live=0;
+        c.next=0;
+        c.base=0;
+        c.catcher=-1;
+        c.breaks=-1;
+        c.continues=-1;
+        c.loops=0;
+        c.decisions=1;
+        c.depth=0;
+        c.owner=f.owner;
+        c.unit=f.unit;
+        c.pos=f.start;
+        Boxing.scope(c);
+        c.pc=0;
+        c.last=-1;
+        let i=0;
+        while(i<f.params.length){
+            this.bind(c,f.params[i],f.types[i],false);
+            c.modes[i]=f.modes[i];
+            i=i+1;
+        }
+    }
+    function decision(c:C):void {
+        c.decisions=c.decisions+1;
+        if(c.decisions>10){Context.fail(c,153);}
+    }
+}
+export {Locals}

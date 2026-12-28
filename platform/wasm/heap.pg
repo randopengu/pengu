@@ -1,0 +1,122 @@
+import {Pointer} from "../../native/sys/memory.pg";
+import {Heap} from "../../native/sys/heap.pg";
+
+// Guest addresses and extents are kept in increasing address order. A
+// negative extent distinguishes a managed string from raw object storage.
+struct GuestHeap {
+    base:int,top:int,limit:int,live:int[],sizes:int[],holes:int[],lengths:int[],
+    strings:int,bytes:int
+}
+struct Reservation { ptr:int,size:int,hole:int }
+
+component Blocks {
+    // Reserve the four metadata vectors once, outside the temporary arena
+    // used for each callback or UI frame. Only live entries are touched.
+    function vector():int[] {
+        let v:int[]=[];
+        Heap.reserve(Pointer.ints(v),65536);
+        return v;
+    }
+    function open(base:int,limit:int):GuestHeap {
+        let h:GuestHeap={base:base,top:base,limit:limit,live:this.vector(),sizes:this.vector(),
+            holes:this.vector(),lengths:this.vector(),strings:0,bytes:0};
+        return h;
+    }
+    function lower(v:int[],key:int):int {
+        let lo=0;let hi=v.length;
+        while(lo<hi){
+            let mid=(lo+hi)/2;
+            if(v[mid]<key){lo=mid+1;}else{hi=mid;}
+        }
+        return lo;
+    }
+    function index(v:int[],key:int):int {
+        let i=this.lower(v,key);
+        return i<v.length && v[i]==key?i:-1;
+    }
+    function insert(v:int[],i:int,x:int):void {Heap.insert(Pointer.ints(v),i,x);}
+    function remove(v:int[],i:int):void {Heap.remove(Pointer.ints(v),i);}
+    function plan(h:GuestHeap,requested:int):Reservation {
+        if(requested<=0 || requested>h.limit){throw "invalid allocation size";}
+        if(h.live.length>=65536){throw "native allocation count exceeded";}
+        let size=(requested+7)& -8;
+        let ptr=h.top;let hole=0;
+        for(i in 0..h.holes.length){
+            let span=h.lengths[i];
+            if(span>=size && (hole==0 || span<hole)){hole=span;ptr=h.holes[i];}
+        }
+        if(size>h.limit-ptr){throw "native memory budget exceeded";}
+        let r:Reservation={ptr:ptr,size:size,hole:hole};return r;
+    }
+    function consume(h:GuestHeap,r:Reservation):void {
+        if(r.hole==0){
+            if(r.ptr!=h.top){throw "stale heap reservation";}
+            h.top+=r.size;
+            return;
+        }
+        let i=this.index(h.holes,r.ptr);
+        if(i<0 || h.lengths[i]!=r.hole){throw "stale allocation reservation";}
+        if(r.hole==r.size){this.remove(h.holes,i);this.remove(h.lengths,i);}
+        else{h.holes[i]+=r.size;h.lengths[i]-=r.size;}
+    }
+    function commit(h:GuestHeap,r:Reservation):void {
+        let i=this.lower(h.live,r.ptr);
+        if(i<h.live.length && h.live[i]==r.ptr){throw "allocation collision";}
+        this.consume(h,r);
+        this.insert(h.live,i,r.ptr);this.insert(h.sizes,i,r.size);
+        h.bytes+=r.size;
+    }
+    function size(h:GuestHeap,ptr:int):int {
+        let i=this.index(h.live,ptr);
+        if(i<0){return 0;}
+        let n=h.sizes[i];return n<0?-n:n;
+    }
+    function isString(h:GuestHeap,ptr:int):bool {
+        let i=this.index(h.live,ptr);return i>=0 && h.sizes[i]<0;
+    }
+    function markString(h:GuestHeap,ptr:int):void {
+        let i=this.index(h.live,ptr);
+        if(i<0){throw "string is not an owned allocation";}
+        if(h.sizes[i]>0){h.sizes[i]= -h.sizes[i];h.strings++;}
+    }
+    function merge(h:GuestHeap,ptr:int,size:int):void {
+        let i=this.lower(h.holes,ptr);
+        let start=ptr;let span=size;
+        if(i>0 && h.holes[i-1]+h.lengths[i-1]==ptr){
+            i--;start=h.holes[i];span+=h.lengths[i];
+            this.remove(h.holes,i);this.remove(h.lengths,i);
+        }
+        if(i<h.holes.length && start+span==h.holes[i]){
+            span+=h.lengths[i];
+            this.remove(h.holes,i);this.remove(h.lengths,i);
+        }
+        if(start+span==h.top){h.top=start;return;}
+        this.insert(h.holes,i,start);this.insert(h.lengths,i,span);
+    }
+    function free(h:GuestHeap,ptr:int):void {
+        if(ptr==0){return;}
+        if(ptr<0){throw "invalid free pointer";}
+        let i=this.index(h.live,ptr);
+        if(i<0){throw "invalid/double free";}
+        let n=h.sizes[i];
+        if(n<0){n= -n;h.strings--;}
+        this.remove(h.live,i);this.remove(h.sizes,i);
+        h.bytes-=n;
+        this.merge(h,ptr,n);
+    }
+    function rooted(roots:int[],p:int):bool {
+        for(root of roots){if(root==p){return true;}}
+        return false;
+    }
+    function collect(h:GuestHeap,roots:int[]):int {
+        let before=h.strings;
+        let i=h.live.length;
+        while(i>0 && h.strings>0){
+            i--;
+            let ptr=h.live[i];
+            if(h.sizes[i]<0 && !this.rooted(roots,ptr)){this.free(h,ptr);}
+        }
+        return before-h.strings;
+    }
+}
+export {Blocks,GuestHeap,Reservation}

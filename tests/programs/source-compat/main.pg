@@ -1,0 +1,10 @@
+component Probe {
+    function cost(n:int,base:int=4):int {return n*base;}
+    function run():int {
+        let total:int=this.cost(3)+this.cost(2,5);
+        switch(total) {
+            case 22:{return total+20;}
+            default:{return 0;}
+        }
+    }
+}

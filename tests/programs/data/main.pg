@@ -1,0 +1,14 @@
+import { Cargo, Route } from "./types.pg";
+component DataDemo {
+    state { goods:Cargo={label:"Port",weight:1}; route:Route=Route.South; }
+    function run():Cargo {
+        this.goods.label=this.goods.label+"!";
+        this.goods.weight=this.goods.weight+1;
+        return this.goods;
+    }
+    function pick():bool {return this.route==Route.South;}
+    function length():int {return "A🐧".length;}
+    function code():int {return "A🐧"[1];}
+    function parts(s:string):string[]{return StringUtils.split(s,"|");}
+    function matrix():int {let a:int[][]=[[1,2],[3,4]];a[1][0]=38;return a[1][0]+a[1][1];}
+}

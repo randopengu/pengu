@@ -1,0 +1,21 @@
+import {Assert,TestRunner} from "packages/test";
+import {ClockExample} from "./programs/services/clock.pg";
+import {Clock} from "packages/clock";
+
+component ClockTests {
+    function main():void {
+        let suite=TestRunner.suite("Clock");
+        TestRunner.test(suite,"example",()=>{Assert.equal(ClockExample.main(),42);});
+        TestRunner.test(suite,"duration overflow and expired budgets",()=>{
+            let start=Clock.now();
+            Assert.isTrue(Clock.now()>=start);
+            Assert.equal(Clock.timeoutMs(Clock.deadline(0)),0);
+            Assert.throws(()=>{Clock.millis(-1);},"duration");
+            Assert.throws(()=>{Clock.seconds(9223372037);},"duration");
+            Assert.throws(()=>{Clock.deadline(-1);},"duration");
+            Assert.throws(()=>{Clock.elapsed(9223372036854775807);},"instant");
+        });
+        TestRunner.finish(suite);
+    }
+}
+export {ClockTests}

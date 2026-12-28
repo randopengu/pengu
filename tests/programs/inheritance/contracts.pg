@@ -1,0 +1,15 @@
+interface Price {
+    function cost(n:int):int;
+}
+interface Total extends Price {
+    function total(n:int):int;
+}
+abstract component Base implements Total {
+    state {offset:int=2;}
+    abstract function cost(n:int):int;
+    function total(n:int):int{return this.cost(n)+this.offset;}
+}
+component Probe extends Base {
+    function cost(n:int):int{return n*2;}
+    function run():int{return this.total(20);}
+}

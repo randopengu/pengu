@@ -1,0 +1,71 @@
+struct RegexState {op:string, next:int, alt:int, ranges:int[], negated:bool}
+struct RegexCursor {text:string, at:int, nodes:RegexState[]}
+struct RegexPattern {nodes:RegexState[], start:int}
+struct RegexPart {first:int, last:int}
+
+component RegexSyntax {
+    function error(c:RegexCursor,reason:string):string {return "Regex at "+c.at+": "+reason;}
+    function peek(c:RegexCursor):int {
+        if(c.at>=c.text.length){return -1;}
+        return c.text[c.at];
+    }
+    function eat(c:RegexCursor,n:int):bool {
+        if(this.peek(c)!=n){return false;}
+        c.at++;return true;
+    }
+    function stateId(c:RegexCursor,op:string):int {
+        if(c.nodes.length>=2048){throw this.error(c,"state limit");}
+        c.nodes.push({op:op,next:-1,alt:-1,ranges:[],negated:false});
+        return c.nodes.length-1;
+    }
+    private function escape(c:RegexCursor):int[] {
+        let n=this.peek(c);
+        if(n<0){throw this.error(c,"trailing escape");}
+        c.at++;
+        if(n==100){return [48,57];}
+        if(n==119){return [48,57,65,90,95,95,97,122];}
+        if(n==115){return [9,13,32,32];}
+        if(n==110){return [10,10];}
+        if(n==114){return [13,13];}
+        if(n==116){return [9,9];}
+        if(!"\\.^$|?*+()[]{}-/".includes(c.text.charAt(c.at-1))){throw this.error(c,"unsupported escape");}
+        return [n,n];
+    }
+    private function unit(c:RegexCursor):int[] {
+        if(this.eat(c,92)){return this.escape(c);}
+        let n=this.peek(c);
+        if(n<0){throw this.error(c,"expected character");}
+        c.at++;return [n,n];
+    }
+    private function item(c:RegexCursor,ranges:int[]):void {
+        let a=this.unit(c);
+        if(this.peek(c)==45 && c.text.charAt(c.at+1)!="]"){
+            c.at++;
+            let b=this.unit(c);
+            if(a.length!=2 || b.length!=2 || a[0]!=a[1] || b[0]!=b[1] || a[0]>b[0]){
+                throw this.error(c,"invalid range");
+            }
+            ranges.push(a[0]);ranges.push(b[0]);
+        }else{for(n of a){ranges.push(n);}}
+    }
+    private function character(c:RegexCursor,node:RegexState):void {
+        if(this.eat(c,91)){
+            node.negated=this.eat(c,94);
+            while(!this.eat(c,93)){this.item(c,node.ranges);}
+            if(node.ranges.length==0){throw this.error(c,"empty class");}
+        }else if(this.eat(c,46)){
+            node.negated=true;node.ranges=[10,10,13,13];
+        }else{node.ranges=this.unit(c);}
+    }
+    function atom(c:RegexCursor):RegexPart {
+        if("*+?{}]".includes(c.text.charAt(c.at))){throw this.error(c,"unexpected operator");}
+        let start=this.stateId(c,"char");
+        let node=c.nodes[start];
+        if(this.eat(c,94)){node.op="begin";}
+        else if(this.eat(c,36)){node.op="end";}
+        else{this.character(c,node);}
+        let last=this.stateId(c,"jump");node.next=last;
+        return {first:start,last:last};
+    }
+}
+export {RegexSyntax,RegexState,RegexCursor,RegexPattern,RegexPart}

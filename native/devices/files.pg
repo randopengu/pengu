@@ -1,0 +1,71 @@
+import {Wire} from "./wire.pg";
+import {Port} from "../vm/ports.pg";
+import {Memory,Arena} from "../sys/memory.pg";
+import {Posix} from "../sys/io.pg";
+import {Utf} from "../sys/utf8.pg";
+import {FileWire,Files} from "./file-wire.pg";
+
+component FileIO {
+    host function pread(fd:int,data:long,size:long,offset:long):long;
+    host function pwrite(fd:int,data:long,size:long,offset:long):long;
+    host function lseek(fd:int,offset:long,whence:int):long;
+}
+
+component LocalFiles {
+    function closeAll(f:Files):void {
+        for(handle of f.handles){if(handle!=0){Posix.fclose(handle);}}
+    }
+    function open(f:Files,req:Port,mode:int):int {
+        let modes=["rb","r+b","wb","w+b","wbx","w+bx"];
+        if(mode<0 || mode>=modes.length){throw "Invalid file mode";}
+        let slot=f.numbers.indexOf(0);
+        if(slot<0 || f.next==2147483647){throw "File handle limit";}
+        let file=Posix.fopen(FileWire.path(req),Utf.cstr(modes[mode]));
+        if(file==0){throw "Cannot open file";}
+        f.next++;f.numbers[slot]=f.next;f.handles[slot]=file;
+        return f.next;
+    }
+    function close(f:Files,slot:int):int {
+        let file=f.handles[slot];
+        f.handles[slot]=0;f.numbers[slot]=0;
+        if(Posix.fclose(file)!=0){throw "Cannot close file";}
+        return 0;
+    }
+    function read(fd:int,req:Port):int {
+        let n=req.n-4;
+        let p=Arena.alloc(n+1);
+        let count=FileIO.pread(fd,p,n,FileWire.offset(req));
+        if(count<0){throw "Cannot read file";}
+        return Wire.write(p,req.x+32,bridgeNarrow(count));
+    }
+    function write(fd:int,req:Port):int {
+        let count=FileIO.pwrite(fd,Wire.bytes(req,4),req.n-4,FileWire.offset(req));
+        if(count<0){throw "Cannot write file";}
+        return bridgeNarrow(count);
+    }
+    function dispatch(f:Files,req:Port):int {
+        if(req.n<4 || req.n>1048580){throw "Invalid file request size";}
+        let op=Memory.get32(req.x);let id=Memory.get32(req.x+8);
+        if(op==0){return Wire.copy(f.error,req,4);}
+        if(op==1){return this.open(f,req,id);}
+        return this.transfer(f,req,op,id);
+    }
+    function transfer(f:Files,req:Port,op:int,id:int):int {
+        let slot=f.numbers.indexOf(id);
+        if(slot<0 || id<=0){throw "Invalid or closed file handle";}
+        if(op==5){return this.close(f,slot);}
+        let fd=Posix.fileno(f.handles[slot]);
+        if(op==2){return this.read(fd,req);}
+        if(op==3){return this.write(fd,req);}
+        if(op==4){FileWire.size(req,FileIO.lseek(fd,0,2));return 0;}
+        throw "Invalid file operation";
+    }
+    function request(f:Files,req:Port):long {
+        if(f.handles.length==0){req.error="File streams are disabled. Use --files for trusted programs.";return 0;}
+        let mark=Arena.mark();
+        try{return bridgeZeroExtend(this.dispatch(f,req));}
+        catch(e){Wire.remember(f.error,e);return bridgeZeroExtend(-1);}
+        finally{Arena.release(mark);}
+    }
+}
+export {LocalFiles}

@@ -1,0 +1,108 @@
+import {Json} from "packages/node";
+import {Session,Term,Variable} from "./session.pg";
+import {Query} from "./query.pg";
+
+component Model {
+    function digit(ch:int):int {
+        if(ch>=48 && ch<=57){return ch-48;}
+        if(ch>=97 && ch<=102){return ch-87;}
+        if(ch>=65 && ch<=70){return ch-55;}
+        throw "invalid model digit";
+    }
+    function signed(raw:string):long {
+        let base=StringUtils.startsWith(raw,"#x")?16:2;
+        if(base==2 && !StringUtils.startsWith(raw,"#b")){throw "expected a bit-vector model";}
+        let n:long=this.digit(raw[2])>=base/2?-1:0;
+        for(i in 2..raw.length){n=n*base+this.digit(raw[i]);}
+        return n;
+    }
+    function scalar(raw:string):int {
+        if(raw=="true" || raw=="false"){return Json.parse(raw);}
+        let n=this.signed(raw);
+        if(n>9007199254740991 || n< -9007199254740991){return Json.literal(""+n);}
+        return Json.parse(""+n);
+    }
+    function evalLine(code:string):string {return "(eval "+code+" :completion true)";}
+    function values(s:Session,script:string[],terms:string[]):string[] {
+        let input=script.slice(0);
+        for(term of terms){input.push(this.evalLine(term));}
+        let lines=Query.run(s,input);
+        if(lines[0]!="sat" || lines.length<=terms.length){throw "incomplete counterexample";}
+        return lines.slice(1);
+    }
+    function request(input:string[],value:Term,n:int):void {
+        if(n<0 || n>=262144){throw "invalid model length";}
+        if(n>1024){input.push(this.evalLine(value.code));}
+        else{
+            for(i in 0..n){input.push(this.evalLine("(select "+value.code+" (_ bv"+i+" 32))"));}
+        }
+        input.push("(echo \"!end\")");
+    }
+    function decode(lines:string[],first:int,last:int,n:int):int {
+        if(n>1024){
+            let summary=Json.object();Json.setInt(summary,"length",n);
+            Json.set(summary,"array_model",lines.slice(first,last).join("\n"));
+            return summary;
+        }
+        if(last-first!=n){throw "incomplete array model";}
+        let result=Json.array();
+        for(i in first..last){Json.push(result,this.scalar(lines[i]));}
+        return result;
+    }
+    function arrays(s:Session,script:string[],vars:Variable[],values:int[]):void {
+        let requested=false;
+        for(i in 0..vars.length){
+            if(vars[i].term.length==""){continue;}
+            this.request(script,vars[i].term,Json.number(values[i]));requested=true;
+        }
+        if(!requested){return;}
+        let lines=Query.run(s,script);let start=1;
+        if(lines[0]!="sat"){throw "inconsistent array model";}
+        for(i in 0..vars.length){
+            if(vars[i].term.length==""){continue;}
+            let end=start;
+            while(end<lines.length && lines[end]!="!end"){end++;}
+            if(end>=lines.length){throw "incomplete array model";}
+            values[i]=this.decode(lines,start,end,Json.number(values[i]));
+            start=end+1;
+        }
+    }
+    function arguments(s:Session,path:string[],goal:string,vars:Variable[]):int[] {
+        let terms:string[]=[];
+        for(v of vars){terms.push(v.term.length!=""?v.term.length:v.term.code);}
+        let raw=this.values(s,Query.script(s,path,goal),terms);
+        // Pin scalar values and lengths, then read every array from a single satisfying model.
+        let constraints=path.slice(0);let values:int[]=[];
+        for(i in 0..terms.length){
+            constraints.push("(= "+terms[i]+" "+raw[i]+")");values.push(this.scalar(raw[i]));
+        }
+        this.arrays(s,Query.script(s,constraints,goal),vars,values);
+        return values;
+    }
+    function example(s:Session,path:string[],goal:string):int {
+        let input=Json.object();let stateValues=Json.object();let args=Json.array();
+        let example=Json.object();let complete=true;
+        let variables=s.params.slice(0);
+        for(item of s.globals){variables.push(item);}
+        let values=this.arguments(s,path,goal,variables);
+        for(i in 0..variables.length){
+            let v=variables[i];let value=values[i];
+            if(Json.kind(value)=="object"){complete=false;}
+            if(i<s.params.length){Json.put(input,v.name,value);Json.push(args,value);}
+            else{Json.put(stateValues,v.name,value);}
+        }
+        Json.put(example,"parameters",input);
+        if(complete){Json.put(example,"args",args);}
+        if(s.globals.length>0){Json.put(example,"state",stateValues);}
+        return example;
+    }
+    function require(s:Session,path:string[],condition:string,reason:string):void {
+        s.checks++;
+        let goal="(not "+condition+")";
+        if(Query.sat(s,path,goal,reason)){
+            s.witness=this.example(s,path,goal);
+            throw reason;
+        }
+    }
+}
+export {Model}

@@ -1,0 +1,58 @@
+import {Shader,Program} from "packages/shader";
+import {Scan} from "packages/source";
+import {TestRunner,Assert} from "packages/test";
+
+component ShaderTests {
+    function vertex():Program {
+        let code="shader vertex V { input(0) point:vec3; output uv:vec2; ";
+        code+="function main():void { uv=point.xy; gpu.position=vec4(point,1.); }}";
+        return Shader.translate("v.pg",code);
+    }
+    function fragment(kind:string):Program {
+        let code="shader fragment F { input uv:"+kind+"; output color:vec4; ";
+        code+="function main():void { color=vec4(uv.xy,0.,1.); }}";
+        return Shader.translate("f.pg",code);
+    }
+    function link():void {
+        let vertex=this.vertex();
+        let fragment=this.fragment("vec2");
+        Shader.link(vertex,fragment);
+        Assert.includes(vertex.code,"layout(location=0) in vec3 point;");
+        Assert.includes(vertex.code,"gl_Position=vec4(point,1.);");
+        Assert.includes(fragment.code,"in vec2 uv;");
+        Assert.throws(()=>{Shader.link(this.vertex(),this.fragment("vec3"));},"uv is vec2 and vec3");
+    }
+    function imports():void {
+        let src="shader fragment T {import \"shade.pg\"; output rgba:vec4; function main():void{rgba=tint(0.25);}}";
+        let lib="shader library L {function tint(x:f32):vec4{return vec4(x);}}";
+        let data=Shader.compile(Scan.open("test.pg",src),(file,path)=>Scan.open(path,lib));
+        Assert.array(data.files,["test.pg","shade.pg"]);
+        Assert.includes(data.code,"vec4 tint(float x)");
+        Assert.throws(()=>{
+            Shader.compile(Scan.open("test.pg",src),(file,path)=>Scan.open("test.pg",src));
+        },"Cyclic shader import");
+    }
+    function reject(body:string,why:string):void {
+        let src="shader fragment F { uniform n:f32; output color:vec4; function main():void{\n"+body+"}}";
+        Assert.throws(()=>{Shader.translate("bad.pg",src);},why);
+    }
+    function errors():void {
+        this.reject("n=0.;","read-only");
+        this.reject("color=vec4(nonsense);","Unknown shader variable nonsense");
+        this.reject("color=vec3(0.);","Expected vec4, got vec3");
+        this.reject("color.xx=vec2(0.);","read-only");
+        this.reject("color.x=vec2(1.).z;","Invalid vec2 swizzle");
+        this.reject("color=gpu.position;","Unknown fragment field");
+        this.reject("color=texture(n,vec2(0.));","Expected a texture");
+        this.reject("color=vec4(0.)","Expected ';'");
+        this.reject("let v:unknown;","bad.pg:2:");
+    }
+    function main():void {
+        let suite=TestRunner.suite("Shader target");
+        TestRunner.test(suite,"link typed stage interfaces",()=>{this.link();});
+        TestRunner.test(suite,"resolve libraries and report cycles",()=>{this.imports();});
+        TestRunner.test(suite,"diagnose invalid code with source positions",()=>{this.errors();});
+        TestRunner.finish(suite);
+    }
+}
+export {ShaderTests}

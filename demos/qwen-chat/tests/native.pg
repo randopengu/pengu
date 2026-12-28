@@ -1,0 +1,55 @@
+import {Process,Fs,System,IO} from "packages/node";
+import {Assert,TestRunner} from "packages/test";
+import {Build} from "packages/build";
+import {ChatBuild} from "../build.pg";
+
+component HostChecks {
+    function probe(dir:string,tier:string,file:string,method:string,args:string,want:string):void {
+        let result=Process.run("bin/pengu-native",[dir+"/"+file+".pgi",method,tier,"--args",args]);
+        let label=file+" "+method+" "+args;
+        if(want==""){
+            Assert.notEqual(result.status,0,label);
+            Assert.includes(result.stderr,"out of bounds",label);
+        }else{
+            Assert.equal(result.status,0,label);
+            Assert.equal(result.stdout.trim(),want,label);
+        }
+    }
+    function tier(dir:string,mode:string):void {
+        for(p in 0..5){this.probe(dir,mode,"vector","Dot.test","["+p+",2]","32.0");}
+        for(p in 0..9){this.probe(dir,mode,"packed","Dense.test","["+p+",1]","32.0");}
+        this.probe(dir,mode,"vector","Dot.grow","[]","32.0");
+        this.probe(dir,mode,"packed","Dense.forward","[]","-560.0");
+        this.probe(dir,mode,"vector","Dot.short","[]","");
+        this.probe(dir,mode,"packed","Dense.short","[]","");
+        for(args of ["[-1,0]","[5,0]"]){this.probe(dir,mode,"vector","Dot.test",args,"");}
+        for(args of ["[9,1]","[1,3]","[1,2147483647]"]){this.probe(dir,mode,"packed","Dense.test",args,"");}
+    }
+    function signature(dir:string):void {
+        let bad=Process.run("bin/pengu",["build","demos/qwen-chat/tests/wrong.pg","-o",dir+"/invalid.pgi"]);
+        Assert.notEqual(bad.status,0,"invalid vector signature");
+        Assert.includes(bad.stdout+bad.stderr,"PGB313 invalid host signature");
+    }
+    function invalid(dir:string):void {
+        if(!Fs.executable("demos/qwen-chat/dist/qwen-chat")){ChatBuild.nativeHost();}
+        Fs.write(dir+"/bad.bin","incomplete");
+        let args=["demo","qwen-chat","--native",dir+"/bad.bin","Hello","--workers","2"];
+        let file=dir+"/report";
+        let status=Process.launch("bin/pengu",args,".",["PATH=/usr/bin:/bin"],"",file,file,30000);
+        Assert.notEqual(status,0,"truncated model");
+        Assert.includes(Fs.utf8(file),"invalid byte range");
+    }
+    function main():void {
+        let dir=Fs.temp("");
+        for(name of ["vector","packed"]){
+            Build.read("bin/pengu",["build","demos/qwen-chat/tests/"+name+".pg","-o",dir+"/"+name+".pgi"]);
+        }
+        let suite=TestRunner.suite("Qwen Chat native");
+        TestRunner.test(suite,"VM bounds and growth",()=>{this.tier(dir,"--vm");});
+        TestRunner.test(suite,"JIT bounds and growth",()=>{this.tier(dir,"--jit");});
+        TestRunner.test(suite,"invalid signature",()=>{this.signature(dir);});
+        TestRunner.test(suite,"truncated file",()=>{this.invalid(dir);});
+        TestRunner.finish(suite);
+    }
+}
+export {HostChecks}

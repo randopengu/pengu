@@ -1,0 +1,30 @@
+// Node file and text ports. Input paths are relative to the project.
+// Writes and reads of previous outputs are relative to --out (default dist).
+component IO {
+    wasm function bytes(path:string):int[];
+    wasm function readWords(path:string):int[];
+    wasm function text(path:string):string;
+    wasm function data(path:string):int[];
+    wasm function builtText(path:string):string;
+    wasm function save(path:string,bytes:int[]):void;
+    wasm function words(path:string,words:int[]):void;
+    wasm function saveText(path:string,units:int[]):void;
+    wasm function writeText(path:string,text:string):void;
+    wasm function print(s:string):void;
+    wasm function check(ok:bool,message:string):void;
+    wasm function utf8(text:string):int[];
+    wasm function decode(bytes:int[]):string;
+}
+
+component Codec {
+    wasm function deflate(words:int[],prefix:int):int[];
+}
+component Project {
+    wasm function entry(file:string,bytecode:bool):int[];
+    wasm function compile(folder:string,entry:string,bytecode:bool):int[];
+    // Trusted build tools can link the compiler and backend in one module.
+    wasm function system(compiler:string,path:string,backend:bool):int[];
+    wasm function schema(layout:string):int[];
+    wasm function sdk(path:string):string;
+}
+export {IO,Codec,Project}

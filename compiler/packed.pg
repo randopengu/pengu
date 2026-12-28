@@ -1,0 +1,90 @@
+import {C, Context, Part} from "./context.pg";
+import {Write} from "./write.pg";
+import {Layouts} from "./layouts.pg";
+import {Locals} from "./locals.pg";
+
+component Packed {
+    function staticMember(c:C,ty:int):int {
+        Context.need(c,46);
+        Write.one(c,1,c.layouts[ty-10000].size);
+        if(Context.eat(c,250)){return 1;}
+        Context.need(c,251);
+        Context.need(c,40);
+        Context.need(c,41);
+        Write.one(c,1,0);
+        Write.two(c,6,1001,0);
+        return ty;
+    }
+    function field(c:C,ty:int):Part {
+        let item=c.layouts[ty-10000];
+        let index=Layouts.field(item,Context.peek(c));
+        if(index<0){Context.fail(c,304);}
+        Context.take(c);
+        return item.fields[index];
+    }
+    function literal(c:C,item:Part):int {
+        if(Context.peek(c)==45 && c.tok[c.pos+1]==1 && c.tok[c.pos+2]==93){
+            Context.take(c);
+            if(Layouts.number(c)!=0){Context.fail(c,306);}
+            return 0;
+        }
+        if(Context.peek(c)!=1 || c.tok[c.pos+1]!=93){return -1;}
+        let i=Layouts.number(c);
+        if(i>=item.count){Context.fail(c,306);}
+        return i*item.stride;
+    }
+    function checked(c:C,item:Part,more:bool):void {
+        Write.one(c,1,item.count);
+        Write.op(c,34);
+        if(item.stride!=1){Write.one(c,1,item.stride);Write.two(c,15,42,1);}
+        if(more){Write.two(c,15,43,1);}
+    }
+    function property(c:C,dynamic:bool):int {
+        if(dynamic){Context.fail(c,307);}
+        Write.op(c,20);
+        return Context.take(c);
+    }
+    function hasIndex(k:int):bool {return k==255 || k==256;}
+    function metadata(c:C,key:int,item:Part,offset:int):void {
+        if(key==220){Write.one(c,1,item.count);return;}
+        if(key==253){Write.one(c,1,offset);return;}
+        if(key==254){Write.one(c,1,item.stride);return;}
+        if(key==255){
+            Write.one(c,1,item.stride);Write.two(c,15,42,1);
+            Write.one(c,1,offset);Write.two(c,15,43,1);
+            return;
+        }
+        if(key!=256){Context.fail(c,307);}
+        Write.one(c,1,offset);Write.two(c,15,45,1);
+        Write.one(c,1,item.stride);Write.two(c,15,47,1);
+    }
+    function clear(c:C):void {
+        let n=Locals.alloc(c,1);
+        let data=Locals.alloc(c,1001);
+        let i=Locals.alloc(c,1);
+        Write.one(c,4,n);
+        Write.one(c,4,data);
+        Write.one(c,1,0);
+        Write.one(c,4,i);
+        let head=c.pc;
+        Write.loopStart(c);
+        Write.one(c,3,i);
+        Write.one(c,3,n);
+        Write.two(c,15,60,1);
+        Write.mark(c,13,1);
+        let end=Write.branch(c,19);
+        Write.one(c,3,data);
+        Write.one(c,3,i);
+        Write.one(c,1,0);
+        Write.one(c,9,1001);
+        Write.one(c,3,i);
+        Write.one(c,1,1);
+        Write.two(c,15,43,1);
+        Write.one(c,4,i);
+        Write.loopEnd(c);
+        Write.one(c,18,head);
+        Write.patch(c,end);
+        c.last=-2;
+    }
+}
+export {Packed}

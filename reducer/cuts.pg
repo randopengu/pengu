@@ -1,0 +1,21 @@
+struct Cut {n:int,parts:int,width:int,first:int,end:int}
+
+// Whole range, then successively finer chunks in source order.
+component Cuts {
+    function start(n:int):Cut {
+        let c:Cut={n:n,parts:1,width:n,first:0,end:0};return c;
+    }
+    function next(c:Cut):bool {
+        if(c.n==0){return false;}
+        if(c.end==c.n){
+            if(c.width==1){return false;}
+            c.parts=c.parts*2;
+            c.width=(c.n+c.parts-1)/c.parts;
+            c.end=0;
+        }
+        c.first=c.end;c.end+=c.width;
+        if(c.end>c.n){c.end=c.n;}
+        return true;
+    }
+}
+export {Cut,Cuts}

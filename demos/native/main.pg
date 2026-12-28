@@ -1,0 +1,76 @@
+import {IO} from "../../native/sys/io.pg";
+import {Arena,Memory} from "../../native/sys/memory.pg";
+import {Utf} from "../../native/sys/utf8.pg";
+import {Sys} from "../../platform/media/sys.pg";
+import {GameOptions,GameArgs} from "./options.pg";
+
+component Command {
+    host function execvp(program:long,args:long):int;
+    host function access(path:long,mode:int):int;
+    function run(file:string,args:string[]):void {
+        let program=Utf.cstr(file);
+        let ptr=Arena.alloc(8*(args.length+2));
+        Memory.put64(ptr,program);
+        for(i in 0..args.length){Memory.put64(ptr+8*(i+1),Utf.cstr(args[i]));}
+        Memory.put64(ptr+8*(args.length+1),0);
+        this.execvp(program,ptr);
+        throw "Cannot start "+file;
+    }
+    function need(file:string,target:string):void {
+        if(this.access(Utf.cstr(file),1)!=0){throw "Build with pengu make "+target+" first.";}
+    }
+    function browser(file:string):void {
+        if(this.access(Utf.cstr(file),4)!=0){throw "Build the game with pengu make frostline --web.";}
+        if(Sys.darwin()){this.run("open",[file]);return;}
+        if(IO.env("DISPLAY")=="" && IO.env("WAYLAND_DISPLAY")==""){
+            throw "No desktop session. Open this file in a WebGL2 browser: "+file;
+        }
+        this.run("xdg-open",[file]);
+    }
+    function window(base:string,o:GameOptions):void {
+        this.need(base+"/pengu-window","frostline");
+        let argv=["--manifest",base+"/media.json",o.tier];
+        if(o.trace!=""){
+            let path=Sys.canonical(o.trace);
+            if(IO.load(path,0).n==0){throw "Empty replay";}
+            Sys.mkdirs(o.folder);
+            argv=argv.concat(["--replay",path,"--captures",Sys.canonical(o.folder)]);
+        }
+        this.run(base+"/pengu-window",argv);
+    }
+    function game(root:string,node:string,args:string[]):void {
+        let base=root+"/demos/frostline/dist";
+        let original=["demo","frostline"].concat(args);
+        let o=GameArgs.parse(args,"--native");
+        if(o.mode=="--browser"){this.browser(base+"/Frostline.html");return;}
+        if(o.mode=="--help" || o.mode=="-h"){IO.out(GameArgs.usage());return;}
+        if(o.mode=="--node"){
+            this.run(node,[root+"/tools/portable.mjs"].concat(original));return;
+        }
+        if(!o.headless){this.window(base,o);return;}
+        let argv=[base+"/client.pgi",o.tier];
+        if(o.format=="--raw-json"){argv.push("--json");}
+        if(o.format=="--json"){argv=argv.concat(["--inspect",base+"/inspect.pgi",base+"/frame.schema"]);}
+        this.need(root+"/bin/pengu-stream","native");
+        this.run(root+"/bin/pengu-stream",argv);
+    }
+    function start(args:string[]):void {
+        if(args.length<3){throw "Usage: pengu demo NAME [OPTIONS]";}
+        let root=args.shift();let node=args.shift();let name=args.shift();
+        if(name=="frostline"){this.game(root,node,args);return;}
+        if(name!="qwen-chat"){throw "Unknown demo "+name;}
+        if(args.length>0 && args[0]=="--native"){
+            args.shift();
+            let path=root+"/demos/qwen-chat/dist/qwen-chat";
+            this.need(path,"qwen-chat");this.run(path,args);return;
+        }
+        this.run(node,[root+"/tools/portable.mjs","demo",name].concat(args));
+    }
+}
+component Export {
+    function main(argc:int,argv:long):int {
+        try{Command.start(IO.args(argc,argv));return 0;}
+        catch(e){IO.err(e);return StringUtils.startsWith(e,"Usage:")?2:1;}
+        finally{Arena.release(0);}
+    }
+}

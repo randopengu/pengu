@@ -1,0 +1,97 @@
+// Convert decimal source digits to binary32 without rounding to binary64
+// first. Seven base-10^6 limbs precede the point. The 25 limbs after it
+// contain every possible midpoint exactly (the finest step is 2^-150).
+// A sticky bit records non-zero digits beyond the end of the buffer.
+struct Magnitude { digits:int[], sticky:bool }
+component Single {
+    function load(s:int[],p:int,end:int):Magnitude {
+        let point=p;
+        while(point<end && s[point]!=46){point=point+1;}
+        let place=42-(point-p);
+        let m:Magnitude={digits:arrayFill(32,0),sticky:false};
+        let weights:int[]=[100000,10000,1000,100,10,1];
+        let i=p;
+        while(i<end){
+            if(i==point){i=i+1;continue;}
+            let d=s[i]-48;
+            i=i+1;
+            if(place<0){
+                if(d!=0){m.digits[0]=100000;return m;}
+            }else if(place>=192){
+                if(d!=0){m.sticky=true;}
+            }else{
+                let j=place/6;
+                m.digits[j]=m.digits[j]+d*weights[place%6];
+            }
+            place=place+1;
+        }
+        return m;
+    }
+    function halve(m:Magnitude):void {
+        let i=0;let carry=0;
+        while(i<32){
+            let d=m.digits[i]+carry*1000000;
+            m.digits[i]=d/2;
+            carry=d%2;
+            i=i+1;
+        }
+        if(carry!=0){m.sticky=true;}
+    }
+    function twice(m:Magnitude):void {
+        let i=32;let carry=0;
+        while(i>6){
+            i=i-1;
+            let d=m.digits[i]*2+carry;
+            m.digits[i]=d%1000000;
+            carry=d/1000000;
+        }
+    }
+    function large(m:Magnitude):bool {
+        let i=0;
+        while(i<6){
+            if(m.digits[i]!=0){return true;}
+            i=i+1;
+        }
+        return m.digits[6]>=2;
+    }
+    function fractional(m:Magnitude):bool {
+        let i=7;
+        while(i<32){
+            if(m.digits[i]!=0){return true;}
+            i=i+1;
+        }
+        return m.sticky;
+    }
+    function significand(m:Magnitude):int {
+        let v=0;let i=0;
+        while(i<24){
+            v=v*2+m.digits[6];
+            m.digits[6]=0;
+            this.twice(m);
+            i=i+1;
+        }
+        if(m.digits[6]!=0 && (v%2!=0 || this.fractional(m))){v=v+1;}
+        return v;
+    }
+    function magnitude(m:Magnitude):int {
+        let exponent=127;
+        while(this.large(m)){
+            exponent=exponent+1;
+            if(exponent==255){return 2139095040;}
+            this.halve(m);
+        }
+        if(m.digits[6]==0 && !this.fractional(m)){return 0;}
+        while(m.digits[6]==0 && exponent>1){
+            this.twice(m);
+            exponent=exponent-1;
+        }
+        // The significand includes the leading bit. Addition handles
+        // subnormals and carries from rounding, including overflow.
+        return ((exponent-1)<<23)+this.significand(m);
+    }
+    function bits(s:int[],p:int,n:int):int {
+        if(s[p]==45){return -2147483648 | this.magnitude(this.load(s,p+1,p+n));}
+        return this.magnitude(this.load(s,p,p+n));
+    }
+}
+export {Single}

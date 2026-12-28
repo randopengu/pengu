@@ -1,0 +1,8 @@
+// Minimal golden: no package imports; npm run test:language asserts clean compile + non-empty WASM
+component LanguageGoldenSmoke {
+  function entry(): int {
+    let x: int = 3;
+    if (x == 3) { return 1; }
+    return 0;
+  }
+}

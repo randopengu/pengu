@@ -1,0 +1,21 @@
+component Box<T> {
+    @instance state { value:T?=null; }
+    function put(x:T):void {this.value=x;}
+    function get():T? {return this.value;}
+}
+component Probe {
+    function score(x:int?=null,y:int|string=20):int {
+        if(y is int){return (x??22)+y;}
+        return 0;
+    }
+    function read<T>(fallback:T,x:T?=null):T {return x??fallback;}
+    function generic():int {return this.read<int>(42);}
+    function widen():int {
+        let box=Box<int|string>();
+        box.put(42);
+        let v=box.get();
+        if(v is int){return v;}
+        return 0;
+    }
+    function defaults():int {return this.score();}
+}

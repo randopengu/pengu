@@ -1,0 +1,102 @@
+import {IR,Sink} from "./ir.pg";
+
+// A register carries an unsigned 64-bit slot between operations. Narrow
+// operands before arithmetic, then keep only the bits of the declared type.
+component Numbers {
+    function kind(t:int):string {
+        if(t==6){return "double";}
+        if(t==8){return "float";}
+        if(t==3){return "void";}
+        if(t==1 || t==2){return "i32";}
+        return "i64";
+    }
+    function unpack(o:Sink,t:int,v:int):int {
+        if(t==6){return IR.expr(o,"bitcast i64 %v$ to double",v);}
+        if(t==8){
+            let lo=IR.expr(o,"trunc i64 %v$ to i32",v);
+            return IR.expr(o,"bitcast i32 %v$ to float",lo);
+        }
+        if(t==1 || t==2){return IR.expr(o,"trunc i64 %v$ to i32",v);}
+        return v;
+    }
+    function pack(o:Sink,t:int,v:int):int {
+        if(t==6){return IR.expr(o,"bitcast double %v$ to i64",v);}
+        if(t==8){
+            let lo=IR.expr(o,"bitcast float %v$ to i32",v);
+            return IR.expr(o,"zext i32 %v$ to i64",lo);
+        }
+        if(t==1 || t==2){return IR.expr(o,"zext i32 %v$ to i64",v);}
+        return v;
+    }
+    function cast(o:Sink,a:int,b:int,x:int):int {
+        let v=this.unpack(o,a,x);
+        if(a==1 && b==5){return IR.expr(o,"sext i32 %v$ to i64",v);}
+        if(a==1 && b==6){return this.pack(o,6,IR.expr(o,"sitofp i32 %v$ to double",v));}
+        if(a==1 && b==8){return this.pack(o,8,IR.expr(o,"sitofp i32 %v$ to float",v));}
+        if(a==6 && b==8){return this.pack(o,8,IR.expr(o,"fptrunc double %v$ to float",v));}
+        return this.pack(o,6,IR.expr(o,"fpext float %v$ to double",v));
+    }
+    function unary(o:Sink,k:int,t:int,x:int):int {
+        if(k==43){return x;}
+        if(k==33){return IR.expr(o,"xor i64 %v$, 1",x);}
+        if(t==5){return IR.expr(o,"sub i64 0, %v$",x);}
+        let a=this.unpack(o,t,x);
+        if(t==1){return this.pack(o,t,IR.expr(o,"sub i32 0, %v$",a));}
+        if(t==8){return this.pack(o,t,IR.expr(o,"fneg float %v$",a));}
+        return this.pack(o,t,IR.expr(o,"fneg double %v$",a));
+    }
+    function comparison(k:int):bool {
+        return k==15677 || k==8509 || k==60 || k==62 || k==15421 || k==15933;
+    }
+    function test(k:int,fp:bool):string {
+        if(k==15677){return fp?"fcmp oeq":"icmp eq";}
+        if(k==8509){return fp?"fcmp une":"icmp ne";}
+        if(k==60){return fp?"fcmp olt":"icmp slt";}
+        return this.order(k,fp);
+    }
+    function order(k:int,fp:bool):string {
+        if(k==62){return fp?"fcmp ogt":"icmp sgt";}
+        if(k==15421){return fp?"fcmp ole":"icmp sle";}
+        return fp?"fcmp oge":"icmp sge";
+    }
+    function arithmetic(k:int,fp:bool):string {
+        if(k==43){return fp?"fadd":"add";}
+        if(k==45){return fp?"fsub":"sub";}
+        if(k==42){return fp?"fmul":"mul";}
+        return fp?"fdiv":"sdiv";
+    }
+    function integer(k:int):string {
+        if(k==37){return "srem";}
+        if(k==38){return "and";}
+        if(k==124){return "or";}
+        if(k==94){return "xor";}
+        if(k==15420){return "shl";}
+        return "ashr";
+    }
+    function opcode(k:int,t:int):string {
+        let fp=t==6 || t==8;
+        if(this.comparison(k)){return this.test(k,fp);}
+        if(k==43 || k==45 || k==42 || k==47){return this.arithmetic(k,fp);}
+        return this.integer(k);
+    }
+    function operation(o:Sink,name:string,ty:string,a:int,b:int):int {
+        let v=IR.assign(o);
+        IR.text(o,name);
+        IR.text(o," ");
+        IR.text(o,ty);
+        IR.fmt(o," %v$, %v#\n",a,b);
+        return v;
+    }
+    function binary(o:Sink,k:int,t:int,x:int,y:int):int {
+        let a=this.unpack(o,t,x);
+        let b=this.unpack(o,t,y);
+        if(k==15420 || k==15934){
+            if(t==1){b=IR.expr(o,"and i32 %v$, 31",b);}
+            else{b=IR.expr(o,"and i64 %v$, 63",b);}
+        }
+        let v=this.operation(o,this.opcode(k,t),this.kind(t),a,b);
+        if(this.comparison(k)){return IR.expr(o,"zext i1 %v$ to i64",v);}
+        return this.pack(o,t,v);
+    }
+}
+export {Numbers}

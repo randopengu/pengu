@@ -1,0 +1,126 @@
+import layout "./frame.pgl";
+import {Events} from "./events.pg";
+import {Pads} from "./pads.pg";
+import { Bodies } from "./bodies.pg";
+import {Fixed,Motion} from "packages/p3d/physics";
+// Player capsule bounds, a step solver and swept vertical contacts.
+component Space {
+    function overlap(game:Frame,i:int,x:int,z:int,r:int):bool {
+        return Motion.overlap(x,z,r,game.solids[i].minX,game.solids[i].minZ,
+            game.solids[i].maxX,game.solids[i].maxZ);
+    }
+    function clearance(game:Frame,x:int,y:int,z:int,r:int,h:int):bool {
+        let i:int=0;
+        while(i<game.solids.index(game.solidEnd)){
+            if(y<game.solids[i].maxY && y+h>game.solids[i].minY){
+                if(this.overlap(game,i,x,z,r)){return false;}
+            }
+            i=i+1;
+        }
+        return true;
+    }
+    function step(game:Frame,x:int,z:int):int {
+        let feet:int=game.player.y;
+        let i:int=0;
+        while(i<game.solids.index(game.solidEnd)){
+            if(game.solids[i].maxY>feet && game.solids[i].minY<game.player.y+178 && this.overlap(game,i,x,z,30)){
+                if(game.solids[i].maxY-game.player.y>31 || game.player.grounded==0){return -9999;}
+                feet=game.solids[i].maxY;
+            }
+            i=i+1;
+        }
+        return feet;
+    }
+    function slide(game:Frame,moveX:bool,amount:int):void {
+        if(amount==0){return;}
+        let x:int=game.player.x;
+        let z:int=game.player.z;
+        if(moveX){x=x+amount;}else{z=z+amount;}
+        let rise:int=this.step(game,x,z);
+        if(rise<0 || !Bodies.free(game,-1,x,rise,z,30,178)){
+            if(moveX){game.player.vx=0;}else{game.player.vz=0;}
+            return;
+        }
+        if(rise>game.player.y){
+            if(!this.clearance(game,x,rise,z,30,178)){return;}
+            game.camera.landing=game.camera.landing+game.player.y-rise;
+            game.player.y=rise;
+        }
+        if(moveX){game.player.x=x;}else{game.player.z=z;}
+    }
+    function contact(game:Frame,lo:int,hi:int,next:int):int {
+        if(Motion.onTop(game.player.y,next,hi)){
+            game.player.grounded=1;
+            game.player.vy=0;
+            return hi;
+        }
+        if(Motion.hitsCeiling(game.player.y,178,next,lo)){
+            game.player.vy=0;
+            return lo-178;
+        }
+        return next;
+    }
+    function vertical(game:Frame,jump:bool):void {
+        if(jump && game.player.grounded==1){game.player.vy=17;Events.sound(game,64);}
+        let speed:int=Motion.fall(game.player.vy,1,34);
+        game.player.vy=speed;
+        game.player.grounded=0;
+        let next:int=game.player.y+speed;
+        let i:int=0;
+        while(i<game.solids.index(game.solidEnd)){
+            if(this.overlap(game,i,game.player.x,game.player.z,30)){next=this.contact(game,game.solids[i].minY,game.solids[i].maxY,next);}
+            i=i+1;
+        }
+        i=0;
+        while(i<game.robots.length){
+            if(game.robots[i].kind!=0 && Bodies.touches(game,i,game.player.x,game.player.z,30)){
+                let d:int=Bodies.half(game.robots[i].kind);
+                next=this.contact(game,game.robots[i].y-d,game.robots[i].y+d,next);
+            }
+            i=i+1;
+        }
+        game.player.y=next;
+        if(speed< -12 && game.player.grounded==1){game.camera.landing=-19;Events.sound(game,32);}
+    }
+    function drive(game:Frame,b:int):void {
+        Pads.boost(game);
+        let ahead:int=(b&1)-((b&2)/2);
+        let side:int=((b&8)/8)-((b&4)/4);
+        let speed:int=10;
+        if((b&64)!=0){speed=15;}
+        if(ahead!=0 && side!=0){speed=speed*72/100;}
+        let sinY:int=Fixed.sine(game.player.yaw);
+        let cosY:int=Fixed.cosine(game.player.yaw);
+        let targetX:int=(ahead*sinY+side*cosY)*speed/1024;
+        let targetZ:int=(ahead*cosY-side*sinY)*speed/1024;
+        if(game.boost>0){targetZ=game.launch;}
+        let accel:int=3;
+        if(game.player.grounded==0){accel=1;}
+        game.player.vx=Motion.approach(game.player.vx,targetX,accel);
+        game.player.vz=Motion.approach(game.player.vz,targetZ,accel);
+        this.slide(game,true,game.player.vx);
+        this.slide(game,false,game.player.vz);
+        this.vertical(game,Events.pressed(game,b,32));
+        game.peak=Fixed.max(game.peak,game.player.y);
+    }
+    function stride(game:Frame):void {
+        let speed:int=Fixed.divisor(game.player.vx,0,game.player.vz);
+        if(game.player.grounded==1 && speed>1){
+            game.player.stride=(game.player.stride+speed*11)&4095;
+            game.player.travel=game.player.travel+speed;
+            if(game.player.travel>201){game.player.travel=0;Events.sound(game,32);}
+            game.camera.bob=Fixed.sine(game.player.stride*2)*speed/5100;
+        }else{game.camera.bob=game.camera.bob*3/4;}
+        game.camera.landing=game.camera.landing*3/4;
+        game.camera.eyeY=game.player.y+158+game.camera.bob+game.camera.landing;
+    }
+    function aim(game:Frame,dx:int,dy:int):void {
+        game.player.yaw=(game.player.yaw+dx)&4095;
+        game.player.pitch=Fixed.clamp(game.player.pitch-dy,-939,939);
+        let h:int=Fixed.cosine(game.player.pitch);
+        game.aim.x=Fixed.sine(game.player.yaw)*h/1024;
+        game.aim.y=Fixed.sine(game.player.pitch);
+        game.aim.z=Fixed.cosine(game.player.yaw)*h/1024;
+    }
+}
+export {Space}

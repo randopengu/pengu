@@ -1,0 +1,43 @@
+import {Browser} from "packages/test/browser.pg";
+import {Assert} from "packages/test";
+import {Json,Service,Path,IO} from "packages/node";
+
+component Loading {
+    function angle(id:int):string {return Json.text(Browser.query(id,"style",["progress","transform"]));}
+    function duration(id:int):decimal {return Json.numeric(Browser.query(id,"duration",["progress"]));}
+    function animation(id:int):void {
+        let angle=this.angle(id);let moved=false;
+        for(i in 0..30){
+            Browser.pause(id,75);
+            if(this.angle(id)!=angle){moved=true;break;}
+        }
+        Assert.isTrue(moved,"spinner did not rotate");
+        let normal=this.duration(id);Browser.action(id,"motion","reduce");
+        Assert.isTrue(this.duration(id)>normal,"reduced motion");
+        Browser.viewport(id,360,780);
+        let box=Browser.query(id,"rect",["progress"]);
+        Assert.near(Json.numeric(Json.get(box,"x"))+Json.numeric(Json.get(box,"width"))/2.0,180.0,0.999);
+    }
+    function check(fail:bool):void {
+        let id=Browser.start(true);Browser.page(id,960,540);
+        let request=Json.list([Path.absolute("demos/frostline/dist/Frostline.html")]);Json.push(request,Json.integer(4096));
+        Service.call(id,"prefix",request);
+        Browser.wait(id,"role=progressbar[name=/Loading Sector 07/]");
+        Assert.equal(Browser.count(id,"canvas"),0);
+        Assert.equal(Json.kind(Browser.query(id,"attr",["progress","value"])),"null");
+        this.animation(id);
+        if(fail){Browser.action(id,"disable","DecompressionStream");}
+        Service.call(id,"release",Json.array());
+        if(fail){Browser.wait(id,"role=alert");}
+        else{
+            Browser.wait(id,"pengu-root[data-ready='true'] canvas[data-mode='1']");
+            Browser.query(id,"keyboard",["press","Enter"]);Browser.wait(id,"canvas[data-mode='2']");
+        }
+        Assert.equal(Browser.count(id,"#load"),0);Browser.close(id);
+    }
+    function main():void {
+        this.check(false);this.check(true);
+        IO.print("First 4 KiB, animated spinner, reduced motion, first frame, play and startup failure passed.");
+    }
+}
+export {Loading}

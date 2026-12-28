@@ -1,0 +1,48 @@
+// Exact scaled decimal digits of a binary64 coefficient and its two
+// rounding boundaries. Six decimal digits per limb keep products in int.
+struct DecimalInterval {low:string,center:string,high:string,scale:int,closed:bool}
+
+component BinaryDigits {
+    private function multiply(limbs:int[],factor:int):void {
+        let carry=0;
+        for(i in 0..limbs.length){
+            let p=limbs[i]*factor+carry;
+            limbs[i]=p%1000000;
+            carry=p/1000000;
+        }
+        if(carry>0){limbs.push(carry);}
+    }
+    private function expand(n:long,power:int):string {
+        let left=n;
+        let limbs:int[]=[];
+        while(left>0){
+            limbs.push(bridgeNarrow(left%1000000));
+            left=left/1000000;
+        }
+        let p=power;
+        // For a negative power form n * 5^(-p) with scale p.
+        while(p>=10){this.multiply(limbs,1024);p-=10;}
+        while(p>0){this.multiply(limbs,2);p--;}
+        while(p<= -4){this.multiply(limbs,625);p+=4;}
+        while(p<0){this.multiply(limbs,5);p++;}
+        let parts=[""+limbs.pop()];
+        while(limbs.length>0){parts.push(("00000"+limbs.pop()).slice(-6));}
+        return parts.join("");
+    }
+    function interval(x:decimal):DecimalInterval {
+        let hi=bridgeF64Hi(x);let lo=bridgeF64Lo(x);
+        let biased=(hi>>20)&2047;
+        if(biased==2047){throw "Expected a finite decimal";}
+        let value:long=hi&1048575;
+        value=(value<<32)+(lo&2147483647);
+        if(lo<0){value+=2147483648;}
+        // At exact normal powers of two the previous step can be half as wide.
+        let gap=biased>1 && value==0?1:2;
+        if(biased>0){value+=4503599627370496;}
+        let p=(biased==0?1:biased)-1077;
+        let center=value*4;
+        return {low:this.expand(center-gap,p),center:this.expand(center,p),
+            high:this.expand(center+2,p),scale:p<0?p:0,closed:value%2==0};
+    }
+}
+export {BinaryDigits,DecimalInterval}

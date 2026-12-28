@@ -1,0 +1,122 @@
+import {C,Context,Method} from "../../compiler/context.pg";
+import {IR,Sink} from "../llvm/ir.pg";
+import {Numbers} from "../llvm/numbers.pg";
+import {Frame,Slots} from "./frame.pg";
+
+// Each trusted 'host function' is a typed C import. Special owners give
+// access to scalar loads, function pointers and address reinterpretation.
+component ABI {
+    function arguments(o:Sink,types:int[],first:int,values:int[]):void {
+        for(i in first..types.length){
+            if(i>first){IR.text(o,", ");}
+            IR.text(o,Numbers.kind(types[i]));
+            if(values.length>0){IR.fmt(o," %v$",values[i]);}
+        }
+    }
+    function header(s:Frame,id:int,external:bool):void {
+        let f=s.c.methods[id];
+        let o=s.o;
+        IR.text(o,external?"declare ":"define ");
+        IR.text(o,Numbers.kind(f.res));
+        IR.text(o," @");IR.text(o,s.names[id]);IR.text(o,"(");
+        let args:int[]=[];
+        if(!external){for(i in 0..f.types.length){args.push(IR.id(o));}}
+        if(s.owners[id]=="Variadic"){
+            this.arguments(o,f.types.slice(0,3),0,args);
+            IR.text(o,", ...");
+        }else{this.arguments(o,f.types,0,args);}
+        IR.text(o,")");
+        if(external){IR.text(o,"\n");return;}
+        IR.text(o," {\n");
+        for(i in 0..args.length){args[i]=Numbers.pack(o,f.types[i],args[i]);}
+        let ret=IR.assign(o);
+        IR.text(o,"call i64 ");Slots.methodName(s,id);
+        this.rawArgs(o,args);
+        if(f.res==3){IR.text(o,"  ret void\n}\n");return;}
+        let v=Numbers.unpack(o,f.res,ret);
+        IR.text(o,"  ret ");IR.text(o,Numbers.kind(f.res));
+        IR.fmt(o," %v$\n}\n",v);
+    }
+    function rawArgs(o:Sink,args:int[]):void {
+        IR.text(o,"(");
+        for(i in 0..args.length){
+            if(i>0){IR.text(o,", ");}
+            IR.fmt(o,"i64 %v$",args[i]);
+        }
+        IR.text(o,")\n");
+    }
+    function special(owner:string):bool {
+        return owner=="Address" || owner=="Indirect" || owner=="Pointer" || owner=="Memory" || owner=="Embedded" || owner=="Convert";
+    }
+    function memory(s:Frame,name:string,args:int[]):int {
+        let o=s.o;
+        let p=IR.expr(o,"inttoptr i64 %v$ to ptr",args[0]);
+        let width=64;
+        if(StringUtils.endsWith(name,"8")){width=8;}
+        if(StringUtils.endsWith(name,"16")){width=16;}
+        if(StringUtils.endsWith(name,"32")){width=32;}
+        if(StringUtils.startsWith(name,"get")){
+            let raw=IR.expr(o,"load i$, ptr %v#, align 1",width,p);
+            if(width==64){return raw;}
+            return IR.expr(o,"zext i$ %v# to i64",width,raw);
+        }
+        if(!StringUtils.startsWith(name,"put")){Context.fail(s.c,512);}
+        let v=args[1];
+        if(width<64){v=IR.expr(o,"trunc i64 %v$ to i#",v,width);}
+        IR.fmt(o,"  store i$ %v#, ptr %v~, align 1\n",width,v,p);
+        return 0;
+    }
+    function address(o:Sink,name:string,embedded:bool):int {
+        let v=IR.assign(o);
+        IR.text(o,"ptrtoint ptr @");
+        if(embedded){IR.text(o,"pg_emb_");}
+        IR.text(o,name);IR.text(o," to i64\n");
+        return v;
+    }
+    function convert(o:Sink,name:string,a:int):int {
+        if(name=="fromLong"){return Numbers.pack(o,6,IR.expr(o,"sitofp i64 %v$ to double",a));}
+        let x=Numbers.unpack(o,6,a);
+        if(name=="toInt"){
+            let v=IR.expr(o,"call i32 @llvm.fptosi.sat.i32.f64(double %v$)",x);
+            return Numbers.pack(o,1,v);
+        }
+        return IR.expr(o,"call i64 @llvm.fptosi.sat.i64.f64(double %v$)",x);
+    }
+    function call(s:Frame,id:int,args:int[]):int {
+        let name=s.names[id];let owner=s.owners[id];
+        let f=s.c.methods[id];let o=s.o;
+        if(owner=="Pointer"){return args[0];}
+        if(owner=="Memory"){return this.memory(s,name,args);}
+        if(owner=="Address" || owner=="Embedded"){return this.address(o,name,owner=="Embedded");}
+        if(owner=="Convert"){return this.convert(o,name,args[0]);}
+        return this.foreign(s,id,args);
+    }
+    function foreign(s:Frame,id:int,args:int[]):int {
+        let name=s.names[id];let owner=s.owners[id];
+        let f=s.c.methods[id];let o=s.o;
+        let first=0;
+        if(owner=="Indirect"){
+            first=1;
+            args[0]=IR.expr(o,"inttoptr i64 %v$ to ptr",args[0]);
+        }
+        for(i in first..args.length){args[i]=Numbers.unpack(o,f.types[i],args[i]);}
+        let ret=0;
+        if(f.res!=3){ret=IR.assign(o);}
+        this.callPrefix(o,f.res,owner,f.types);
+        if(first==1){IR.reg(o,args[0]);}
+        else{IR.text(o,"@");IR.text(o,name);}
+        IR.text(o,"(");this.arguments(o,f.types,first,args);IR.text(o,")\n");
+        if(f.res==3){return 0;}
+        return Numbers.pack(o,f.res,ret);
+    }
+    // snprintf and similar C calls with three fixed arguments. Explicit
+    // variadic calling convention matters on Darwin AArch64.
+    function callPrefix(o:Sink,t:int,owner:string,types:int[]):void {
+        IR.text(o,"call ");IR.text(o,Numbers.kind(t));IR.text(o," ");
+        if(owner=="Variadic"){
+            IR.text(o,"(");this.arguments(o,types.slice(0,3),0,[]);
+            IR.text(o,", ...) ");
+        }
+    }
+}
+export {ABI}

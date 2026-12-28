@@ -1,0 +1,8 @@
+import { DepMetaBridge } from '../../../packages/reactivity/DepMetaBridge.pg';
+
+component DepMetaCompileBridge {
+    function analyze(compName: string, statesPipe: string, relationName: string, depsPipe: string): string {
+        const bridge: DepMetaBridge = DepMetaBridge();
+        return bridge.registerRelationDeps(compName, statesPipe, relationName, depsPipe);
+    }
+}

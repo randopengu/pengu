@@ -1,0 +1,47 @@
+import {TestRunner,Assert} from "packages/test";
+import {Bind,Document} from "packages/pgx";
+
+component DocumentTests {
+    function compiled():void {
+        let src="document Demo { style { h1:hover {fontSize: 3px; --tone: red;} } render {";
+        let body="<h1 className=\"blue\" title={hint}>{styles}<input disabled={true}/>{text}</h1>}}";
+        let page=Document.parse("test.pgx",src+body,[Bind.text("hint","\"<&"),Bind.text("text","a > b")]);
+        Assert.equal(page.name,"Demo");
+        Assert.equal(page.css," h1:hover {font-size: 3px; --tone: red;} ");
+        Assert.equal(page.html,"<h1 class=\"blue\" title=\"&quot;&lt;&amp;\"><style>"+page.css+"</style><input disabled>a &gt; b</h1>");
+    }
+    function rules():void {
+        let css="@media (width < 40em){a{color:red;content:'x;}:Y';backgroundImage:url(a:b)}}";
+        let page=Document.page("demo.pgx","document Demo {style {"+css+"} render {<pengu-root/>}}");
+        Assert.equal(page.html,"<pengu-root></pengu-root>");
+        Assert.equal(page.css,css.replaceAll("backgroundImage","background-image"));
+    }
+    function malformed():void {
+        Assert.throws(()=>{Document.page("card.pgx","document A {render {\n<b></i>}}");},"card.pgx:2:");
+        Assert.throws(()=>{Document.page("a","document B {render {<b>{missing}</b>}}");},"Unknown binding");
+        Assert.throws(()=>{Document.page("a","document B {render {<b id='a' id='b'/>}}");},"Duplicate attribute");
+        Assert.throws(()=>{Document.page("a","document B {style {a{x:(1}} render {<b/>}}");},"Invalid property");
+    }
+    function main():void {
+        let suite=TestRunner.suite("PGX documents");
+        TestRunner.test(suite,"render, attributes and safe text",()=>{this.compiled();});
+        TestRunner.test(suite,"media queries, URLs and string punctuation",()=>{this.rules();});
+        TestRunner.test(suite,"bound boolean attributes",()=>{
+            let source="document Check {render {<input checked={on} disabled={off} value={empty}/>}}";
+            let attrs=[Bind.flag("on",true),Bind.flag("off",false),Bind.text("empty","")];
+            Assert.equal(Document.parse("box",source,attrs).html,"<input checked value=\"\">");
+        });
+        TestRunner.test(suite,"syntax errors",()=>{this.malformed();});
+        TestRunner.test(suite,"reject markup in attributes",()=>{
+            DocumentTests.rejectMarkup();
+        });
+        TestRunner.finish(suite);
+    }
+    function rejectMarkup():void {
+        Assert.throws(()=>{
+            Document.parse("a","document B {render {<a href={html}/>}}",[Bind.markup("html","<b>")]);
+        },"Markup in attribute");
+        Assert.throws(()=>{Bind.script("s","x='</ScRiPt>'");},"Unexpected script");
+    }
+}
+export {DocumentTests}

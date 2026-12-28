@@ -1,0 +1,6 @@
+component LongTitle {
+    function title():string {
+        return StringUtils.fromUnits(arrayFill(65536,88))+"🐧";
+    }
+    render {<pre>{this.title()}</pre>}
+}

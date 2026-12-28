@@ -1,0 +1,8 @@
+document Surface {
+render {
+<template id="pengu-surface">
+    <canvas id="arena" width="1280" height="720" tabindex="0" aria-label={label}></canvas>
+    <div id="touch" hidden={true}>{stick}{buttons}</div>
+</template>
+}
+}

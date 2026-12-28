@@ -1,0 +1,51 @@
+import {Assert,TestRunner} from "packages/test";
+import {OrderedExample} from "./programs/packages/ordered.pg";
+import {OrderedMap,PriorityHeap} from "packages/ordered";
+
+component OrderedTests {
+    function main():void {
+        let suite=TestRunner.suite("Ordered");
+        TestRunner.test(suite,"example",()=>{Assert.equal(OrderedExample.main(),42);});
+        TestRunner.test(suite,"half open integer range",()=>{
+            let map=OrderedMap<int,string>();
+            for(n of [3,1,0,-1,2]){map.put(n,"item");}
+            Assert.array(map.range(-1,3),[-1,0,1,2]);
+            Assert.equal(map.range(10,-3).length,0);
+            Assert.isTrue(map.remove(1));Assert.isFalse(map.remove(1));
+            Assert.array(map.keys(),[-1,0,2,3]);
+            Assert.isNull<string>(map.get(1));
+        });
+        TestRunner.test(suite,"heap order and empty state",()=>{
+            let heap=PriorityHeap<int>();
+            for(n of [3,0,7,8,2,-4,1,8,4]){heap.push(n,n+1);}
+            for(n of [-4,0,1,2,3,4,7,8,8]){
+                Assert.equal(heap.priority()??99,n);
+                Assert.equal(heap.pop()??99,n+1);
+            }
+            Assert.isNull<int>(heap.pop());Assert.isNull<int>(heap.peek());
+        });
+        TestRunner.test(suite,"mixed updates and stable order against an independent scan",()=>{
+            let map=OrderedMap<int,int>();let queued=PriorityHeap<int>();
+            let slots=arrayFill(31,-1);let priorities:int[]=[];
+            let seed=17;
+            for(i in 0..160){
+                seed=(seed*25173+13849)%65536;
+                let key=seed%31;
+                if(seed%5==0){map.remove(key);slots[key]= -1;}
+                else{map.put(key,i);slots[key]=i;}
+                queued.push(key,i);priorities.push(key);
+            }
+            let keys:int[]=[];
+            for(k in 0..31){
+                Assert.equal(map.get(k)?? -1,slots[k]);
+                if(slots[k]>=0){keys.push(k);}
+                for(j in 0..priorities.length){
+                    if(priorities[j]==k){Assert.equal(queued.pop()?? -1,j);}
+                }
+            }
+            Assert.array(map.keys(),keys);Assert.equal(queued.size(),0);
+        });
+        TestRunner.finish(suite);
+    }
+}
+export {OrderedTests}

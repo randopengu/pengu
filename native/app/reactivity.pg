@@ -1,0 +1,76 @@
+import {Session} from "../vm/runtime.pg";
+import {Program,Effect,Model} from "../image/model.pg";
+import {Graph,Traversal} from "../image/graph.pg";
+import {Out,Writer} from "../sys/writer.pg";
+import {Report} from "./report.pg";
+component Reactivity {
+    function before(a:string,b:string):bool {
+        let n=a.length<b.length?a.length:b.length;
+        for(i in 0..n){if(a[i]!=b[i]){return a[i]<b[i];}}
+        return a.length<b.length;
+    }
+    function insert(set:string[],s:string):void {
+        let i=0;
+        while(i<set.length && this.before(set[i],s)){i++;}
+        if(i==set.length || set[i]!=s){set.insert(i,s);}
+    }
+    function accesses(p:Program,id:int,k:int,names:string[]):void {
+        let seen=arrayFill(p.globals.length,false);
+        for(q of p.methods[id].code){if(q.tag==k && q.sp>=0){seen[q.x]=true;}}
+        for(i in 0..seen.length){
+            if(!seen[i]){continue;}
+            names.push(p.globals[i].name);
+        }
+    }
+    function effect(w:Writer,p:Program,e:Effect):void {
+        let reads:string[]=[];let writes:string[]=[];
+        this.accesses(p,e.target,31,reads);this.accesses(p,e.target,32,writes);
+        Out.raw(w,"{\"trigger\":");Out.text(w,p.globals[e.slot].name);
+        Out.raw(w,",\"handler\":");Out.text(w,p.methods[e.target].name);
+        Out.raw(w,",\"reads\":");Out.strings(w,reads);
+        Out.raw(w,",\"writes\":");Out.strings(w,writes);
+        Out.byte(w,125);
+    }
+    function cache(w:Writer,rt:Session,id:int):void {
+        let depth=rt.cache.depth[id];
+        if(depth==0){
+            Out.raw(w,",\"cacheable\":false,\"reason\":\"requires zero-argument acyclic pure non-floating scalar graph\"");
+            return;
+        }
+        let row=id*5;let data=rt.cache.committed;
+        Out.raw(w,",\"cacheable\":true,\"valid\":");Out.boolValue(w,data[row]!=0);
+        Report.number(w,"hits",data[row+3]);Report.number(w,"computes",data[row+4]);
+        Report.number(w,"cached_fuel",data[row+2]);Report.number(w,"depth_bound",depth);
+    }
+    function relationInfo(w:Writer,rt:Session,id:int,t:Traversal):void {
+        let p=rt.r.p;let reads:string[]=[];let calls:string[]=[];
+        let used=arrayFill(p.globals.length,false);
+        for(i of Graph.walk(p,id,t)){
+            for(q of p.methods[i].code){if(q.tag==31 && q.sp>=0){used[q.x]=true;}}
+            if(i!=id && p.methods[i].derived){this.insert(calls,p.methods[i].name);}
+        }
+        for(i in 0..used.length){if(used[i]){this.insert(reads,p.globals[i].name);}}
+        Out.raw(w,"{\"name\":");Out.text(w,p.methods[id].name);
+        Out.raw(w,",\"state_reads\":");Out.strings(w,reads);
+        Out.raw(w,",\"relation_calls\":");Out.strings(w,calls);
+        this.cache(w,rt,id);Out.byte(w,125);
+    }
+    function write(w:Writer,rt:Session):void {
+        let p=rt.r.p;
+        Out.raw(w,"{\"effects\":[");
+        for(i in 0..p.effects.length){Out.comma(w,i);this.effect(w,p,p.effects[i]);}
+        Out.raw(w,"],\"relations\":[");
+        let count=0;let t=Graph.traversal(p);
+        for(id in 0..p.methods.length){
+            if(!p.methods[id].derived){continue;}
+            Out.comma(w,count++);this.relationInfo(w,rt,id,t);
+        }
+        Out.raw(w,"]}");
+    }
+    function show(rt:Session):void {
+        let w=Out.make(16777216);
+        this.write(w,rt);
+        Out.line(w,2);
+    }
+}
+export {Reactivity}

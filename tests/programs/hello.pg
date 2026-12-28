@@ -1,0 +1,3 @@
+component Hello {
+    function main(): int { return 42; }
+}

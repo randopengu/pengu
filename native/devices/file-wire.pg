@@ -1,0 +1,37 @@
+import {Wire,Message} from "./wire.pg";
+import {Port} from "../vm/ports.pg";
+import {Memory,Allocator,Pointer} from "../sys/memory.pg";
+import {Heap} from "../sys/heap.pg";
+import {Utf} from "../sys/utf8.pg";
+
+// A fixed number of session-owned handles. Handle numbers grow so stale
+// guest values cannot access another file after a slot is reused.
+struct Files {handles:long[],numbers:int[],next:int,error:Message}
+
+component FileWire {
+    function create(enabled:bool):Files {
+        let n=enabled?256:0;
+        return {handles:arrayFill(n,0),numbers:arrayFill(n,0),next:0,
+            error:Wire.message()};
+    }
+    function path(req:Port):long {
+        let n=req.n-4;
+        if(n<1 || n>1048576){throw "Invalid path length";}
+        let h=Heap.make(n);
+        Allocator.memcpy(Heap.data(h),req.x+32,n*8);
+        let path=Pointer.getString(h);
+        if(!Utf.valid(path)){throw "Expected valid UTF-16 file path without NUL";}
+        return Utf.cstr(path);
+    }
+    function offset(req:Port):long {
+        let at=bridgeI64Bits(Memory.get32(req.x+24),Memory.get32(req.x+16));
+        if(at<0 || at>9007199254740991){throw "Invalid file offset";}
+        return at;
+    }
+    function size(req:Port,n:long):void {
+        if(n<0 || n>9007199254740991){throw "Cannot determine file size";}
+        Memory.put64(req.x+16,bridgeZeroExtend(bridgeNarrow(n)));
+        Memory.put64(req.x+24,n>>32);
+    }
+}
+export {FileWire,Files}

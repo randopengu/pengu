@@ -1,0 +1,121 @@
+import {C, Context, Method} from "./context.pg";
+import {Types} from "./types.pg";
+import {Values} from "./values.pg";
+import {Copies} from "./copies.pg";
+
+component Functions {
+    function param(c:C,f:Method):void {
+        f.modes.push(Context.mode(c));
+        let name=Context.name(c);
+        let i=0;
+        while(i<f.params.length){
+            if(f.params[i]==name){Context.fail(c,143);}
+            i=i+1;
+        }
+        if(i>=16){Context.fail(c,144);}
+        f.params.push(name);
+        Context.need(c,58);
+        let ty=Types.read(c,false);
+        f.types.push(ty);
+        let at=-1;
+        if(Context.eat(c,61)){at=Values.accept(c,ty);}
+        else if(i>0 && f.defaults[i-1]>=0){Context.fail(c,183);}
+        f.defaults.push(at);
+    }
+    function condition(c:C):void {
+        let n=0;
+        while(n>0 || (Context.peek(c)!=44 && Context.peek(c)!=123)){
+            let k=Context.take(c);
+            if(k==40 || k==91){n=n+1;}
+            if(k==41 || k==93){n=n-1;}
+            if(n<0){Context.fail(c,145);}
+        }
+    }
+    function contracts(c:C,f:Method):void {
+        f.clause=c.pos;
+        let more=true;
+        while(more){
+            if(Context.peek(c)==230 && c.tok[c.pos+1]==58){
+                if(f.postCount==0){f.post=c.pos;}
+                c.pos=c.pos+2;
+            }else if(Context.peek(c)==229 && c.tok[c.pos+1]==58){
+                if(f.postCount>0){Context.fail(c,145);}
+                c.pos=c.pos+2;
+            }else if(f.preCount+f.postCount==0){Context.fail(c,145);}
+            if(f.post>0){f.postCount=f.postCount+1;}
+            else{f.preCount=f.preCount+1;}
+            this.condition(c);
+            more=Context.eat(c,44);
+        }
+    }
+    // The compact spelling reuses the same pre/post ranges as a where clause.
+    // Only the signature parser recognizes these words as conditions.
+    function conditions(c:C,f:Method):void {
+        if(Context.eat(c,228)){this.contracts(c,f);return;}
+        while(Context.peek(c)==229 || Context.peek(c)==230){
+            if(f.clause==0){f.clause=c.pos;}
+            if(Context.peek(c)==229){
+                if(f.postCount!=0){Context.fail(c,400);}
+                f.preCount=f.preCount+1;
+            }else{
+                if(f.postCount==0){f.post=c.pos;}
+                f.postCount=f.postCount+1;
+            }
+            Context.take(c);
+            if(Context.peek(c)!=40 || c.tok[c.pos+1]==41){Context.fail(c,145);}
+            c.pos=Copies.close(c,c.pos,40,41)+1;
+        }
+    }
+    function sourceLine(c:C):int {
+        let i=0;
+        if(c.unit>0){i=c.ends[c.unit-1];}
+        let line=1;
+        while(i<c.at[c.pos]){
+            if(c.src[i]==10){line=line+1;}
+            i=i+1;
+        }
+        return line;
+    }
+    function make(c:C,owner:int,name:int,hidden:bool,device:int):Method {
+        if(Types.method(c,c.unit,owner,name)>=0){Context.fail(c,146);}
+        let f:Method={effectAt:-1,allows:[],pool:c.ext.workers,futureCount:0,modelId:-1,vars:[],actuals:[],unit:c.unit,owner:owner,name:name,res:3,hidden:hidden,params:[],types:[],defaults:[],modes:[],
+            receiver:0,tasks:false,aux:0,flavor:0,host:device,ops:0,size:0,slots:0,start:0,clause:0,post:0,preCount:0,postCount:0,line:this.sourceLine(c)};
+        return f;
+    }
+    function fresh(c:C,owner:int):Method {
+        let name=1000000+c.ext.generated;
+        c.ext.generated=c.ext.generated+1;
+        return this.make(c,owner,name,true,0);
+    }
+    function signature(source:Method,target:Method):void {
+        target.effectAt=source.effectAt;
+        target.allows=source.allows;
+        target.clause=source.clause;
+        target.preCount=source.preCount;
+        target.post=source.post;
+        target.postCount=source.postCount;
+        target.line=source.line;
+    }
+    function addParam(f:Method,name:int,ty:int):void {
+        f.params.push(name);
+        f.types.push(ty);
+        f.defaults.push(-1);
+        f.modes.push(0);
+    }
+    function receive(c:C,f:Method):void {
+        let ty=c.ext.receiver;
+        if(ty!=0){
+            f.receiver=ty;
+            this.addParam(f,214,ty);
+        }
+    }
+    function params(c:C,f:Method):void {
+        Context.need(c,40);
+        if(!Context.eat(c,41)){
+            this.param(c,f);
+            while(Context.eat(c,44)){this.param(c,f);}
+            Context.need(c,41);
+        }
+    }
+}
+export {Functions}

@@ -1,0 +1,89 @@
+import {C, Context} from "./context.pg";
+import {Write} from "./write.pg";
+import {Locals} from "./locals.pg";
+import {Operators} from "./operators.pg";
+
+struct Target { op:int, arg:int, field:int }
+
+component Mutations {
+    // Preserve x--y and x++y (binary operator followed by unary sign).
+    // Only adjacent signs ending an operand are postfix operators.
+    function adjacent(c:C):bool {
+        let k=Context.peek(c);
+        let p=c.pos;
+        return (k==43 || k==45) && c.tok[p+1]==k && c.at[p+1]==c.at[p]+1;
+    }
+    function postfix(c:C):bool {
+        return this.adjacent(c) && this.terminates(c.tok[c.pos+2]);
+    }
+    function terminates(k:int):bool {
+        if(k==41 || k==44 || k==59 || k==93 || k==125){return true;}
+        return k==58 || k==63 || k==11822 || Operators.priority(k)>0;
+    }
+    function assignment(k:int):bool {return k==61 || k==11069 || k==11581;}
+    function target(c:C,read:bool):Target {
+        let at=c.last;
+        if(at<0){Context.fail(c,171);}
+        let op=c.code[at];
+        let t:Target={op:op,arg:c.code[at+1],field:-1};
+        if(op==3 && !c.writable[t.arg]){Context.fail(c,172);}
+        if(op==13){t.field=c.code[at+2];}
+        if(op!=3 && op!=8 && op!=13 && op!=31){Context.fail(c,171);}
+        this.prepare(c,t,read);
+        return t;
+    }
+    // Replace only the final load. ReadForUpdate retains the evaluated
+    // receiver and index on the stack across evaluation of the right side.
+    function prepare(c:C,t:Target,read:bool):void {
+        if(read && (t.op==3 || t.op==31)){return;}
+        c.used=c.last;
+        c.pc=c.pc-1;
+        if(read){Write.two(c,46,t.arg,t.field);}
+    }
+    function store(c:C,t:Target):void {
+        if(t.op==3){c.ext.narrowed[t.arg]=0;}
+        if(t.op==13){Write.two(c,14,t.arg,t.field);}
+        else{Write.one(c,t.op+1,t.arg);}
+    }
+    function update(c:C,t:Target,k:int,left:int,right:int):void {
+        Operators.widen(c,left,Operators.binary(c,k,left,right));
+        this.store(c,t);
+    }
+    function before(c:C,k:int,ty:int,discard:bool):int {
+        let t=this.target(c,true);
+        if(!Operators.number(ty)){Context.fail(c,162);}
+        Write.one(c,1,1);
+        Operators.widen(c,ty,Operators.binary(c,k,ty,1));
+        if(discard && (Context.peek(c)==59 || Context.peek(c)==41)){
+            this.store(c,t);
+            c.last= -2;
+            return ty;
+        }
+        let next=Locals.alloc(c,ty);
+        Write.one(c,4,next);Write.one(c,3,next);
+        this.store(c,t);
+        Write.one(c,3,next);
+        c.last= -3;
+        return ty;
+    }
+    function increment(c:C,ty:int,discard:bool):int {
+        let t=this.target(c,true);
+        if(!Operators.number(ty)){Context.fail(c,162);}
+        let k=Context.take(c);
+        Context.need(c,k);
+        if(discard && (Context.peek(c)==59 || Context.peek(c)==41)){
+            Write.one(c,1,1);
+            this.update(c,t,k,ty,1);
+            c.last= -2;
+            return ty;
+        }
+        let old=Locals.alloc(c,ty);
+        Write.one(c,4,old);Write.one(c,3,old);
+        Write.one(c,1,1);
+        this.update(c,t,k,ty,1);
+        Write.one(c,3,old);
+        c.last= -3;
+        return ty;
+    }
+}
+export {Mutations}

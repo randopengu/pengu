@@ -1,0 +1,97 @@
+import {Json,System,Path,Fs} from "packages/node";
+
+component Tools {
+    function file(name:string):string {return System.sdk()+"/"+name;}
+    function binary(name:string):string {
+        let path=this.file("bin/"+name);
+        System.require(Fs.file(path),"missing tool "+name+" (run bin/pengu make)");
+        return path;
+    }
+    function native():string {return this.binary("pengu-native");}
+    function compiler():string {return this.file("bin/pengu-compiler.pgi");}
+    function compilerSource():string {return this.file("compiler/main.pg");}
+    function lines(file:string):string {
+        let s=StringUtils.replaceAll(Fs.utf8(file),"\r\n","\n");
+        return StringUtils.replaceAll(s,"\r","\n");
+    }
+    function trim(s:string):string {
+        let a=0;let b=s.length;
+        while(a<b && s[a]<=32){a++;}
+        while(b>a && s[b-1]<=32){b--;}
+        return StringUtils.substring(s,a,b);
+    }
+    function units(s:string):int[] {
+        let data=arrayFill(s.length,0);
+        for(i in 0..s.length){data[i]=s[i];}
+        return data;
+    }
+    function forward(command:string,args:string[]):void {
+        System.exit(System.inherit(this.binary(command),args));
+    }
+    function publish(temp:string,path:string):void {
+        System.require(Fs.link(temp,path),"cannot create output (file exists or is not writable): "+path);
+    }
+    function entry(image:int,name:string):int {
+        let count=0;let match=0;
+        for(pair of Json.values(Json.get(image,"entries"))){
+            let key=Json.text(Json.item(pair,0));
+            let index=Json.number(Json.item(pair,1));
+            if(key==name){return index;}
+            if(StringUtils.endsWith(key,"."+name)){match=index;count++;}
+        }
+        System.require(count==1,"ambiguous or unknown public function "+name);
+        return match;
+    }
+    function entries(image:int):int {
+        let result=Json.array();
+        for(pair of Json.values(Json.get(image,"entries"))){Json.push(result,Json.item(pair,0));}
+        return result;
+    }
+}
+
+component Args {
+    function take(args:string[],flag:string,fallback:string=""):string {
+        for(i in 0..args.length){
+            let s=args[i];
+            if(s==flag){
+                System.require(i+1<args.length,"missing value for "+flag);
+                let value=args[i+1];
+                args.remove(i);args.remove(i);return value;
+            }
+            if(StringUtils.startsWith(s,flag+"=")){
+                args.remove(i);return StringUtils.substring(s,flag.length+1,s.length);
+            }
+        }
+        return fallback;
+    }
+    function flag(args:string[],name:string):bool {
+        for(i in 0..args.length){
+            if(args[i]==name){args.remove(i);return true;}
+        }
+        return false;
+    }
+    function number(args:string[],flag:string,fallback:int,lo:int,hi:int):int {
+        let s=this.take(args,flag,""+fallback);
+        let reason=flag+" must be in "+lo+".."+hi;
+        let n:long=0;
+        for(ch of s){
+            System.require(ch>=48 && ch<=57,reason);
+            n=n*10+(ch-48);
+            System.require(n<=hi,reason);
+        }
+        System.require(s.length>0 && n>=lo,reason);
+        return bridgeNarrow(n);
+    }
+    function next(args:string[],fallback:string=""):string {
+        if(args.length==0 || StringUtils.startsWith(args[0],"-")){return fallback;}
+        return args.shift();
+    }
+    function output(args:string[],base:string):string {
+        let path=this.take(args,"-o");
+        return path!=""?path:this.take(args,"--output",base);
+    }
+    function done(args:string[]):void {
+        if(args.length>0){System.fail("unexpected arguments: "+Json.dump(Json.list(args)));}
+    }
+}
+export {Args,Tools}

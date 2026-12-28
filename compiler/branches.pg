@@ -1,0 +1,58 @@
+import {C} from "./context.pg";
+import {Write} from "./write.pg";
+import {Locals} from "./locals.pg";
+import {Unions} from "./unions.pg";
+
+component Branches {
+    function begin(c:C,ty:int):int {
+        Write.mark(c,4,ty);
+        return Write.branch(c,19);
+    }
+    function otherwise(c:C,skip:int):int {
+        Write.mark(c,5,0);
+        let end=Write.branch(c,18);
+        Write.patch(c,skip);
+        return end;
+    }
+    function close(c:C,end:int):void {
+        Write.patch(c,end);
+        Write.mark(c,11,0);
+        c.last=-1;
+    }
+    function fallback(c:C,ty:int,t:int):int {
+        let slot=Locals.alloc(c,ty);
+        Write.one(c,4,slot);
+        Write.one(c,3,slot);
+        Unions.convert(c,ty,t,38);
+        let skip=this.begin(c,t);
+        Write.one(c,3,slot);
+        Unions.convert(c,ty,t,39);
+        return this.otherwise(c,skip);
+    }
+    // The caller supplies the variants still reachable on this path. Their
+    // indices can differ in source and destination, so convert by type.
+    function rewrap(c:C,slot:int,members:int[],to:int,index:int):void {
+        let ty=c.types[slot];
+        let t=members[index];
+        let skip= -1;
+        if(index+1<members.length){
+            Write.one(c,3,slot);
+            Unions.convert(c,ty,t,38);
+            skip=this.begin(c,to);
+        }
+        Write.one(c,3,slot);
+        Unions.convert(c,ty,t,39);
+        if(to!=t){Unions.convert(c,to,t,37);}
+        if(skip>=0){
+            let end=this.otherwise(c,skip);
+            this.rewrap(c,slot,members,to,index+1);
+            this.close(c,end);
+        }
+    }
+    function widen(c:C,want:int,ty:int):void {
+        let slot=Locals.alloc(c,ty);
+        Write.one(c,4,slot);
+        this.rewrap(c,slot,c.ext.sums[ty-30000],want,0);
+    }
+}
+export {Branches}

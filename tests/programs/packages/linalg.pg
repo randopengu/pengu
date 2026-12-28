@@ -1,0 +1,16 @@
+import {Vector,Matrix} from "packages/linalg";
+
+component LinAlgExample {
+    function main():int {
+        let a=[[0.0,2.0],[1.0,1.0]];
+        let b=[4.0,3.0];
+        let x=Matrix.solve(a,b);
+        let residual=Vector.subtract(Matrix.apply(a,x),b);
+        if(Vector.norm(residual)>0.000001 || x[0]!=1.0 || x[1]!=2.0){return 1;}
+        let rect=[[1.0,0.5,2.0],[3.0,1.0,4.0]];
+        let product=Matrix.multiply(rect,Matrix.transpose(rect));
+        if(product[0][1]!=11.5){return 2;}
+        return 42;
+    }
+}
+export {LinAlgExample}

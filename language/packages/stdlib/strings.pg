@@ -1,0 +1,46 @@
+// The compiler handles the primitive UTF-16 operations. Extra helpers use
+// the same primitives on all targets and leave non-ASCII characters intact.
+component StringUtils {
+    function trim(text:string):string {
+        let i=0;let j=text.length;
+        while(i<j && text[i]==32){i=i+1;}
+        while(j>i && text[j-1]==32){j=j-1;}
+        return StringUtils.substring(text,i,j);
+    }
+    private function convert(text:string,base:int,to:string):string {
+        let result="";
+        let begin=0;let i=0;
+        while(i<text.length){
+            let n=text[i]-base;
+            if(n>=0 && n<26){
+                result=result+StringUtils.substring(text,begin,i)+StringUtils.substring(to,n,n+1);
+                begin=i+1;
+            }
+            i=i+1;
+        }
+        return result+StringUtils.substring(text,begin,i);
+    }
+    function toUpperCase(text:string):string {
+        return this.convert(text,97,"ABCDEFGHIJKLMNOPQRSTUVWXYZ");
+    }
+    function toLowerCase(text:string):string {
+        return this.convert(text,65,"abcdefghijklmnopqrstuvwxyz");
+    }
+    function substring(text:string,first:int,end:int?=null):string {
+        if(first<0){return "";}
+        return StringUtils.substring(text,first,end??text.length);
+    }
+    private function padding(n:int,pad:string):string {
+        if(n<=0 || pad.length==0){return "";}
+        let text="";
+        while(text.length<n){text=text+pad;}
+        return StringUtils.substring(text,0,n);
+    }
+    function padStart(text:string,n:int,pad:string):string {
+        return this.padding(n-text.length,pad)+text;
+    }
+    function padEnd(text:string,n:int,pad:string):string {
+        return text+this.padding(n-text.length,pad);
+    }
+}
+export {StringUtils}

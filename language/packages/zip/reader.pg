@@ -1,0 +1,148 @@
+import {ByteText} from "packages/binary";
+import {HashMap} from "packages/stdlib";
+
+struct ZipEntry {
+    path:string, directory:bool, method:int, size:int, compressed:int, crc:int,
+    header:int, offset:int, end:int
+}
+struct ZipCursor {bytes:int[], pos:int, start:int, end:int}
+
+component ZipDirectory {
+    private function span(at:int,count:int,limit:int):void {
+        if(at<0 || count<0 || at>limit-count){throw "ZIP invalid offset or size";}
+    }
+    private function word(b:int[],at:int):int {return b[at]+(b[at+1]<<8);}
+    private function bits(b:int[],at:int):int {return this.word(b,at)|(this.word(b,at+2)<<16);}
+    private function size(b:int[],at:int):int {
+        let n=this.bits(b,at);
+        if(n<0){throw "ZIP64 or size above 2 GiB unsupported";}
+        return n;
+    }
+    private function trailer(b:int[]):int {
+        let low=b.length-65557;
+        if(low<0){low=0;}
+        for(let i=b.length-22;i>=low;i--){
+            if(this.bits(b,i)==101010256 && this.word(b,i+20)==b.length-i-22){return i;}
+        }
+        throw "ZIP missing end of central directory";
+    }
+    private function count(b:int[],at:int):int {
+        let n=this.word(b,at+10);
+        if(this.bits(b,at+4)!=0 || this.word(b,at+8)!=n){throw "ZIP multiple disks unsupported";}
+        if(n>4096){throw "ZIP entry limit";}
+        return n;
+    }
+    private function path(bytes:int[],flags:int):string {
+        if(bytes.length==0 || bytes.includes(0)){throw "ZIP invalid name";}
+        if((flags&2048)==0){
+            for(n of bytes){if(n>127){throw "ZIP name requires UTF-8 flag";}}
+        }
+        return this.safePath(ByteText.decode(bytes));
+    }
+    private function safePath(path:string):string {
+        if(path.includes("\\") || path.includes(":")){throw "ZIP unsafe path";}
+        let name=path.endsWith("/")?path.slice(0,-1):path;
+        for(part of name.split("/")){
+            if(["",".",".."].includes(part)){throw "ZIP unsafe path";}
+        }
+        return path;
+    }
+    private function flags(b:int[],at:int,method:int):int {
+        let flags=this.word(b,at+8);
+        if((flags&1)!=0){throw "ZIP encrypted entry";}
+        if((flags&2062)!=flags){throw "ZIP unsupported flags";}
+        if(method!=8 && method!=0){throw "ZIP unsupported method";}
+        if(this.word(b,at+34)!=0){throw "ZIP multiple disks unsupported";}
+        let type=b[at+41]>>4;
+        if(b[at+5]==3 && type!=0 && type!=4 && type!=8){throw "ZIP links or special files unsupported";}
+        return flags;
+    }
+    private function sizes(b:int[],at:int,item:ZipEntry):void {
+        if(this.bits(b,at)!=item.crc || this.bits(b,at+4)!=item.compressed || this.bits(b,at+8)!=item.size){
+            throw "ZIP conflicting size or CRC";
+        }
+    }
+    private function descriptor(c:ZipCursor,item:ZipEntry):void {
+        let at=item.end;
+        this.span(at,12,c.start);
+        if(this.bits(c.bytes,at)==134695760 && item.crc!=134695760){at+=4;}
+        this.span(at,12,c.start);
+        this.sizes(c.bytes,at,item);
+        item.end=at+12;
+    }
+    private function local(c:ZipCursor,item:ZipEntry,flags:int,name:int[]):void {
+        let b=c.bytes;let at=item.header;
+        this.span(at,30,c.start);
+        if(this.bits(b,at)!=67324752 || this.word(b,at+6)!=flags || this.word(b,at+8)!=item.method){
+            throw "ZIP conflicting local header";
+        }
+        if(this.word(b,at+26)!=name.length){throw "ZIP conflicting name";}
+        this.span(at+30,name.length+this.word(b,at+28),c.start);
+        for(i in 0..name.length){if(b[at+30+i]!=name[i]){throw "ZIP conflicting name";}}
+        item.offset=at+30+name.length+this.word(b,at+28);
+        this.span(item.offset,item.compressed,c.start);
+        item.end=item.offset+item.compressed;
+        if((flags&8)!=0){this.descriptor(c,item);}
+        else{this.sizes(b,at+14,item);}
+    }
+    private function entry(c:ZipCursor):ZipEntry {
+        let b=c.bytes;let at=c.pos;
+        this.span(at,46,c.end);
+        if(this.bits(b,at)!=33639248){throw "ZIP invalid central header";}
+        let method=this.word(b,at+10);
+        let flags=this.flags(b,at,method);
+        let n=this.word(b,at+28);
+        let extra=n+this.word(b,at+30)+this.word(b,at+32);
+        this.span(at+46,extra,c.end);c.pos=at+46+extra;
+        let bytes=b.slice(at+46,at+46+n);
+        let path=this.path(bytes,flags);
+        let item:ZipEntry={path:path,directory:path.endsWith("/"),method:method,
+            size:this.size(b,at+24),compressed:this.size(b,at+20),crc:this.bits(b,at+16),
+            header:this.size(b,at+42),offset:0,end:0};
+        if(method==0 && item.size!=item.compressed){throw "ZIP invalid stored size";}
+        if(item.directory && item.size!=0){throw "ZIP nonempty directory";}
+        this.local(c,item,flags,bytes);
+        return item;
+    }
+    private function insert(sorted:ZipEntry[],entry:ZipEntry):void {
+        let lo=0;let hi=sorted.length;
+        while(lo<hi){
+            let mid=(lo+hi)/2;
+            if(sorted[mid].header<entry.header){lo=mid+1;}else{hi=mid;}
+        }
+        if(lo>0 && sorted[lo-1].end>entry.header){throw "ZIP overlapping entries";}
+        if(lo<sorted.length && entry.end>sorted[lo].header){throw "ZIP overlapping entries";}
+        sorted.insert(lo,entry);
+    }
+    function list(bytes:int[]):ZipEntry[] {
+        ByteText.check(bytes);
+        let end=this.trailer(bytes);
+        let count=this.count(bytes,end);
+        let start=this.size(bytes,end+16);
+        if(this.size(bytes,end+12)!=end-start){throw "ZIP invalid central directory size";}
+        let c:ZipCursor={bytes:bytes,pos:start,start:start,end:end};
+        let entries:ZipEntry[]=[];let sorted:ZipEntry[]=[];
+        let names=HashMap<string,int>();
+        for(i in 0..count){
+            let item=this.entry(c);
+            if(names.containsKey(item.path)){throw "ZIP duplicate path";}
+            names.put(item.path,i);
+            this.insert(sorted,item);
+            entries.push(item);
+        }
+        if(c.pos!=end){throw "ZIP entry count mismatch";}
+        return entries;
+    }
+    function crc32(bytes:int[]):int {
+        let table:int[]=[];
+        for(i in 0..256){
+            let v=i;
+            for(j in 0..8){v=bridgeU32Shr(v,1)^((v&1)==1?-306674912:0);}
+            table.push(v);
+        }
+        let crc=-1;
+        for(n of bytes){crc=bridgeU32Shr(crc,8)^table[(crc^n)&255];}
+        return crc^(-1);
+    }
+}
+export {ZipDirectory,ZipEntry}

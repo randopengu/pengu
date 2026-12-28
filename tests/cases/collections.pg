@@ -1,0 +1,73 @@
+import {ArrayList,Queue,Set,Stack,HashMap,StringUtils} from "packages/stdlib";
+
+component Collections {
+    function lists():long {
+        let a:ArrayList<long>=ArrayList();
+        let b=ArrayList<long>();
+        a.init();
+        a.add(5000000001);a.add(5000000001);
+        a.insert(1,6000000042);
+        if(a.removeAll(5000000001)!=2 || !b.isEmpty()){return 0;}
+        let copy=a.toArray();copy[0]=0;
+        let result=a.remove(0);
+        if(a.first()!=null || !a.isEmpty()){return 0;}
+        return result??0;
+    }
+    function sets():bool {
+        let s=Set<string>();
+        s.add("one");s.add("two");
+        if(s.add("two") || s.remove("no")){return false;}
+        s.remove("one");
+        let copy=s.toArray();
+        s.clear();
+        return copy[0]=="two" && s.isEmpty();
+    }
+    function queues():int {
+        let q=Queue<int>();let i=0;
+        while(i<130){q.enqueue(i);i=i+1;}
+        i=0;
+        while(i<110){
+            if(q.dequeue()!=i){return 0;}
+            i=i+1;
+        }
+        if(q.front()!=110){return 0;}
+        q.clear();q.enqueue(42);
+        return q.dequeue()??0;
+    }
+    function stack():decimal {
+        let s=Stack<decimal>();
+        s.push(2.75);s.push(39.25);
+        let sum=(s.pop()??0.0)+(s.peek()??0.0);
+        s.free();
+        if(s.pop()!=null){return 0.0;}
+        return sum;
+    }
+    function grow():int {
+        let map=HashMap<int,int>();
+        let i=0;
+        while(i<160){map.put(i*32,i);i=i+1;}
+        i=0;
+        while(i<160){map.remove(i*32);i=i+2;}
+        i=0;
+        while(i<160){
+            if(map.getOrDefault(i*32,-1)!=(i%2==0?-1:i)){return 0;}
+            i=i+1;
+        }
+        map.put(0,42);map.put(-1,3);
+        if(map.size()!=82){return 0;}
+        return map.getOrDefault(0,0);
+    }
+    function collisions():bool {
+        let map=HashMap<string,long>();
+        map.put("Aa",4000000001);map.put("BB",4000000002);map.put("",4000000003);
+        if(map.put("Aa",4000000004)!=4000000001){return false;}
+        map.remove("Aa");
+        if(map.get("BB")!=4000000002 || map.get("")!=4000000003){return false;}
+        let keys=map.keys();
+        return map.putIfAbsent("BB",5000000000)==4000000002 && keys.length==2;
+    }
+    function words():string {
+        let up=StringUtils.toUpperCase(StringUtils.trim("  a🐧z  "));
+        return StringUtils.padStart(StringUtils.substring(up,1),5,".");
+    }
+}

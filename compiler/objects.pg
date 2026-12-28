@@ -1,0 +1,104 @@
+import {C, Context, Field, Method} from "./context.pg";
+import {Instance} from "./model.pg";
+import {Types} from "./types.pg";
+import {Values} from "./values.pg";
+import {Functions} from "./functions.pg";
+import {Storage} from "./storage.pg";
+import {Symbols} from "./symbols.pg";
+import {Write} from "./write.pg";
+
+import {Initial} from "./initial.pg";
+component Objects {
+    function info(c:C,ty:int):int {
+        let i=0;
+        while(i<c.ext.instances.length){
+            if(c.ext.instances[i].shape==ty){return i;}
+            i=i+1;
+        }
+        return -1;
+    }
+    function fields(c:C):void {
+        let index=this.info(c,c.ext.receiver);
+        if(index<0){Context.fail(c,336);}
+        let info=c.ext.instances[index];
+        let shape=c.shapes[info.shape-100];
+        Context.need(c,240);Context.need(c,123);
+        while(!Context.eat(c,125)){
+            let key=Context.name(c);
+            let j=0;
+            while(j<shape.fields.length){
+                if(shape.fields[j].name==key){Context.fail(c,141);}
+                j=j+1;
+            }
+            Context.need(c,58);
+            let ty=Types.read(c,false);
+            let field:Field={name:key,ty:ty};
+            shape.fields.push(field);
+            Context.need(c,61);
+            info.defaults.push(c.pos);
+            let used=c.used;
+            Initial.value(c,ty,0);
+            c.used=used;
+            Context.need(c,59);
+        }
+    }
+    function constructorHeader(c:C,owner:int):void {
+        let f=Functions.make(c,owner,286,true,0);
+        Functions.receive(c,f);
+        Functions.params(c,f);
+        f.flavor=3;
+        f.start=c.pos;
+        if(f.receiver==0){
+            if(f.params.length>0){Context.fail(c,334);}
+        }else{c.ext.instances[this.info(c,f.receiver)].ctor=c.methods.length;}
+        c.methods.push(f);
+        Symbols.skip(c);
+    }
+    function initialize(c:C,f:Method):void {
+        if(f.res!=3 || f.params.length!=(f.receiver==0?0:1)){Context.fail(c,334);}
+        if(f.receiver==0){f.hidden=true;}
+        f.flavor=4;
+        if(f.receiver!=0){c.ext.instances[this.info(c,f.receiver)].startup=c.methods.length;}
+    }
+    function factory(c:C,index:int):void {
+        let info=c.ext.instances[index];
+        c.unit=info.unit;
+        c.pos=c.first[c.unit];
+        let f=Functions.make(c,info.owner,305,true,0);
+        f.flavor=6;
+        f.aux=index;
+        f.receiver=info.shape;
+        f.res=info.shape;
+        f.start=c.pos;
+        if(info.ctor>=0){
+            let ctor=c.methods[info.ctor];
+            let i=1;
+            while(i<ctor.types.length){
+                Functions.addParam(f,ctor.params[i],ctor.types[i]);
+                f.defaults[i-1]=ctor.defaults[i];
+                i=i+1;
+            }
+        }
+        info.factory=c.methods.length;
+        c.methods.push(f);
+    }
+
+    function build(c:C,f:Method):void {
+        let info=c.ext.instances[f.aux];
+        let i=0;
+        Write.one(c,12,f.res);
+        let slot=c.next;
+        c.types[slot]=f.res;
+        c.next=slot+1;
+        Write.one(c,4,slot);
+        if(info.ctor>=0){
+            Write.one(c,3,slot);
+            i=0;
+            while(i<f.types.length){Write.one(c,3,i);i=i+1;}
+            Write.one(c,17,info.ctor);
+        }
+        if(info.startup>=0){Write.one(c,3,slot);Write.one(c,17,info.startup);}
+        Write.one(c,3,slot);Write.op(c,21);
+    }
+}
+export {Objects}

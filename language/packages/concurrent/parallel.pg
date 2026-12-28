@@ -1,0 +1,31 @@
+// Prepare work and collect results on the caller. To run a custom pure
+// int -> int kernel use Parallel.range(a,b).map(kernel, width).
+component Parallel {
+    function range(start:int,end:int):int[] {
+        if(end<start || end-start<0 || end-start>65536){throw "Invalid parallel range";}
+        let values:int[]=arrayFill(end-start,0);
+        let i=0;
+        while(i<values.length){values[i]=start+i;i=i+1;}
+        return values;
+    }
+    function identity(x:int):int {return x;}
+    function nonzero(x:int):int {return x==0?0:1;}
+    function sum(values:int[],seed:int=0):int {
+        return parallelMapReduce(identity,values,seed,4);
+    }
+    function countNonzero(values:int[]):int {
+        return parallelMapReduce(nonzero,values,0,4);
+    }
+    // Keep the original order after a parallel predicate produces a mask.
+    function compact(values:int[],mask:int[]):int[] {
+        if(values.length!=mask.length){throw "Parallel mask length mismatch";}
+        let result:int[]=[];
+        let i=0;
+        while(i<values.length){
+            if(mask[i]!=0){result.push(values[i]);}
+            i=i+1;
+        }
+        return result;
+    }
+}
+export {Parallel}

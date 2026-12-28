@@ -1,0 +1,59 @@
+import {C,Context} from "./context.pg";
+import {Names} from "./names.pg";
+import {Types} from "./types.pg";
+import {Locals} from "./locals.pg";
+import {ModelTable} from "./model.pg";
+import {Write} from "./write.pg";
+
+component Construct {
+    function array(c:C):bool {
+        return Names.isKey(c,Context.peek(c),"new") && Names.isKey(c,c.tok[c.pos+1],"Array");
+    }
+    function start(c:C):bool {
+        let named=Context.eat(c,219);
+        if(!named){Context.take(c);Context.take(c);}
+        Context.need(c,40);
+        return named;
+    }
+    function element(want:int):int {return ModelTable.vector(want)?want-1000:0;}
+    function value(c:C,want:int,named:bool):int {
+        if(named){Context.need(c,44);}
+        else{
+            Context.need(c,41);Context.need(c,46);
+            if(!Names.isKey(c,Context.take(c),"fill")){Context.fail(c,170);}
+            Context.need(c,40);
+        }
+        let el=this.element(want);
+        return el==1 || el==2?0:el;
+    }
+    function filled(c:C,want:int,el:int):int {
+        Context.need(c,41);
+        let expected=this.element(want);
+        if(expected!=0 && el!=expected){Context.mismatch(c,185,expected,el);}
+        if(el==3){Context.fail(c,164);}
+        Write.two(c,6,el+1000,0);
+        return el+1000;
+    }
+    function vector(c:C,el:int,count:int):int {
+        if(el==0 || count>256){Context.fail(c,164);}
+        Write.two(c,5,el+1000,count);
+        return el+1000;
+    }
+    function fields(c:C,want:int):int[] {
+        if(want<100 || want>=1000){Context.fail(c,133);}
+        Context.need(c,123);
+        return arrayFill(c.shapes[want-100].fields.length,-1);
+    }
+    function field(c:C,want:int,slots:int[]):int {
+        let key=Types.field(c,want,Context.name(c));
+        if(slots[key]>=0){Context.fail(c,141);}
+        Context.need(c,58);
+        return key;
+    }
+    function assign(c:C,slots:int[],key:int,ty:int):void {
+        slots[key]=Locals.alloc(c,ty);
+        Write.one(c,4,slots[key]);
+        if(Context.peek(c)!=125){Context.need(c,44);}
+    }
+}
+export {Construct}

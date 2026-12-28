@@ -1,0 +1,72 @@
+import layout "../src/frame.pgl";
+import {Records,Port,Replay} from "./port.pg";
+import {Inputs} from "./inputs.pg";
+import {Inspect} from "../tools/inspect.pg";
+import {IO,JsonData,Process,Fs} from "packages/node";
+
+component Inspection {
+    function rows(id:int):string[] {
+        let output=Process.stdout(id);
+        Port.close(id);
+        let lines=StringUtils.split(output,"\n");
+        IO.check(lines.length==5 && lines[4]=="","Expected four JSON lines");
+        return lines.slice(0,4);
+    }
+    function raw(id:int):string[] {
+        let modes=[1,2,2,3];
+        let g=Frame.create();
+        let rows=this.rows(id);
+        let expected:string[]=[];
+        let data:int[]=[];
+        Inspect.configure(IO.readWords("dist/frame.schema"));
+        for(i in 0..4){
+            let a=JsonData.array(rows[i]);
+            Records.load(a,g);
+            IO.check(g.mode==modes[i],"Menu transition");
+            if(i==1){
+                IO.check(g.player.health==100 && g.robots[8].health==1180,"Initial health");
+                IO.check(g.commands[0].mesh>0 && g.solids.index(g.solidEnd)==97,"Opening scene");
+            }
+            if(i==2){IO.check(g.gun.magazine==29,"First shot");}
+            Inspect.json(a,g,data);
+            expected.push(StringUtils.fromUnits(data));
+        }
+        return expected;
+    }
+    function standalone(keys:int[],ref:string[]):void {
+        let dir=Fs.temp("");
+        let path=dir+"/input";
+        Fs.write(path,Replay.text(keys));
+        for(mode of ["--vm","--native"]){
+            let args=["demo","frostline",mode,"--headless","--json"];
+            let status=Process.launch("../../bin/pengu",args,".",["PENGU_NODE="+dir+"/missing"],
+                path,dir+"/frames",dir+"/log",30000);
+            IO.check(status==0,Fs.utf8(dir+"/log"));
+            IO.check(Fs.utf8(dir+"/frames")==ref.join("\n")+"\n","Native JSON stream differs in "+mode);
+        }
+        let args=["dist/client.pgi","--vm","--inspect","dist/inspect.pgi",dir+"/schema"];
+        Fs.write(dir+"/schema","bad");
+        let result=Process.run("../../bin/pengu-stream",args,"0 0 0\n");
+        IO.check(result.status!=0 && result.stdout=="" && result.stderr.includes("schema length"),
+            "An incomplete schema reached the application");
+        args[3]="dist/client.pgi";args[4]="dist/frame.schema";
+        let wrong=Process.run("../../bin/pengu-stream",args,"0 0 0\n");
+        IO.check(wrong.status!=0 && wrong.stdout=="" && wrong.stderr.includes("Inspect.configure"),
+            "The application was accepted as its own inspector");
+    }
+    function check():void {
+        let keys=Inputs.start();
+        Inputs.hold(keys,1,16);Inputs.hold(keys,1,512);
+        let ref=this.raw(Replay.play("--vm",keys,"--raw-json"));
+        this.standalone(keys,ref);
+        let modes=["--vm","--native","--self","--native --frontend pengu","--node"];
+        let omit=["_","drawEnd","gateOffset","relayOffset","input","meshes","guides"];
+        for(let tier of modes){
+            let actual=this.rows(Replay.play(tier,keys,"--json"));
+            for(i in 0..4){IO.check(JsonData.equal(actual[i],ref[i]),"Named fields differ in "+tier);}
+            for(let name of omit){IO.check(!StringUtils.contains(actual[0],"\""+name+"\""),"Exposed "+name);}
+        }
+        IO.print("Named CLI frames match layout inspection across all five switches.");
+    }
+}
+export {Inspection}

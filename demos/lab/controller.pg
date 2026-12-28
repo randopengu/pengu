@@ -1,0 +1,92 @@
+import {Page} from "packages/browser";
+
+component LabHost {
+    wasm function source(index:int):string;
+    wasm function hint(index:int):string;
+    wasm function highlight():void;
+    wasm function start():void;
+    wasm function cancel():void;
+    wasm function post(kind:string,timeout:int):void;
+    wasm function clearTimer():void;
+    wasm function forget():void;
+}
+
+component Lab {
+    state {
+        drafts:string[]=[];active:int= -1;ready:bool=false;busy:bool=false;
+        note:string="";initial:bool=true;
+    }
+    function status(label:string,style:string=""):void {
+        Page.text("state",label);Page.style("state",style);
+    }
+    function clear():void {
+        Page.text("value","");Page.text("fn","");Page.text("log","");
+        LabHost.forget();Page.disable("wasm",true);
+    }
+    function lock(on:bool):void {
+        this.busy=on;
+        Page.readOnly("text",on);
+        for(i in 0..this.drafts.length){Page.disable("example"+i,on);}
+        Page.disable("reset",on || !this.ready);Page.disable("build",on || !this.ready);
+        Page.disable("run",!this.ready);Page.text("action",on?"Stop":"Run");
+        Page.hide("shortcut",on);
+        if(!on){LabHost.clearTimer();}
+    }
+    function fail(message:string,place:string):void {
+        this.clear();this.status("Stopped","bad");
+        Page.text("value",message);Page.style("value","bad");
+        Page.text("fn",place);this.lock(false);
+    }
+    function connect():void {
+        this.ready=false;Page.text("note",this.note);
+        Page.style("compiler","");this.lock(false);LabHost.start();
+    }
+    function stop(why:string):void {
+        LabHost.cancel();this.fail(why,"");this.connect();
+    }
+    function timeout():void {this.stop("Execution exceeded 20 seconds.");}
+    function failed(message:string):void {
+        this.ready=false;this.fail(message==""?"The worker failed to load.":message,"");
+    }
+    function run(rebuild:bool):void {
+        if(!this.ready){return;}
+        if(this.busy){this.stop("Execution stopped.");return;}
+        this.clear();this.lock(true);this.status(rebuild?"Rebuilding":"Running");
+        LabHost.post(rebuild?"rebuild":"run",20000);
+    }
+    function started(size:string,hash:string):void {
+        Page.text("size",size);Page.text("hash",hash);
+        this.ready=true;this.lock(false);
+        if(this.initial){this.initial=false;this.run(false);}
+    }
+    function rebuilt(hash:string):void {
+        Page.style("compiler","verified");
+        Page.text("note","Byte-for-byte match. Running your program with the rebuilt compiler.");
+        Page.text("hash",hash);this.status("Running");
+    }
+    function result(name:string,value:string,output:string,size:string):void {
+        this.status("Complete","ok");Page.style("value",value.length>6?"long":"");
+        Page.text("value",value);Page.text("log",output);Page.text("fn",name+"() · "+size);
+        Page.disable("wasm",false);this.lock(false);
+    }
+    function choose(index:int):void {
+        if(this.busy){return;}
+        if(this.active>=0){this.drafts[this.active]=Page.value("text");}
+        this.active=index;
+        for(i in 0..this.drafts.length){Page.pressed("example"+i,i==index);}
+        Page.text("hint",LabHost.hint(index));Page.input("text",this.drafts[index]);
+        LabHost.highlight();this.run(false);
+    }
+    function reset():void {
+        let i=this.active;this.active= -1;
+        this.drafts[i]=LabHost.source(i);this.choose(i);
+    }
+    function edited():void {this.clear();this.status("Edited");}
+    function boot(count:int,mac:bool):void {
+        this.note=Page.read("note");
+        if(!mac){Page.text("shortcut","Ctrl ↵");}
+        for(i in 0..count){this.drafts.push(LabHost.source(i));}
+        this.choose(0);this.connect();
+    }
+}
+export {Lab}

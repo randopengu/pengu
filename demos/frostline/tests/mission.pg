@@ -1,0 +1,69 @@
+import layout "../src/frame.pgl";
+import {IO} from "packages/node";
+import {Inputs} from "./inputs.pg";
+import {Port,Replay} from "./port.pg";
+
+component Mission {
+    function progress(g:Frame,id:string):void {
+        if(id=="title"){IO.check(g.mode==1 && g.solids.index(g.solidEnd)==97,"Title");}
+        if(id=="start"){IO.check(g.mode==2 && g.rivals==3,"Deployment");}
+        if(id=="fuseA"){IO.check(g.player.y==336 && g.modules==1,"First core");}
+        if(id=="fuseB"){IO.check(g.modules==3 && g.objective==1,"Second core");}
+    }
+    function foundry(g:Frame,id:string):void {
+        if(id=="gate"){IO.check(g.gateLift==480 && g.player.y==0,"Outer gate");}
+        if(id=="boss"){IO.check(g.objective==2 && g.bossHealth==1180,"Warden");}
+        if(id=="destroyed"){IO.check(g.objective==3 && g.bossHealth==0,"Warden defeated");}
+    }
+    function relay(g:Frame,id:string):void {
+        if(id=="launchHall"){IO.check(g.objective==4 && g.relayLift==480,"Second gate");}
+        if(id=="rookDown"){IO.check(g.rivals==2 && g.robots[11].kind==0,"Rook");}
+        if(id=="takeoff"){IO.check(g.boosts==1 && g.boost>0,"First pad");}
+    }
+    function upper(g:Frame,id:string):void {
+        if(id=="kiteDown"){IO.check(g.rivals==1 && g.player.y==400,"Transfer bridge");}
+        if(id=="secondJump"){IO.check(g.boosts==2 && g.player.y>810,"Upper pad");}
+        if(id=="vexDown"){IO.check(g.rivals==0 && g.objective==5,"Vex");}
+        if(id=="roof"){IO.check(g.player.y==810 && g.mode==2,"Upper deck");}
+    }
+    function finish(g:Frame):void {
+        IO.check(g.mode==5 && g.kills==16 && g.player.z>=10020,"Extraction");
+        IO.check(g.player.y==810 && g.peak>1000 && g.boosts==2,"Elevation");
+        IO.check(g.modules==3 && g.rivals==0,"Both cores and three duels");
+        IO.check(g.player.health==95 && g.player.armor==71,"Final equipment");
+    }
+    function check():void {
+        let keys=Inputs.read("tests/mission.trace");
+        let id=Replay.compare(keys);
+        let g=Frame.create();
+        let peak=0;
+        let rivalLaunch=false;
+        let returnedFire=false;
+        let n=Port.size(id);
+        for(i in 0..n){
+            Port.copy(id,i,g);
+            IO.check(g.player.health>=0 && g.player.health<=100,"Health");
+            IO.check(g.player.armor>=0 && g.player.armor<=100,"Armor");
+            IO.check(g.player.y>=0,"Under floor");
+            let count=g.commands.index(g.drawEnd);
+            IO.check(count>0 && count<=g.commands.length,"Command queue");
+            if(count>peak){peak=count;}
+            if(g.squad[1].boost>0){rivalLaunch=true;}
+            if(g.squad[0].attack+g.squad[1].attack+g.squad[2].attack>0){returnedFire=true;}
+            this.progress(g,Inputs.event(i));
+            this.foundry(g,Inputs.event(i));
+            this.relay(g,Inputs.event(i));
+            this.upper(g,Inputs.event(i));
+        }
+        IO.check(Inputs.index("victory")==n-1,"Final tag");
+        IO.check(returnedFire && rivalLaunch,"Rival movement and attacks");
+        this.finish(g);
+        let digest=Port.hash(id);
+        IO.check(digest=="fc8c41876db8fdf13b05de455322d8d715e7b92b9ded37d5d9b2010d6a5e426a","Replay changed");
+        IO.print("Verified all 16 opponents, 2 cores and 2 launches.");
+        IO.print("Peak commands "+StringUtils.intToString(peak)+", frame words "+StringUtils.intToString(Frame.words));
+        IO.print("SHA256 "+digest);
+        Port.close(id);
+    }
+}
+export {Mission}

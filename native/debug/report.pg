@@ -1,0 +1,127 @@
+import {Run} from "../vm/state.pg";
+import {Text} from "../vm/text.pg";
+import {Ty,Op} from "../image/model.pg";
+import {JSON} from "../sys/json.pg";
+import {Writer,Out} from "../sys/writer.pg";
+import {Trace,Session,Frame} from "./state.pg";
+import {Inputs} from "./flow.pg";
+import {Hints} from "./hints.pg";
+import {Values} from "./values.pg";
+
+component DebugReport {
+    function number(w:Writer,key:string,n:int):void {
+        Out.byte(w,44);Out.key(w,key);Out.number(w,n);
+    }
+    function text(w:Writer,key:string,value:string):void {
+        Out.byte(w,44);Out.key(w,key);Out.text(w,value);
+    }
+    function position(w:Writer,r:Run,id:int,serial:int,pc:int,line:int):void {
+        Out.raw(w,"{\"file\":");Out.text(w,Trace.get(r).files[id]);
+        this.text(w,"method",r.p.methods[id].name);
+        this.number(w,"frame",serial);this.number(w,"pc",pc);this.number(w,"line",line);
+    }
+    function source(s:Session,f:Frame):string {
+        let i=JSON.index(s.sources,s.files[f.id]);
+        if(i<0){return "";}
+        let text=s.sources.items[i].text;let line=1;let start=0;
+        for(at in 0..text.length){
+            if(text[at]!=10){continue;}
+            if(line==f.line){return StringUtils.substring(text,start,at);}
+            start=at+1;line++;
+        }
+        return "";
+    }
+    function site(w:Writer,r:Run,f:Frame):void {
+        this.position(w,r,f.id,f.serial,f.pc,f.line);
+        this.text(w,"source",this.source(Trace.get(r),f));Out.byte(w,125);
+    }
+    function locals(w:Writer,r:Run,f:Frame):void {
+        let m=r.p.methods[f.id];let count=0;
+        Out.raw(w,",\"locals\":[");
+        for(i in 0..m.locals.length){
+            if(!f.initialized[i] || m.bindings[i]==""){continue;}
+            Out.comma(w,count++);Out.raw(w,"{\"name\":");Out.text(w,m.bindings[i]);
+            this.number(w,"slot",i);this.text(w,"type",Ty.name(m.locals[i]));
+            this.text(w,"value",Values.local(r,f,i));Out.byte(w,125);
+        }
+        Out.byte(w,93);
+    }
+    function stack(w:Writer,r:Run,s:Session):void {
+        Out.raw(w,",\"frames\":[");
+        for(let i=s.depth;i>=0;i--){
+            let f=s.stack[i];Out.comma(w,s.depth-i);
+            this.position(w,r,f.id,f.serial,f.pc,f.line);
+            this.locals(w,r,f);Out.byte(w,125);
+        }
+        Out.byte(w,93);
+    }
+    function origins(w:Writer,key:string,v:Inputs):void {
+        Out.byte(w,44);Out.key(w,key);Out.byte(w,91);
+        for(i in 0..v.used){Out.comma(w,i);Out.number(w,v.ids[i]);}
+        Out.byte(w,93);
+        if(v.truncated){Out.raw(w,",\"truncated_inputs\":true");}
+    }
+    function changes(w:Writer,r:Run,s:Session):void {
+        let start=s.writes>32?s.writes-32:0;
+        this.number(w,"omitted_changes",start);
+        Out.raw(w,",\"changes\":[");
+        for(i in start..s.writes){
+            let c=s.history[i%32];let m=r.p.methods[c.id];let t=m.locals[c.slot];
+            Out.comma(w,i-start);this.position(w,r,c.id,c.serial,c.pc,c.line);
+            this.number(w,"step",c.step);this.number(w,"slot",c.slot);
+            this.number(w,"version",i+1);
+            this.number(w,"omitted_inputs",c.loaded>32?c.loaded-32:0);
+            Out.raw(w,",\"inputs\":[");
+            for(j in 0..(c.loaded>32?32:c.loaded)){Out.comma(w,j);Out.number(w,c.inputs[j]);}
+            Out.byte(w,93);
+            this.origins(w,"value_inputs",c.origins);
+            this.text(w,"op",c.parameter?"parameter":"store");
+            this.text(w,"name",m.bindings[c.slot]);this.text(w,"type",Ty.name(t));
+            this.text(w,"before",c.known?Values.saved(t,c.before):"");
+            this.text(w,"after",Values.saved(t,c.after));
+            Out.raw(w,",\"read\":");Out.boolValue(w,Trace.read(s,c,i+1));Out.byte(w,125);
+        }
+        Out.byte(w,93);
+    }
+    function arithmetic(q:Op):bool {return q.tag==15 || (q.tag==35 && (q.x==17 || q.x==18));}
+    function operator(q:Op):string {return q.x==37 || q.x==18?"%":"/";}
+    function operand(q:Op,x:long):string {
+        if(q.tag==35){return StringUtils.longToString(bridgeZeroExtend(bridgeNarrow(x)));}
+        return Values.scalar(q.y,x);
+    }
+    function hot(w:Writer,r:Run,s:Session):void {
+        if(s.visits==0){return;}
+        let id=s.hotId;let pc=s.hotPc;
+        Out.key(w,"file");Out.text(w,s.files[id]);
+        this.text(w,"method",r.p.methods[id].name);
+        this.number(w,"line",r.points[id][pc]);this.number(w,"visits",s.counts[id][pc]);
+    }
+    function facts(w:Writer,r:Run,s:Session,q:Op):void {
+        Out.raw(w,",\"facts\":{");
+        if(r.status==5 && Trace.bounds(q)){
+            Out.key(w,"index");Out.number(w,bridgeNarrow(s.right));
+            this.number(w,"length",s.limit);this.origins(w,"operand_inputs",s.operand);
+            if(q.tag==6 && q.y==3){this.number(w,"max_insert_index",s.limit);}
+        }else if(r.status>=2 && r.status<=4 && this.arithmetic(q)){
+            Out.key(w,"operator");Out.text(w,this.operator(q));
+            this.text(w,"left",this.operand(q,s.left));this.text(w,"right",this.operand(q,s.right));
+            this.origins(w,"operand_inputs",s.operand);
+        }else if(r.status==1){this.hot(w,r,s);}
+        Out.byte(w,125);
+    }
+    function write(r:Run,rank:string):void {
+        let s=Trace.get(r);let f=s.stack[s.depth];
+        let w=Out.make(16777216);
+        Out.raw(w,"{\"schema\":\"pengu-debug-v1\",\"tier\":\"vm\"");
+        this.number(w,"steps",s.steps);this.number(w,"status",r.status);
+        if(r.status!=0){
+            this.text(w,"error",Text.failure(r));
+            Out.raw(w,",\"site\":");this.site(w,r,f);
+            this.facts(w,r,s,r.p.methods[f.id].code[f.pc]);
+        }
+        this.stack(w,r,s);this.changes(w,r,s);
+        if(rank!="" && r.status!=0){Hints.json(w,r,rank);}
+        Out.byte(w,125);Out.line(w,2);
+    }
+}
+export {DebugReport}

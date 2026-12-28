@@ -1,0 +1,15 @@
+import {Settings} from "packages/settings";
+
+component SettingsExample {
+    function main():int {
+        let cfg=Settings();cfg.requireType("port","number");
+        cfg.layer("env",20,["port","token"],["8080",""]);
+        cfg.json("config.json",10,"{\"port\":8000,\"theme\":\"dark\"}");
+        cfg.put("cli",30,"port","8443");
+        let port=cfg.explain("port");
+        if(port.value!="8443" || port.source!="cli"){return 1;}
+        if(cfg.get("token","missing")!="" || cfg.explain("theme").source!="config.json"){return 2;}
+        return 42;
+    }
+}
+export {SettingsExample}

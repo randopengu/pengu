@@ -1,0 +1,72 @@
+import {Wasm} from "packages/test/wasm.pg";
+import {Assert} from "packages/test";
+import {Fs,IO,Json,Service,Path} from "packages/node";
+import {Check} from "./check.pg";
+
+component Bindings {
+    function plain(file:string,entry:string,expected:int):void {
+        let id=Wasm.standalone(file);
+        Assert.isTrue(Wasm.exportsOf(id).includes(entry),entry);
+        Wasm.expect(id,entry,[],expected);
+        Wasm.close(id);
+    }
+    function callbacks(id:int,dir:string):void {
+        let out=dir+"/callbacks.wasm";
+        Check.run(dir,["build",Check.file("tests/data/callbacks.pg"),"--target","c-host","-o",out]);
+        Service.call(id,"callbacks",Json.literal(out));
+    }
+    function reduce(id:int,inputs:int[],workers:int,name:string,want:int,kind:string=""):void {
+        let args=Json.array();Json.push(args,Json.words(inputs));Json.push(args,Json.integer(workers));
+        Json.push(args,Json.literal(name));Json.push(args,Json.integer(2));
+        let reply=Service.send(id,"reduce",args);
+        if(kind!=""){Assert.equal(Json.str(reply,"kind"),kind);return;}
+        let result=Service.value(reply);
+        Assert.equal(Json.num(result,"value"),want);
+        Assert.equal(Json.num(result,"calls"),inputs.length);
+    }
+    function published(dir:string):void {
+        let id=Wasm.service();
+        this.callbacks(id,dir);
+        Wasm.load(id,dir+"/hello.wasm");
+        Wasm.start(id,dir+"/hello.mjs");
+        Wasm.expect(id,"Hello_main",[],42);
+        this.reduce(id,[1,2,3,4],2,"Callback_square",30);
+        this.reduce(id,[2,3,7],3,"Callback_scale",24);
+        this.reduce(id,[],2,"Callback_scale",0);
+        this.reduce(id,[1,2],2,"",0,"TypeError");
+        this.reduce(id,[1,2],0,"Callback_scale",0,"RangeError");
+        Wasm.load(id,dir+"/embed.wasm");
+        let name=Fs.utf8(dir+"/entry").trim();
+        Assert.equal(name,"Hello_main");
+        Assert.isTrue(Wasm.exportsOf(id).includes(name),"C header export");
+        Wasm.close(id);
+        this.plain(dir+"/sample.wasm","Samples_main",42);
+        IO.print("Bindings passed");
+    }
+    function loadValues(id:int,dir:string):void {
+        Wasm.load(id,dir+"/values.wasm");
+        let imports=Json.object();Json.set(imports,"Values_sink","Callback_triple");
+        Service.call(id,"open",Wasm.options(dir+"/values.mjs",-1,imports));
+        Assert.isTrue(Json.numeric(Wasm.call(id,"Values_third",[-5]))== -5.0/3.0);
+        Wasm.expect(id,"Values_send",[-5],-15);
+        for(n of [0,1,37,13333]){
+            let ptr=Wasm.integer(id,"Values_fill",[n,-11]);
+            Assert.equal(Wasm.length(id,ptr),n);
+            Assert.array(Wasm.array(id,ptr),arrayFill(n,-11));
+        }
+        for(n of [-1,2147483647]){Wasm.rejects(id,"Values_fill",[n,42],"RuntimeError");}
+    }
+    function layouts(dir:string):void {
+        let id=Wasm.service();this.callbacks(id,dir);
+        Wasm.load(id,dir+"/node.wasm");Wasm.start(id,dir+"/node.mjs");
+        Wasm.expect(id,"ArenaDemo_score",[1,2],42);
+        Wasm.expect(id,"ArenaDemo_nextRound",[],2);
+        Wasm.expect(id,"ArenaDemo_nextRound",[],3);
+        for(args of [[-1,0],[2,0],[0,3],[1,-1]]){Wasm.rejects(id,"ArenaDemo_score",args,"RangeError");}
+        let bad=Json.object();Json.set(bad,"__pengu_malloc","Callback_triple");
+        let reply=Service.send(id,"open",Wasm.options(dir+"/node.mjs",-1,bad));
+        Assert.includes(Json.str(reply,"error"),"reserved");
+        this.loadValues(id,dir);Wasm.close(id);
+    }
+}
+export {Bindings}

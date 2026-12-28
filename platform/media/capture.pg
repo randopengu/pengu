@@ -1,0 +1,61 @@
+import {GL} from "./gl.pg";
+import {Sys} from "./sys.pg";
+import {Texture} from "./texture.pg";
+import {Zlib} from "./resources.pg";
+import {Memory,Allocator,Arena} from "../../native/sys/memory.pg";
+
+component Capture {
+    function big(p:long,x:int):void {
+        Memory.put8(p,x>>24);Memory.put8(p+1,x>>16);
+        Memory.put8(p+2,x>>8);Memory.put8(p+3,x);
+    }
+    function chunk(p:long,tag:string,data:long,n:int):long {
+        this.big(p,n);
+        for(i in 0..4){Memory.put8(p+4+i,tag[i]);}
+        if(n!=0){Allocator.memcpy(p+8,data,n);}
+        this.big(p+8+n,bridgeNarrow(Zlib.crc32(0,p+4,n+4)));
+        return p+n+12;
+    }
+    function png(path:string,w:int,h:int,data:long,n:int):void {
+        let sig=[137,80,78,71,13,10,26,10];
+        let png=Arena.alloc(n+57);
+        for(i in 0..8){Memory.put8(png+i,sig[i]);}
+        let header=Arena.alloc(13);
+        this.big(header,w);this.big(header+4,h);
+        Memory.put8(header+8,8);Memory.put8(header+9,2);
+        Allocator.memset(header+10,0,3);
+        let p=this.chunk(png+8,"IHDR",header,13);
+        p=this.chunk(p,"IDAT",data,n);
+        p=this.chunk(p,"IEND",0,0);
+        Sys.write(path,png,bridgeNarrow(p-png));
+    }
+    function rows(x:int,y:int,w:int,h:int):long {
+        let stride=w*3;
+        let pixels=Arena.alloc(stride*h);
+        Allocator.memset(pixels,0,stride*h);
+        // PACK_ALIGNMENT=1 keeps odd-width RGB rows tightly packed.
+        GL.glPixelStorei(3333,1);
+        GL.glReadPixels(x,y,w,h,6407,5121,pixels);
+        GL.check("pixel readback");
+        let rows=Arena.alloc((stride+1)*h);
+        for(i in 0..h){
+            let row=rows+i*(stride+1);
+            Memory.put8(row,0);
+            Allocator.memcpy(row+1,pixels+(h-1-i)*stride,stride);
+        }
+        return rows;
+    }
+    function frame(path:string,x:int,y:int,w:int,h:int):void {
+        if(!Texture.dimensions(w,h)){throw "invalid capture size";}
+        let m=Arena.mark();
+        let rows=this.rows(x,y,w,h);
+        let n=(w*3+1)*h;
+        let capacity=Zlib.compressBound(n);
+        let out=Arena.alloc(capacity);let size=Arena.alloc(8);
+        Memory.put64(size,capacity);
+        if(Zlib.compress2(out,size,rows,n,3)!=0){throw "PNG compression failed";}
+        this.png(path,w,h,out,bridgeNarrow(Memory.get64(size)));
+        Arena.release(m);
+    }
+}
+export {Capture}

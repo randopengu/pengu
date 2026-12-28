@@ -1,0 +1,72 @@
+import {Fs,Json,IO,Digest} from "packages/node";
+import {Diagnostics} from "./errors.pg";
+import {Invoke} from "./invoke.pg";
+
+struct Store {
+    dir:string,digests:string[],streams:int,stats:int,
+    parsed:int,reused:int,discarded:int,failures:int
+}
+
+component Cache {
+    function open(folder:string,compiler:string):Store {
+        let dir=folder==""?"":folder+"/pengu-v4/"+Fs.hash(compiler);
+        let storage:Store={dir:dir,digests:[],streams:Json.array(),stats:Json.object(),
+                           parsed:0,reused:0,discarded:0,failures:0};
+        return storage;
+    }
+    function sha(s:string):string {return Digest.sha256(IO.utf8(s));}
+    function checksum(key:string,data:string):string {
+        let h=Digest.begin();
+        Digest.bytes(h,IO.utf8(key));Digest.bytes(h,IO.utf8(data));
+        return Digest.end(h);
+    }
+    function path(c:Store,kind:string,key:string):string {
+        return c.dir+"/"+kind+"/"+key+".pgcache";
+    }
+    function write(c:Store,kind:string,key:string,value:int):void {
+        let data=Json.dump(value);
+        let text=[this.checksum(key,data),"\n",data];
+        if(!Fs.atomic(this.path(c,kind,key),text)){c.failures++;}
+    }
+    function decode(raw:string[],key:string):int {
+        if(raw.length!=2 || raw[0].length!=64){return 0;}
+        if(this.checksum(key,raw[1])!=raw[0]){return 0;}
+        return Json.read(raw[1]);
+    }
+    function read(c:Store,kind:string,key:string):int {
+        let path=this.path(c,kind,key);
+        let raw=Fs.limitedLines(path,33554432);
+        if(raw.length==0){return 0;}
+        let value=this.decode(raw,key);
+        if(value==0){c.discarded++;}
+        return value;
+    }
+    function imports(c:Store,compiler:string,file:string,src:int[]):int[] {
+        if(c.dir==""){return Invoke.unary(compiler,"listPaths",src);}
+        let parts=Json.array();Json.push(parts,Json.literal("tokens"));Json.push(parts,Json.words(src));
+        let key=this.sha(Json.dump(parts));
+        c.digests.push(key);
+        let cached=this.read(c,"tokens",key);
+        let data:int[]=[];
+        if(cached==0){
+            data=Invoke.unary(compiler,"tokenize",src);
+            Diagnostics.check(data,[file],src,[src.length]);
+            c.parsed++;
+            this.write(c,"tokens",key,Json.words(data));
+        }else{
+            data=Json.ints(cached);c.reused++;
+        }
+        let cut=data[0]+1;
+        Json.push(c.streams,Json.words(data.slice(cut)));
+        return data.slice(1,cut);
+    }
+    function report(c:Store,total:int,reused:int,hit:bool):string {
+        let info=c.stats;
+        Json.setInt(info,"parsed",c.parsed);Json.setInt(info,"modules_reused",c.reused);
+        Json.setInt(info,"lowered",total-reused);Json.setInt(info,"functions_reused",reused);
+        Json.put(info,"image_reused",Json.flag(hit));Json.setInt(info,"discarded",c.discarded);
+        Json.setInt(info,"write_failures",c.failures);
+        return "{\"incremental\":"+Json.dump(info)+"}\n";
+    }
+}
+export {Cache,Store}

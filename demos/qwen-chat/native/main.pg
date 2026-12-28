@@ -1,0 +1,80 @@
+import {Heap} from "../../../native/sys/heap.pg";
+import {Arena,Allocator} from "../../../native/sys/memory.pg";
+import {IO,Posix} from "../../../native/sys/io.pg";
+import {Entry,Executable} from "../../../native/vm/executable.pg";
+import {Port} from "../../../native/vm/ports.pg";
+import {OptionsCLI,Options} from "./options.pg";
+import {Transcript} from "./transcript.pg";
+import {Scheduler} from "./pool.pg";
+import {Store,Weights} from "./weights.pg";
+import {Device,Host} from "./device.pg";
+import {Worker} from "./worker.pg";
+
+component Embedded {
+    host function terminal():long;
+    host function jobs():long;
+}
+component Pointer {
+    host function context(h:Host):long;
+    host function device(p:long):Host;
+}
+component Address {
+    host function service():long;
+    host function worker():long;
+    host function record():long;
+}
+component Launcher {
+    function elapsed(t:long):string {return Transcript.number((IO.nanos()-t)/1000000)+" ms";}
+    function run(o:Options,app:Entry,rows:Entry,file:Store,started:long):void {
+        let chat=Transcript.open(o);
+        try{
+            let pool=Scheduler.start(file,rows,o.workers,Address.worker());
+            try{
+                let device:Host={file:file,chat:chat,pool:pool};
+                let fuel=bridgeI64Bits(1073741823,-1);
+                let result=Executable.run(app,768,fuel,Address.service(),Pointer.context(device));
+                if(result.value!=0){throw "program exit "+result.value;}
+                if(o.stats){IO.err("Main heap "+Transcript.number(result.allocated)+" bytes | total "+this.elapsed(started));}
+            }finally{Scheduler.close(pool);}
+        }finally{if(chat.dump!=0){Posix.fclose(chat.dump);}}
+    }
+    function model(o:Options,app:Entry,rows:Entry,started:long):void {
+        let t=IO.nanos();
+        let file=Weights.load(o.file);
+        try{
+            if(o.stats){IO.err("Read "+Transcript.number(file.size)+" bytes in "+this.elapsed(t));}
+            this.run(o,app,rows,file,started);
+        }finally{Allocator.free(file.data);}
+    }
+    function start(o:Options):void {
+        let started=IO.nanos();
+        let app=Executable.embedded(Embedded.terminal(),"Terminal.run");
+        try{
+            let rows=Executable.embedded(Embedded.jobs(),"Jobs.run");
+            try{
+                if(o.stats){IO.err("LLVM "+app.functions+" + "+rows.functions+" functions | compiled in "+this.elapsed(started));}
+                this.model(o,app,rows,started);
+            }finally{Executable.close(rows);}
+        }finally{Executable.close(app);}
+    }
+}
+component Export {
+    function service(r:Port):long {
+        try{return Device.serve(Pointer.device(r.context),r);}
+        catch(e){r.error=e;return 0;}
+    }
+    function record(r:Port):long {
+        try{return Worker.serve(Scheduler.lane(r.context),r);}
+        catch(e){r.error=e;return 0;}
+    }
+    function worker(p:long):long {return Worker.run(p,Address.record());}
+    function main(argc:int,argv:long):int {
+        try{
+            let o=OptionsCLI.parse(IO.args(argc,argv));
+            if(o.help){OptionsCLI.help();}
+            else{Launcher.start(o);}
+            return 0;
+        }catch(e){IO.err("Qwen Chat: "+e);return 1;}
+        finally{Arena.release(0);}
+    }
+}

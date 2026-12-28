@@ -1,0 +1,96 @@
+import {Materials} from "./material.pg";
+import {Grain} from "./grain.pg";
+import {Panels} from "./panels.pg";
+import {Type} from "packages/p3d/text/typeset.pg";
+import {Ink,rgba} from "packages/p3d/text/ink.pg";
+import {Raster} from "packages/p3d/text/raster.pg";
+import {MathLib} from "packages/node";
+
+// Texture array layers 0..39. RGB stores reflectance, A stores emission.
+component Surfaces {
+    state {grain:decimal[]=[];stains:decimal[]=[];}
+    function enamel(kind:int):bool {
+        let m=Materials.table();
+        return (kind>=m.ICE && kind<=m.LIME) || kind==m.LAVENDER;
+    }
+    function aged(k:int):bool {
+        let m=Materials.table();
+        return k==m.WALL || k==m.DECK || k==m.MOUNTAIN || k==m.COPPER || k==m.CRATE || k==m.DOOR;
+    }
+    function brushed(k:int):bool {
+        let m=Materials.table();
+        return k==m.GUN || k==m.TRIM || k==m.RUBBER || k==m.GLASS;
+    }
+    function grit(layer:int):void {
+        Grain.reset(2900+layer);
+        let g=this.grain;
+        let s=this.stains;
+        g.resize(0,0.0);s.resize(0,0.0);
+        g.resize(65536,0.0);s.resize(65536,0.0);
+        Grain.add(g,7,0.19);Grain.add(g,31,0.18);
+        Grain.add(g,94,0.14);Grain.add(g,256,0.23);
+        if(this.aged(layer)){Grain.add(s,9,1.0);Grain.add(s,24,0.34);}
+    }
+    function marks(k:int):void {
+        let m=Materials.table();
+        let ink=rgba(250,235,189,38);let neon=rgba(155,255,237,180);
+        if(k==m.CRATE){
+            Ink.rect(63,101,131,52,rgba(28,36,40,0));
+            Type.label("F  /  7",34,rgba(225,222,193,0));
+            return;
+        }
+        if(k==m.MARK){
+            Raster.polygon([32,109,128,20,224,109,186,109,147,71,147,227,109,227,109,71,70,109],neon);
+            return;
+        }
+        if(k==m.EXIT){Type.label("EXIT",87,neon);return;}
+        this.code(k,ink);
+    }
+    function code(k:int,ink:int):void {
+        let m=Materials.table();
+        if(k==m.A){Type.label("A",216,ink);}
+        else if(k==m.B){Type.label("B",216,ink);}
+        else if(k==m.NUM){Type.label("07",157,ink);}
+        else if(k==m.VAULT){Type.label("03",157,ink);}
+        else if(k==m.NINES){Type.label("09",157,ink);}
+        else{return;}
+        Ink.rect(20,222,220,7,ink);
+        Raster.polygon([236,20,210,20,236,46],ink);
+    }
+    function tile(dest:int[],k:int,kind:int,base:int):void {
+        let start=dest.length;
+        if(this.enamel(k)){
+            dest.resize(start+65536,(base&16777215)|(247<<24));
+            return;
+        }
+        this.grit(k);
+        let metal=this.brushed(k);
+        for(let y=0;y<256;y=y+1){
+            let streak=metal?Grain.row():0.0;
+            for(let x=0;x<256;x=x+1){
+                let p=y*256+x;
+                let stain=this.stains[p];
+                let grain=this.grain[p]+MathLib.min(0,stain+0.19)*0.96;
+                let gain=metal?grain*0.38+streak:grain;
+                dest.push(Panels.sample(kind,k,x,y,base,1+gain,stain< -0.4));
+            }
+        }
+        Ink.use(dest,start,256,256,true);
+        this.marks(k);
+    }
+    function append(dest:int[]):void {
+        let colors:int[]=[
+            rgba(98,108,118),rgba(124,133,134),rgba(86,99,108),rgba(44,53,61),rgba(69,79,88),
+            rgba(94,107,117),rgba(162,86,50),rgba(130,140,142),rgba(220,94,36),rgba(244,162,45),
+            rgba(193,104,51),rgba(209,220,211),rgba(182,51,39),rgba(67,81,93),rgba(25,31,40),
+            rgba(215,235,248),rgba(40,221,255),rgba(255,102,29),rgba(255,40,25),rgba(255,241,195),
+            rgba(58,255,174),rgba(12,17,25),rgba(80,96,117),rgba(37,95,128),rgba(194,79,33),
+            rgba(200,74,29),rgba(36,111,142),rgba(14,66,69),rgba(216,135,21),rgba(130,47,29),
+            rgba(52,66,79),rgba(135,78,42),rgba(177,105,255),rgba(141,74,43),rgba(217,155,77),
+            rgba(63,75,70),rgba(107,139,150),rgba(25,56,70),rgba(37,61,80),rgba(116,67,42)
+        ];
+        let kind:int[]=[1,1,1,1,2,3,0,1,1,6,5,1,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,6,0,4,4,0,0,0,0,1,0,0,4];
+        for(let i=0;i<colors.length;i=i+1){this.tile(dest,i,kind[i],colors[i]);}
+    }
+}
+export {Surfaces}

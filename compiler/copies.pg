@@ -1,0 +1,40 @@
+import {C, Context} from "./context.pg";
+
+// Expanded declarations share interned identifiers and source positions with
+// the original input. A diagnostic still points at its declaration.
+component Copies {
+    function fresh(c:C):int {
+        let name=1000000+c.ext.generated;
+        c.ext.generated=c.ext.generated+1;
+        return name;
+    }
+    function push(c:C,key:int,at:int):void {
+        if(c.count+2>=c.tok.length){
+            let n=c.count+c.count/2+128;
+            if(n>262144){Context.fail(c,115);}
+            c.tok.resize(n,0);
+            c.at.resize(n,0);
+        }
+        c.tok[c.count]=key;
+        c.at[c.count]=c.at[at];
+        c.count=c.count+1;
+    }
+    function span(c:C,start:int,end:int):void {
+        let i=start;
+        while(i<end){this.push(c,c.tok[i],i);i=i+1;}
+    }
+    function close(c:C,start:int,left:int,right:int):int {
+        let i=start;
+        if(c.tok[start]!=left){Context.fail(c,102);}
+        let depth=1;
+        while(depth>0){
+            i=i+1;
+            let k=c.tok[i];
+            if(k==0){Context.failAt(c,101,c.at[i]);}
+            if(k==left){depth=depth+1;}
+            if(k==right){depth=depth-1;}
+        }
+        return i;
+    }
+}
+export {Copies}

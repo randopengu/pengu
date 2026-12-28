@@ -1,0 +1,12 @@
+component Energy {
+    function main():f32 {
+        const readings:f32[] = [0, 1, 1, 2, 4, 0];
+        const samples = readings.slice(1, -1);
+        let total:f32 = 0;
+        for (sample of samples) {
+            const adjusted = sample + 1;
+            total += adjusted * adjusted;
+        }
+        return total;
+    }
+}

@@ -1,0 +1,87 @@
+import {C, Context, Method} from "./context.pg";
+import {Ports} from "./ports.pg";
+import {Layouts} from "./layouts.pg";
+import {Write} from "./write.pg";
+
+import {Names} from "./names.pg";
+import {Unions} from "./unions.pg";
+component Bindings {
+    function registered(c:C,f:Method):bool {
+        if(f.host!= -1 || f.hidden || f.clause!=0 || f.receiver!=0){return false;}
+        if(!Names.isKey(c,f.owner,"NativeMath")){return false;}
+        if(f.res==1 && Unions.same(f.types,[1,1])){
+            return Names.isKey(c,f.name,"gcd") || Names.isKey(c,f.name,"ceilDiv");
+        }
+        return this.floating(c,f);
+    }
+    function floating(c:C,f:Method):bool {
+        if(f.res!=6){return false;}
+        if(Names.isKey(c,f.name,"sqrt")){return Unions.same(f.types,[6]);}
+        return Names.isKey(c,f.name,"hypot") && Unions.same(f.types,[6,6]);
+    }
+    function external(c:C,f:Method):void {
+        if(c.profile!=2 || f.unit>=c.systemUnit){return;}
+        if(!this.registered(c,f)){Context.fail(c,1105);}
+    }
+    function task(c:C,device:int):void {
+        if(device!=0){Context.fail(c,313);}
+    }
+    function prefix(c:C):int {
+        if(Context.eat(c,258)){
+            if(!c.web){Context.fail(c,314);}
+            return -1;
+        }
+        if(!Context.eat(c,257)){return 0;}
+        if(Context.peek(c)==201){return -3;}
+        Context.need(c,40);
+        let id=Layouts.number(c);
+        if(id<1 || id>65535){Context.fail(c,311);}
+        Context.need(c,41);
+        let i=0;
+        while(i<c.methods.length){
+            if(c.methods[i].host==id){Context.fail(c,312);}
+            i=i+1;
+        }
+        return id;
+    }
+    function vectorBinding(c:C,f:Method):void {
+        if(f.host== -3){
+            if(!Names.isKey(c,f.owner,"Simd")){Context.fail(c,313);}
+        }else if(f.host!= -1 || !Names.isKey(c,f.owner,"WasmSimd")){return;}
+        if(!Names.isKey(c,f.name,"dotI8F32x32") || f.res!=6){Context.fail(c,313);}
+        if(Unions.same(f.types,[1005,1,1005,1])){f.aux=35;}
+        else if(!Unions.same(f.types,[1001,1,1001,1])){Context.fail(c,313);}
+        f.host= -3;
+    }
+    function validate(c:C,f:Method):void {
+        // Only the trusted native backend constructs this context. The binding
+        // stays in its Method table and is never serialized to a guest image.
+        if(!c.web && c.profile== -1 && f.host== -3){
+            Context.need(c,59);
+            return;
+        }
+        this.external(c,f);
+        this.vectorBinding(c,f);
+        Ports.bind(c,f);
+        let i=0;
+        while(i<f.types.length){
+            if(f.defaults[i]>=0 || f.modes[i]!=0){Context.fail(c,313);}
+            i=i+1;
+        }
+        Context.need(c,59);
+    }
+    function invoke(c:C,f:Method):void {
+        if(f.aux>=24){Ports.emit(c,f);return;}
+        if(f.host<0){return;}
+        Write.one(c,1,f.host);
+        let i=0;
+        while(i<5){
+            if(i<f.params.length){Write.one(c,3,i);}
+            else{Write.one(c,1,0);}
+            i=i+1;
+        }
+        Write.op(c,33);
+        Write.op(c,21);
+    }
+}
+export {Bindings}

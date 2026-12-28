@@ -1,0 +1,71 @@
+import {Json} from "packages/node";
+import {Bind} from "packages/pgx";
+import {Metric} from "./format.pg";
+import {ProfileData,Overview,MethodStats} from "./data.pg";
+import {Pattern,Fragments} from "./fragments.pg";
+
+struct Bar {method:MethodStats,parent:int,level:int,calls:decimal,elapsed:decimal,left:decimal,next:decimal}
+struct Chart {height:int,marks:string}
+
+component FlameGraph {
+    function tree(view:Overview):Bar[] {
+        let bars:Bar[]=[];
+        for(row of Json.values(Json.get(view.data,"stacks"))){
+            let id=Json.num(row,"id");let parent=Json.num(row,"parent");
+            if(parent< -1 || parent>=bars.length){throw "Invalid stack parent";}
+            let level=parent<0?0:bars[parent].level+1;
+            let bar:Bar={method:ProfileData.target(view,id),parent:parent,level:level,
+                calls:Metric.number(row,"calls"),elapsed:Metric.number(row,"self_ns"),left:0.0,next:0.0};
+            bars.push(bar);
+        }
+        for(let i=bars.length-1;i>=0;i--){
+            let b=bars[i];
+            if(b.parent>=0){bars[b.parent].elapsed+=b.elapsed;}
+        }
+        return bars;
+    }
+    function label(t:Pattern,b:Bar,elapsed:decimal):string {
+        let m=b.method;
+        let width=Metric.share(b.elapsed,elapsed);
+        let style="--x:"+Metric.digits(Metric.share(b.left,elapsed),2)+"%;--w:"+Metric.digits(width,2)+"%;--y:"+b.level;
+        let hint=m.name+" · "+Metric.span(b.elapsed)+" · "+Metric.percent(b.elapsed,elapsed);
+        hint+=" · "+Metric.count(b.calls)+" calls · "+m.place;
+        let fields=[Bind.text("key",m.key),Bind.text("color","slice c"+m.file.shade),
+            Bind.text("title",hint),Bind.text("pos",style),Bind.text("name",width>=2.0?m.name:"")];
+        return Fragments.make(t,fields);
+    }
+    function build(view:Overview):Chart {
+        let t=Fragments.read("bar");
+        let tree=this.tree(view);let marks:string[]=[];
+        let depth=0;let next=0.0;
+        for(b of tree){
+            if(b.parent<0){b.left=next;next+=b.elapsed;}
+            else{
+                let parent=tree[b.parent];
+                b.left=parent.left+parent.next;parent.next+=b.elapsed;
+            }
+            if(b.level>=depth){depth=b.level+1;}
+            marks.push(this.label(t,b,view.elapsed));
+        }
+        return {height:depth,marks:marks.join("")};
+    }
+    function byFile(view:Overview):string {
+        let t=Fragments.read("file");
+        let rows:string[]=[];
+        for(f of view.files){
+            let ns=Metric.number(f.stats,"self_ns");let target="";
+            for(idx of view.hot){
+                let m=view.methods[idx];
+                if(m.file.file==f.file){target=m.key;break;}
+            }
+            if(target==""){continue;}
+            let attrs=[Bind.text("key",target),Bind.text("color","file-row c"+f.shade),
+                Bind.text("width","--w:"+Metric.digits(Metric.share(ns,view.elapsed),2)+"%"),
+                Bind.text("name",f.file),Bind.text("pct",Metric.percent(ns,view.elapsed)),
+                Bind.text("time",Metric.span(ns)),Bind.text("calls",Metric.count(Metric.number(f.stats,"calls")))];
+            rows.push(Fragments.make(t,attrs));
+        }
+        return rows.join("");
+    }
+}
+export {Chart,FlameGraph}

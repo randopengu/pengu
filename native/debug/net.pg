@@ -1,0 +1,36 @@
+// Five softsign units. Each has 18 input weights, a bias and an output weight.
+// The output is a relative score. A shared output bias would cancel in softmax.
+component Tiny {
+    function width():int {return 18;}
+    function units():int {return 5;}
+    function stride():int {return this.width()+2;}
+    function size():int {return this.stride()*this.units();}
+    function abs(x:decimal):decimal {return x<0.0?-x:x;}
+    function score(weights:decimal[],x:decimal[],hidden:decimal[]):decimal {
+        let sum=0.0;
+        for(j in 0..this.units()){
+            let base=j*this.stride();
+            let a=weights[base+this.width()];
+            for(k in 0..this.width()){a+=weights[base+k]*x[k];}
+            hidden[j]=a/(1.0+this.abs(a));
+            sum+=weights[base+this.width()+1]*hidden[j];
+        }
+        return sum;
+    }
+    function decode(data:int[]):decimal[] {
+        if(data.length!=2*this.size()){throw "Unexpected ranker size";}
+        let words:int[]=[];
+        for(let i=0;i<data.length;i+=2){
+            let n=data[i]+data[i+1]*256;
+            words.push(n>=32768?n-65536:n);
+        }
+        return this.unpack(words);
+    }
+    function unpack(data:int[]):decimal[] {
+        if(data.length!=this.size()){throw "Invalid model dimensions";}
+        let values:decimal[]=[];
+        for(v of data){values.push(v/4096.0);}
+        return values;
+    }
+}
+export {Tiny}

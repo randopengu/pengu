@@ -1,0 +1,14 @@
+import {Matrix4,BoxGeometry,BufferGeometry} from "packages/p3d";
+
+component P3dPackageSmoke {
+    function main():int {
+        let m=Matrix4.create();
+        let points=arrayFill(24,0.0);
+        let indices=arrayFill(36,0);
+        BoxGeometry.writeVertices(points,0.5);
+        BoxGeometry.writeIndices(indices);
+        if(m[0]!=1 || m[15]!=1){return -1;}
+        return BufferGeometry.expand(points,indices).length;
+    }
+}
+export {P3dPackageSmoke}

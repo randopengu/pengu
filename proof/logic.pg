@@ -1,0 +1,86 @@
+import {Term,Variable,Session} from "./session.pg";
+
+component Logic {
+    function width(ty:string):int {
+        if(ty=="int"){return 32;}
+        if(ty=="long"){return 64;}
+        throw "unsupported symbolic type "+ty;
+    }
+    function sort(ty:string):string {
+        if(ty=="bool"){return "Bool";}
+        return "(_ BitVec "+this.width(ty)+")";
+    }
+    function base(ty:string):string {
+        if(!StringUtils.endsWith(ty,"[]")){throw "expected a scalar-element array";}
+        return StringUtils.substring(ty,0,ty.length-2);
+    }
+    function arraySort(ty:string):string {return "(Array (_ BitVec 32) "+this.sort(this.base(ty))+")";}
+    function term(ty:string,code:string,length:string=""):Term {
+        let value:Term={ty:ty,code:code,length:length,member:-1,payload:""};return value;
+    }
+    function bits(ty:string,n:string):string {
+        if(ty=="bool"){return n=="0"?"false":"true";}
+        if(n.length==0){throw "empty integer literal";}
+        for(ch of n){if(ch<48 || ch>57){throw "invalid integer literal";}}
+        return "(_ bv"+n+" "+this.width(ty)+")";
+    }
+    function scalar(s:Session,ty:string,code:string):Term {
+        // Bound expansion of shared expressions in loops and on duplicated values.
+        if(code.length<160){return this.term(ty,code);}
+        let name="t"+s.declarations.length;
+        s.declarations.push("(define-fun "+name+" () "+this.sort(ty)+" "+code+")");
+        return this.term(ty,name);
+    }
+    function variable(s:Session,name:string,key:string,ty:string,path:string[]):Variable {
+        let length="";
+        let sort="";
+        if(StringUtils.endsWith(ty,"[]")){
+            length=key+"_length";sort=this.arraySort(ty);
+            s.declarations.push("(declare-const "+length+" (_ BitVec 32))");
+            path.push("(bvsge "+length+" (_ bv0 32))");
+            path.push("(bvslt "+length+" (_ bv262144 32))");
+        }else{sort=this.sort(ty);}
+        s.declarations.push("(declare-const "+key+" "+sort+")");
+        let v:Variable={name:name,term:this.term(ty,key,length)};
+        return v;
+    }
+    function literal(s:Session,ty:string,items:Term[]):Term {
+        let cells="((as const "+this.arraySort(ty)+") "+this.bits(this.base(ty),"0")+")";
+        for(i in 0..items.length){
+            cells="(store "+cells+" (_ bv"+i+" 32) "+items[i].code+")";
+            if(cells.length>1024){
+                let name="a"+s.declarations.length;
+                s.declarations.push("(define-fun "+name+" () "+this.arraySort(ty)+" "+cells+")");
+                cells=name;
+            }
+        }
+        return this.term(ty,cells,this.bits("int",""+items.length));
+    }
+    function unary(s:Session,k:string,a:Term):Term {
+        if(k=="+"){return a;}
+        if(k=="-"){return this.scalar(s,a.ty,"(bvneg "+a.code+")");}
+        if(k=="!"){return this.scalar(s,"bool","(not "+a.code+")");}
+        throw "unary operator "+k;
+    }
+    function operator(k:string):string {
+        let tokens=["+","-","*","&","|","^","==","!=","<","<=",">",">=","/","%","udiv",">>","<<"];
+        let names=["bvadd","bvsub","bvmul","bvand","bvor","bvxor","=","distinct","bvslt","bvsle",
+                   "bvsgt","bvsge","bvsdiv","bvsrem","bvudiv","bvashr","bvshl"];
+        for(i in 0..tokens.length){if(tokens[i]==k){return names[i];}}
+        throw "unsupported binary operator "+k;
+    }
+    function comparison(k:string):bool {
+        let operators=["==","!=","<",">","<=",">="];
+        for(op of operators){if(k==op){return true;}}
+        return false;
+    }
+    function binary(s:Session,k:string,a:Term,b:Term):Term {
+        if(a.length!="" || b.length!=""){throw "unsupported binary operator "+k;}
+        let op=this.operator(k);
+        let rhs=b.code;
+        if(k=="<<" || k==">>"){rhs="(bvand "+rhs+" "+this.bits(a.ty,""+(this.width(a.ty)-1))+")";}
+        let comparison=this.comparison(k);
+        return this.scalar(s,comparison?"bool":a.ty,"("+op+" "+a.code+" "+rhs+")");
+    }
+}
+export {Logic}

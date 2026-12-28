@@ -1,0 +1,22 @@
+export component Rules {
+    function damage(power:int,defence:int,base:int):int where input: base>0 {
+        let p:int=power;
+        let d:int=defence;
+        if(p<0){p=0;}
+        if(d<0){d=0;}
+        let soak:int=base+d;
+        let value:int=(p*base+soak/2)/soak;
+        if(value<1){return 1;}
+        return value;
+    }
+    function smooth(x:decimal):decimal {
+        let t:decimal=x;
+        if(t<0.0){t=0.0;}
+        if(t>1.0){t=1.0;}
+        return t*t*(3.0-2.0*t);
+    }
+    function fib(n:int):int where input: n>=0 {
+        if(n<2){return n;}
+        return this.fib(n-1)+this.fib(n-2);
+    }
+}

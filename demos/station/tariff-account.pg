@@ -1,0 +1,12 @@
+import { Pricing } from "./pricing.pg";
+// A separate account has its own contractual volume threshold.
+component TariffAccount {
+    @instance
+    state { standardLimit:int=100; }
+    constructor(limit:int){this.standardLimit=limit;}
+    function regularUnits(units:int):int {
+        return Pricing.minimum<int>(units,this.standardLimit);
+    }
+    function limit():int{return this.standardLimit;}
+}
+export { TariffAccount };

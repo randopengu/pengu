@@ -1,0 +1,47 @@
+import {Vec,v,unit,add,cross,diff,white} from "../math/vector3.pg";
+import {Geometry} from "./mesh.pg";
+
+// Compact indexed surfaces. Unsigned little-endian 16-bit words:
+// vertex count, triangle count, xyz triples biased by 32768, index triples.
+// Shared vertices smooth the surface. Split vertices along hard edges.
+component Indexed {
+    function word(bytes:int[],at:int):int {
+        return bytes[at*2]+256*bytes[at*2+1];
+    }
+    function corner(i:int,n:int):int {
+        if(i<0 || i>=n){throw "Surface index out of range";}
+        return i;
+    }
+    function append(bytes:int[],unitSize:decimal,material:int):void {
+        if(bytes.length<4 || unitSize<=0.0){throw "Invalid surface header";}
+        let n=this.word(bytes,0);
+        let faces=this.word(bytes,1);
+        if(n<3 || faces<1 || bytes.length!=4+6*(n+faces)){throw "Invalid surface size";}
+        let points:Vec[]=[];
+        let normals:Vec[]=[];
+        for(let k=2;k<2+n*3;k=k+3){
+            points.push(v((this.word(bytes,k)-32768)*unitSize,
+                (this.word(bytes,k+1)-32768)*unitSize,(this.word(bytes,k+2)-32768)*unitSize));
+            normals.push(v(0,0,0));
+        }
+        let first=2+n*3;
+        let end=first+faces*3;
+        for(let k=first;k<end;k=k+3){
+            let a=this.corner(this.word(bytes,k),n);
+            let b=this.corner(this.word(bytes,k+1),n);
+            let c=this.corner(this.word(bytes,k+2),n);
+            let normal=cross(diff(points[b],points[a]),diff(points[c],points[a]));
+            normals[a]=add(normals[a],normal);
+            normals[b]=add(normals[b],normal);
+            normals[c]=add(normals[c],normal);
+        }
+        for(let i=0;i<n;i=i+1){normals[i]=unit(normals[i]);}
+        let tint=white();
+        for(let k=first;k<end;k=k+1){
+            let id=this.word(bytes,k);
+            let p=points[id];
+            Geometry.vertex(p,normals[id],p.x,p.y,material,tint);
+        }
+    }
+}
+export {Indexed}

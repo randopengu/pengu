@@ -1,0 +1,30 @@
+document FunctionRow {
+    render {
+        <div class={rowClass} style={rank}>
+            <input name="function" type="radio" class="pick" id={id} checked={selected} aria-label={name}/>
+            <label class="function-row cols" htmlFor={id} title={file}>
+                <span class="fname"><i/>{name}</span>
+                <span class="self">{self}</span><span>{total}</span><span>{calls}</span><span class="alloc">{arena}</span>
+            </label>
+            <article class="detail card" aria-label={name}>
+                <header class="focus">
+                    <div class="section-label">Function detail</div>
+                    <h3>{name}</h3><code title={file}>{file}</code>
+                    <div class="figures">
+                        <div>Self time<strong>{self}</strong></div>
+                        <div>Total time<strong>{total}</strong></div>
+                        <div>Calls<strong>{calls}</strong></div>
+                        <div>Arena<strong>{arena}</strong></div>
+                    </div>
+                    <div class="meter"><b style={width}/></div>
+                    <div class="fraction"><b>{pct}</b> of profiled time<span>{change}</span></div>
+                </header>
+                <div class="lines">
+                    <div class="stat-head"><b>Line</b><b>Source</b><b>Visits</b><b>Self time</b></div>
+                    <div class="no-lines" hidden={hasLines}>No statement data for this function.</div>
+                    {lines}
+                </div>
+            </article>
+        </div>
+    }
+}

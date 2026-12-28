@@ -1,0 +1,62 @@
+import {IO} from "./io.pg";
+
+// Preserve binary32 rounding at the boundaries used by the reference CPU profile.
+// The GGUF path uses the ordinary scalar math services for its nonlinearities.
+component Scalar {
+    function invRoot(x:decimal,legacy:bool):decimal {
+        if(!legacy){return bridgeRoundF32(1.0/bridgeF64Sqrt(x));}
+        let bits=1597463007-(bridgeF32ToBits(x)>>1);
+        let y=bridgeF32Bits(bits);
+        let t=bridgeF32Mul(bridgeF32Mul(bridgeF32Mul(0.5,x),y),y);
+        return bridgeF32Mul(y,bridgeF32Sub(1.5,t));
+    }
+    function exp(x:decimal,legacy:bool):decimal {
+        if(!legacy){return bridgeRoundF32(IO.exp(x));}
+        if(x< -80){return 0.0;}
+        if(x>80){return bridgeF32Bits(2139081118);}
+        let y=bridgeF32Add(1,bridgeF32Div(x,256));
+        for(let i=0;i<8;i=i+1){y=bridgeF32Mul(y,y);}
+        return y;
+    }
+    function sigmoid(x:decimal,legacy:bool):decimal {
+        if(legacy && x>10){return 1.0;}
+        if(legacy && x< -10){return 0.0;}
+        return bridgeF32Div(1,bridgeF32Add(1,this.exp(-x,legacy)));
+    }
+    function silu(x:decimal,legacy:bool):decimal {
+        return bridgeF32Mul(x,this.sigmoid(x,legacy));
+    }
+    function plus(x:decimal,legacy:bool):decimal {
+        if(x>20){return x;}
+        if(!legacy){return bridgeRoundF32(IO.ln(1.0+IO.exp(x)));}
+        if(x< -20){return 0.0;}
+        let b=bridgeF32ToBits(bridgeF32Add(1,this.exp(x,true)));
+        let e=((b>>23)&255)-127;
+        let m=bridgeF32Sub(bridgeF32Bits((b&8388607)|1065353216),1);
+        let t=bridgeF32Add(-0.5,bridgeF32Mul(m,0.333));
+        return bridgeF32Add(bridgeF32Mul(e,0.693147),bridgeF32Mul(m,bridgeF32Add(1,bridgeF32Mul(m,t))));
+    }
+    function norm(x:decimal[],at:int,n:int,legacy:bool,rms:bool):decimal {
+        let sum=0.0;
+        for(let i=at;i<at+n;i=i+1){sum=bridgeF32Add(sum,bridgeF32Mul(x[i],x[i]));}
+        if(rms){sum=bridgeF32Div(sum,n);}
+        return this.invRoot(bridgeF32Add(sum,0.000001),legacy);
+    }
+    function normalize(out:decimal[],x:decimal[],at:int,n:int,weights:int[],legacy:bool):void {
+        let scale=this.norm(x,at,n,legacy,true);
+        for(let i=0;i<n;i=i+1){
+            out[at+i]=bridgeF32Mul(bridgeF32Mul(x[at+i],scale),bridgeF32Bits(weights[i]));
+        }
+    }
+    function softmax(x:decimal[],n:int,legacy:bool):void {
+        let m=x[0];
+        for(let i=1;i<n;i=i+1){if(x[i]>m){m=x[i];}}
+        let sum=0.0;
+        for(let i=0;i<n;i=i+1){
+            x[i]=this.exp(bridgeF32Sub(x[i],m),legacy);
+            sum=bridgeF32Add(sum,x[i]);
+        }
+        for(let i=0;i<n;i=i+1){x[i]=bridgeF32Div(x[i],sum);}
+    }
+}
+export {Scalar}

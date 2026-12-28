@@ -1,0 +1,53 @@
+import {C} from "./context.pg";
+import {Write} from "./write.pg";
+
+// A guard belongs to its exact expression result. Mutable captured cells and
+// state reads never qualify. Calls may replace their contents.
+component Guards {
+    function remember(c:C,guard:int):void {
+        c.ext.guard=guard;
+        c.ext.when=c.used;
+    }
+    function current(c:C):int {
+        if(c.ext.when==c.used){return c.ext.guard;}
+        return 0;
+    }
+    function test(c:C,ty:int,index:int):void {
+        let at=c.last;
+        let guard=0;
+        if(at>=0 && c.code[at]==3){
+            let slot=c.code[at+1];
+            if(c.types[slot]==ty){guard=(slot+1)*1000+index;}
+        }
+        Write.two(c,38,ty,index);
+        this.remember(c,guard);
+    }
+    // A conjunction proves its left predicate only on the true path.
+    function conjunction(c:C,guard:int):void {
+        if(guard==0){return;}
+        let slot=this.slot(guard);
+        let tag=guard%1000;
+        if(guard<0){
+            if(guard<= -1000000 || c.ext.sums[c.types[slot]-30000].length!=2){return;}
+            tag=1+tag;
+        }
+        this.remember(c,1000000+(slot+1)*1000+tag);
+    }
+    function slot(guard:int):int {
+        if(guard<0){return (-guard%1000000)/1000-1;}
+        return (guard%1000000)/1000-1;
+    }
+    function select(c:C,guard:int):void {
+        if(guard==0){return;}
+        let slot=this.slot(guard);
+        let members=c.ext.sums[c.types[slot]-30000];
+        let ty=0;
+        if(guard>0){ty=members[guard%1000];}
+        else if(guard> -1000000 && members.length==2){ty=members[1+guard%1000];}
+        c.ext.narrowed[slot]=ty;
+    }
+    function clear(c:C,guard:int):void {
+        if(guard!=0){c.ext.narrowed[this.slot(guard)]=0;}
+    }
+}
+export {Guards}

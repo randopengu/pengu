@@ -1,0 +1,112 @@
+import layout "./frame.pgl";
+import { Media } from "pengu:media";
+
+// SDL scancodes are physical keys, independent of the selected keyboard layout.
+component ControlsMap {
+    function button(scan:int):int {
+        if(scan==26){return 1;}
+        if(scan==22){return 2;}
+        if(scan==4){return 4;}
+        if(scan==7){return 8;}
+        if(scan==224){return 16;}
+        if(scan==44){return 32;}
+        if(scan==225 || scan==229){return 64;}
+        return this.action(scan);
+    }
+    function action(scan:int):int {
+        if(scan==23){return 262144;}
+        if(scan==20){return 128;}
+        if(scan==40 || scan==8){return 256;}
+        if(scan==41 || scan==19){return 512;}
+        if(scan==21){return 1024;}
+        if(scan==16){return 2048;}
+        return this.weapon(scan);
+    }
+    function weapon(scan:int):int {
+        if(scan==6){return 8388608;}
+        if(scan==25){return 524288;}
+        if(scan==13){return 1048576;}
+        if(scan==14){return 2097152;}
+        if(scan==15){return 4194304;}
+        if(scan==30){return 4096;}
+        if(scan==31){return 8192;}
+        return 0;
+    }
+    function press(app:Application,k:int,down:int):void {
+        if(down==0){app.input.held=app.input.held-(app.input.held&k);return;}
+        if(k==32 && app.mode!=2){app.input.edge=app.input.edge|256;return;}
+        if(k==1024 && app.mode==3){app.input.edge=app.input.edge|16384;return;}
+        app.input.held=app.input.held|k;
+        app.input.edge=app.input.edge|k;
+    }
+    function escape(app:Application):void {
+        if(app.mode==1 && app.intro==0){app.running=0;}
+    }
+    function keyboard(app:Application,code:int,down:int):void {
+        if(code==79){app.input.right=down;}
+        if(code==80){app.input.left=down;}
+        if(code==81){app.input.down=down;}
+        if(code==82){app.input.up=down;}
+        if(code==9 && down==1){
+            app.input.fullscreen=1-app.input.fullscreen;
+            Media.fullscreen(app.input.fullscreen);
+        }
+        if(code==41 && down==1){this.escape(app);}
+        this.press(app,this.button(code),down);
+    }
+    function event(app:Application,kind:int,a:int,b:int):void {
+        if(kind==1){app.running=0;}
+        if(kind==2 || kind==3){this.keyboard(app,a,3-kind);}
+        if(kind==4 && app.mode==2){
+            app.input.mouseX=app.input.mouseX+31*a;
+            app.input.mouseY=app.input.mouseY+31*b;
+        }
+        if(kind>=5){this.pointer(app,kind,a);}
+    }
+    function pointer(app:Application,kind:int,a:int):void {
+        if(kind==5 || kind==6){
+            if(kind==5 && app.mode!=2){app.input.edge=app.input.edge|256;return;}
+            let k:int=16;
+            if(a==3){k=128;}
+            this.press(app,k,6-kind);
+        }
+        if(kind==7){app.input.edge=app.input.edge|128;}
+        if(kind==8){this.blur(app);}
+    }
+    function blur(app:Application):void {
+            app.input.edge=0;
+            if(app.mode==2){app.input.edge=32768;}
+            app.input.held=0;
+            app.input.mouseX=0;
+            app.input.mouseY=0;
+            app.input.up=0;app.input.down=0;
+            app.input.left=0;app.input.right=0;
+    }
+    function poll(app:Application):void {
+        let kind:int=Media.eventPoll();
+        while(kind!=0){
+            this.event(app,kind,Media.eventA(),Media.eventB());
+            kind=Media.eventPoll();
+        }
+    }
+    function sync(app:Application):void {
+        let capture:int=0;
+        if(app.mode==2){capture=1;}
+        if(app.input.relative==capture){return;}
+        Media.relativeMouse(capture);
+        app.input.relative=capture;
+        app.input.mouseX=0;
+        app.input.mouseY=0;
+    }
+    function read(app:Application):void {
+        app.input.keys=app.input.held|app.input.edge;
+        app.input.edge=0;
+        let x:int=app.input.mouseX/20;
+        let y:int=app.input.mouseY/20;
+        app.input.mouseX=app.input.mouseX-x*20;
+        app.input.mouseY=app.input.mouseY-y*20;
+        app.input.dx=x+29*(app.input.right-app.input.left);
+        app.input.dy=y+19*(app.input.down-app.input.up);
+    }
+}
+export {ControlsMap}

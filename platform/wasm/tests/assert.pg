@@ -1,0 +1,10 @@
+component Check {
+    function ok(value:bool,label:string):void {if(!value){throw "failed: "+label;}}
+    function equal(actual:int,expected:int,label:string):void {
+        if(actual!=expected){throw "failed: "+label+" got "+actual+", expected "+expected;}
+    }
+    function contains(text:string,part:string):void {
+        if(!StringUtils.contains(text,part)){throw "expected "+part+", got "+text;}
+    }
+}
+export {Check}

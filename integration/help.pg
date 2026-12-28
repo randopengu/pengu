@@ -1,0 +1,39 @@
+import {IO} from "packages/node";
+component Help {
+    function show():void {
+        let lines=[
+            "Pengu | self-hosted compiler",
+            "  pengu self-test | wasm FILE.pg OUT.wasm | bytecode FILE.pg OUT.pgi",
+            "  pengu test [FILE.pg|DIRECTORY ...]    run test files on Node",
+            "  pengu make [TARGET] [args]    run build.pg in the current project",
+            "  pengu check FILE [--target PROFILE] [--incremental] [--cache-dir DIR]",
+            "  pengu build FILE [--target PROFILE] [-o OUTPUT]",
+            "  pengu build FILE.pg --target glsl [--profile webgl2|gl330|raw] [--link FRAGMENT.pg] [-o OUTPUT]",
+            "  pengu run FILE.pg|FILE.pgi [FUNCTION] [--args JSON] [--vm|--jit] [--sqlite] [--files] [--stdio] [--stats]",
+            "  pengu debug FILE.pg [FUNCTION] [--rank] [--args JSON] [--fuel N] [--json | --interactive | --commands FILE]",
+            "  pengu profile FILE.pg|FILE.pgi [FUNCTION] [--args JSON] [--vm|--jit] [--repeat N]",
+            "      [--json] [-o FILE] [--html FILE] [--speedscope FILE] [--baseline FILE] [--label TEXT]",
+            "      [--functions-only] [--top N] [--sort self|total|bytes|calls]",
+            "  pengu run FILE.wasm [--ui | --invoke EXPORT ...]",
+            "  pengu node FILE.pg|FILE.wasm [Component_main] [--stats] [--root DIR] [--out DIR] [-- args...]",
+            "  pengu web [main.pgx | --media media.json] [--template index.pgx] [--style FILE] [--out dist/index.html]",
+            "  pengu minimize FILE.pg [FUNCTION] [--args JSON | --from-proof] [-o DIR]",
+            "      [--property | --compile-error | --against FUNCTION | --differential]",
+            "      [--budget N] [--seconds N] [--input-only] [--vm | --jit] [--ownership]",
+            "  pengu fuzz FILE.pg [FUNCTION] [--property|--against FUNCTION|--differential] [--seed N] [--trials N] [-o DIR]",
+            "  pengu replay DIR",
+            "  pengu ownership FILE.pg  |  pengu check|build|run FILE.pg --ownership",
+            "  pengu prove FILE.pg [FUNCTION] [--smt-out DIR] [--unroll N] [--timeout-ms N]",
+            "  pengu check|build|run FILE.pg [FUNCTION] --prove",
+            "  pengu list FILE | pengu ir FILE",
+            "  pengu bootstrap [-o NEW_DIRECTORY] [--jit-check] [--wasm-check] [--install]",
+            "  pengu demo NAME [OPTIONS]   (optional demos directory)",
+            "  pengu targets",
+            "Targets: native (default), wasm-host, browser, node, c-host, glsl",
+            "Native builds produce verified typed bytecode (.pgi). Execute with run.",
+            "WASM builds emit .wasm and, where required, target-specific bindings."
+        ];
+        IO.print(lines.join("\n"));
+    }
+}
+export {Help}

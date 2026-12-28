@@ -1,0 +1,91 @@
+import {FilePort} from "./port.pg";
+import {ByteText} from "packages/binary";
+
+component FileStream {
+    @instance state {
+        id:int=0; pos:long=0; capacity:int=0;
+        readable:bool=false; writable:bool=false;
+        frame:int[]=[]; meta:int[]=[0,0,0,0];
+        next:int=0; end:int=0; pending:int=0;
+    }
+    constructor(path:string,mode:string,capacity:int){
+        if(capacity<=0 || capacity>1048576){throw "Invalid buffer size";}
+        this.capacity=capacity;this.frame.resize(4+capacity,0);
+        this.id=FilePort.open(path,mode);
+        if(this.id<=0){throw FilePort.error();}
+        this.readable=mode=="r" || mode.includes("+");
+        this.writable=mode!="r";
+    }
+    private function check():void {if(this.id<=0){throw "Stream closed";}}
+    function tell():long {this.check();return this.pos;}
+    function flush():void {
+        this.check();
+        while(this.pending>0){
+            let n=FilePort.transfer(this.frame,3,this.id,this.pos-this.pending,this.pending);
+            if(n==0){throw "File write made no progress";}
+            this.pending-=n;
+            for(i in 0..this.pending){this.frame[4+i]=this.frame[4+n+i];}
+        }
+    }
+    function size():long {this.flush();return FilePort.size(this.id,this.meta);}
+    function eof():bool {return this.tell()>=this.size();}
+    function seek(offset:long):void {
+        if(offset<0 || offset>9007199254740991){throw "Invalid file offset";}
+        this.flush();this.end=0;this.next=0;this.pos=offset;
+    }
+    function write(bytes:int[]):void {
+        this.check();
+        if(!this.writable){throw "Stream not writable";}
+        if(this.pos>9007199254740991-bytes.length){throw "Invalid file offset";}
+        ByteText.check(bytes);
+        this.end=0;this.next=0;
+        if(this.frame.length!=this.capacity+4){this.frame.resize(this.capacity+4,0);}
+        for(n of bytes){
+            this.frame[4+this.pending]=n;
+            this.pending++;this.pos++;
+            if(this.pending==this.capacity){this.flush();}
+        }
+    }
+    private function refill():bool {
+        this.next=0;
+        this.end=FilePort.transfer(this.frame,2,this.id,this.pos,this.capacity);
+        return this.end>0;
+    }
+    // readInto reuses both the caller's array and the host transfer frame.
+    // Only the first returned-count elements change, including at short EOF.
+    function readInto(dst:int[]):int {
+        this.check();
+        if(!this.readable){throw "Stream not readable";}
+        if(dst.length>1048576){throw "Invalid read size";}
+        this.flush();
+        let count=0;
+        while(count<dst.length){
+            if(this.next==this.end && !this.refill()){break;}
+            dst[count]=this.frame[4+this.next];
+            this.next++;count++;this.pos++;
+        }
+        return count;
+    }
+    function read(count:int):int[] {
+        if(count<0 || count>1048576){throw "Invalid read size";}
+        let out=arrayFill(count,0);
+        let actual=this.readInto(out);
+        if(actual<count){out.resize(actual,0);}
+        return out;
+    }
+    function close():void {
+        if(this.id<=0){return;}
+        try{this.flush();}
+        finally{
+            let id=this.id;this.id=0;
+            if(FilePort.close(id)<0){throw FilePort.error();}
+        }
+    }
+}
+
+component Streams {
+    function open(path:string,mode:string="r",capacity:int=8192):FileStream {
+        return FileStream(path,mode,capacity);
+    }
+}
+export {Streams,FileStream}

@@ -1,0 +1,74 @@
+import {Token,Lex} from "./lex.pg";
+import {Value,Read} from "./state.pg";
+import {Types} from "./types.pg";
+
+component Ops {
+    function rank(k:string):int {
+        if(["=","+=","-=","*=","/=","%="].includes(k)){return 1;}
+        if(k=="?"){return 2;}
+        if(k=="||"){return 3;}
+        if(k=="&&"){return 4;}
+        if(k=="|"){return 5;}
+        if(k=="^"){return 6;}
+        if(k=="&"){return 7;}
+        if(k=="==" || k=="!="){return 8;}
+        return this.arithmetic(k);
+    }
+    function arithmetic(k:string):int {
+        if(["<","<=",">",">="].includes(k)){return 9;}
+        if(k=="<<" || k==">>"){return 10;}
+        if(k=="+" || k=="-"){return 11;}
+        if(k=="*" || k=="/" || k=="%"){return 12;}
+        return 0;
+    }
+    function numeric(t:Token,a:string):void {
+        if(!Types.primitive(a) || Types.base(a)=="bool"){Lex.fail(t,"Expected numeric operands, got "+a);}
+    }
+    function binary(t:Token,a:string,b:string):string {
+        this.numeric(t,a);this.numeric(t,b);
+        if(a==b){return a;}
+        if(Types.scalar(a) && a==Types.base(b)){return b;}
+        if(Types.scalar(b) && b==Types.base(a)){return a;}
+        return this.product(t,a,b);
+    }
+    function product(t:Token,a:string,b:string):string {
+        if(t.key.startsWith("*")){
+            if(Types.matrix(a) && b=="vec"+Types.dimensions(a)){return b;}
+            if(Types.matrix(b) && a=="vec"+Types.dimensions(b)){return a;}
+        }
+        Lex.fail(t,"Incompatible operands "+a+" "+t.key+" "+b);
+        return "";
+    }
+    function assign(t:Token,a:Value,b:string):string {
+        if(!a.write){Lex.fail(t,"Cannot assign to a read-only value");}
+        let k=t.key=="="?b:this.binary(t,a.kind,b);
+        Types.require(t,a.kind,k);
+        return a.kind;
+    }
+    function apply(t:Token,r:int,a:Value,b:string):string {
+        if(r==1){return this.assign(t,a,b);}
+        if(r==3 || r==4){Types.require(t,"bool",a.kind);Types.require(t,"bool",b);return "bool";}
+        if(r==8 || r==9){
+            Types.require(t,a.kind,b);
+            if(r==9 && a.kind!="int" && a.kind!="f32"){Lex.fail(t,"Expected a scalar comparison");}
+            return "bool";
+        }
+        return this.math(t,r,a.kind,b);
+    }
+    function math(t:Token,r:int,a:string,b:string):string {
+        if(r<8 || r==10 || t.key=="%"){
+            Types.require(t,"int",Types.base(a));
+            Types.require(t,"int",Types.base(b));
+        }
+        return this.binary(t,a,b);
+    }
+    function unary(t:Token,v:Value):Value {
+        if(t.key=="!"){Types.require(t,"bool",v.kind);}
+        else{this.numeric(t,v.kind);}
+        if(t.key=="++" || t.key=="--"){
+            if(!v.write){Lex.fail(t,"Cannot modify a read-only value");}
+        }
+        return Read.value(v.kind);
+    }
+}
+export {Ops}

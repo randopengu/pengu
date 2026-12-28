@@ -1,0 +1,112 @@
+import {ByteText} from "packages/binary";
+import {PackValue,PackDocument,PackTypes} from "./types.pg";
+
+struct PackCursor {bytes:int[], pos:int}
+struct ReadFrame {node:PackValue, pending:int}
+
+component PackReader {
+    private function byte(c:PackCursor):int {
+        if(c.pos>=c.bytes.length){throw "MessagePack truncated at "+c.pos;}
+        let n=c.bytes[c.pos];c.pos++;return n;
+    }
+    private function read(c:PackCursor,width:int,signed:bool):long {
+        let n:long=this.byte(c);
+        if(signed && n>=128){n-=256;}
+        for(i in 1..width){n=n*256+this.byte(c);}
+        return n;
+    }
+    private function length(c:PackCursor,width:int):int {
+        let size=this.read(c,width,false);
+        if(size>c.bytes.length-c.pos){throw "MessagePack truncated payload";}
+        return bridgeNarrow(size);
+    }
+    private function payload(c:PackCursor,n:int):int[] {
+        if(n>c.bytes.length-c.pos){throw "MessagePack truncated payload";}
+        let start=c.pos;c.pos+=n;
+        return c.bytes.slice(start,c.pos);
+    }
+
+    private function group(c:PackCursor,node:PackValue,map:bool,n:int):int {
+        node.kind=map?"map":"array";
+        let stride=map?2:1;
+        if(n>(c.bytes.length-c.pos)/stride){throw "MessagePack truncated container";}
+        return n*stride;
+    }
+    private function number(c:PackCursor,node:PackValue,tag:int):void {
+        if(tag==202){
+            node.kind="float32";node.real=bridgeF32Bits(bridgeNarrow(this.read(c,4,false)));
+        }else if(tag==203){
+            let hi=bridgeNarrow(this.read(c,4,false));
+            let lo=bridgeNarrow(this.read(c,4,false));
+            node.kind="float64";node.real=bridgeF64Bits(hi,lo);
+        }else{
+            let width=1<<(tag&3);
+            node.integer=this.read(c,width,tag>=208);
+            if(tag==207 && node.integer<0){node.kind="uint64";}
+        }
+    }
+    private function variable(c:PackCursor,node:PackValue,tag:int):void {
+        if(tag>=217 && tag<=219){
+            let n=this.length(c,1<<(tag-217));
+            node.kind="string";node.text=ByteText.decode(this.payload(c,n));
+        }else if(tag>=196 && tag<=198){
+            let n=this.length(c,1<<(tag-196));
+            node.kind="binary";node.bytes=this.payload(c,n);
+        }else{
+            let n=0;
+            if(tag>=212 && tag<=216){n=1<<(tag-212);}
+            else{n=this.length(c,1<<(tag-199));}
+            node.kind="ext";node.integer=this.read(c,1,true);node.bytes=this.payload(c,n);
+        }
+    }
+
+    private function typed(c:PackCursor,node:PackValue,tag:int):int {
+        if(tag==192){node.kind="nil";}
+        else if(tag==193){throw "MessagePack reserved tag 0xc1";}
+        else if(tag==194 || tag==195){node.kind=tag==195?"true":"false";}
+        else if(tag>=220){
+            let size=this.length(c,(tag&1)==0?2:4);
+            return this.group(c,node,tag>=222,size);
+        }
+        else if(tag>=202 && tag<=211){this.number(c,node,tag);}
+        else{this.variable(c,node,tag);}
+        return 0;
+    }
+    private function readNode(c:PackCursor,node:PackValue):int {
+        let tag=this.byte(c);
+        if(tag<128){node.integer=tag;}
+        else if(tag<160){return this.group(c,node,tag<144,tag&15);}
+        else if(tag<192){node.kind="string";node.text=ByteText.decode(this.payload(c,tag&31));}
+        else if(tag>=224){node.integer=tag-256;}
+        else{return this.typed(c,node,tag);}
+        return 0;
+    }
+    // Publish a node only after all children, including both halves of every map pair.
+    private function finish(nodes:PackValue[],parents:ReadFrame[],leaf:PackValue):void {
+        nodes.push(leaf);
+        while(parents.length>0){
+            let frame=parents[parents.length-1];
+            frame.node.children.push(nodes.length-1);
+            frame.pending--;
+            if(frame.pending>0){break;}
+            parents.pop();nodes.push(frame.node);
+        }
+    }
+    function decode(bytes:int[]):PackDocument {
+        ByteText.check(bytes);
+        let c:PackCursor={bytes:bytes,pos:0};
+        let nodes:PackValue[]=[];
+        let parents:ReadFrame[]=[];
+        while(nodes.length==0 || parents.length>0){
+            let node=PackTypes.value("int");
+            let count=this.readNode(c,node);
+            if(count>0){
+                if(parents.length==64){throw "MessagePack depth exceeds 64";}
+                parents.push({node:node,pending:count});
+            }else{this.finish(nodes,parents,node);}
+        }
+        if(c.pos!=bytes.length){throw "MessagePack trailing bytes";}
+        return {root:nodes.length-1,nodes:nodes};
+    }
+}
+export {PackReader}

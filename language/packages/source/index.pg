@@ -1,0 +1,77 @@
+// UTF-16 source locations match the compiler and browser diagnostics.
+struct Source {name:string,data:string,at:int}
+component Scan {
+    function open(name:string,data:string):Source {return {name:name,data:data,at:0};}
+    function peek(s:Source,ahead:int=0):int {
+        let i=s.at+ahead;
+        return i<s.data.length?s.data[i]:-1;
+    }
+    function fail(s:Source,why:string):void {
+        let line=1;let start=0;
+        for(i in 0..s.at){
+            if(s.data[i]==10){line++;start=i+1;}
+        }
+        throw s.name+":"+line+":"+(s.at-start+1)+": "+why;
+    }
+    function advance(s:Source):int {
+        let c=this.peek(s);
+        if(c<0){this.fail(s,"Unexpected end of input");}
+        s.at++;
+        return c;
+    }
+    function match(s:Source,c:int):bool {
+        if(this.peek(s)!=c){return false;}
+        s.at++;return true;
+    }
+    function want(s:Source,c:int):void {
+        if(!this.match(s,c)){this.fail(s,"Expected '"+StringUtils.fromUnits([c])+"'");}
+    }
+    function starts(s:Source,text:string):bool {
+        if(s.at+text.length>s.data.length){return false;}
+        for(i in 0..text.length){if(s.data[s.at+i]!=text[i]){return false;}}
+        return true;
+    }
+    function since(s:Source,at:int):string {return StringUtils.substring(s.data,at,s.at);}
+    function space(s:Source):string {
+        let start=s.at;
+        while(s.at<s.data.length && s.data[s.at]<=32){s.at++;}
+        return this.since(s,start);
+    }
+    function id(c:int):bool {return c==95 || (c>=65 && c<=90) || (c>=97 && c<=122);}
+    function digit(c:int):bool {return c>=48 && c<=57;}
+    function name(s:Source,dashes:bool=false):string {
+        let start=s.at;let c=this.peek(s);
+        if(!this.id(c) && !(dashes && c==45)){this.fail(s,"Expected a name");}
+        while(this.id(c) || this.digit(c) || (dashes && c==45)){s.at++;c=this.peek(s);}
+        return this.since(s,start);
+    }
+    function through(s:Source,last:string):void {
+        while(!this.starts(s,last)){
+            if(this.peek(s)<0){this.fail(s,"Missing '"+last+"'");}
+            s.at++;
+        }
+        s.at+=last.length;
+    }
+    function quote(s:Source,escapes:bool=true):string {
+        let start=s.at;let q=this.advance(s);
+        if(q!=34 && q!=39){this.fail(s,"Expected quoted text");}
+        while(this.peek(s)!=q){
+            if(this.advance(s)==92 && escapes){this.advance(s);}
+        }
+        s.at++;
+        return this.since(s,start);
+    }
+    function line(s:Source):void {
+        this.match(s,13);this.match(s,10);
+    }
+    function end(s:Source):void {
+        this.space(s);
+        if(this.peek(s)!=-1){this.fail(s,"Unexpected trailing input");}
+    }
+    function trimRight(t:string):string {
+        let n=t.length;
+        while(n>0 && t[n-1]<=32){n--;}
+        return StringUtils.substring(t,0,n);
+    }
+}
+export {Source,Scan}

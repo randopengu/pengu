@@ -1,0 +1,56 @@
+import {Fs,Json,System,Path} from "packages/node";
+import {Sources} from "./files.pg";
+import {Config} from "./config.pg";
+import {Oracle} from "./oracle.pg";
+
+struct Search {
+    files:int,entry:string,cfg:Config,args:int,before:int,root:string,image:string,
+    deadline:long,budget:int,attempts:int,limited:bool,seen:int,wanted:int,generation:int
+}
+
+component Trials {
+    function start(files:int,entry:string,cfg:Config,args:int,dir:string,img:string,
+                   budget:int,seconds:int,wanted:int):Search {
+        System.require(wanted!=0,"no matching failure in the supplied example");
+        let time:long=seconds;
+        let root=Path.real(dir)+"/src";
+        let s:Search={files:files,entry:entry,cfg:cfg,args:args,before:Sources.measure(files,args),root:root,image:img,
+            deadline:System.now()+time*1000000000,budget:budget,attempts:0,limited:false,
+            seen:Json.object(),wanted:wanted,generation:0};
+        Sources.write(files,root);
+        this.confirm(s,"original failure did not repeat in the isolated source copy");
+        return s;
+    }
+    function confirm(s:Search,error:string):void {
+        let observed=Oracle.observe(s.root+"/"+s.entry,s.root,s.cfg,s.args);
+        System.require(Oracle.same(s.wanted,observed),error);
+    }
+    function begin(s:Search,token:string):bool {
+        if(Json.get(s.seen,token)!=0){return false;}
+        if(s.attempts>=s.budget || System.now()>=s.deadline){s.limited=true;return false;}
+        s.attempts++;
+        Json.setInt(s.seen,token,1);
+        return true;
+    }
+    function input(s:Search,args:int):bool {
+        if(!this.begin(s,"args:"+Sources.digest(Json.dump(args)))){return false;}
+        let observed=Oracle.observe(s.image,s.root,s.cfg,args);
+        if(!Oracle.same(s.wanted,observed)){return false;}
+        s.args=args;return true;
+    }
+    function source(s:Search,name:string,text:string):bool {
+        if(!this.begin(s,name+":"+Sources.digest(text))){return false;}
+        let path=s.root+"/"+name;
+        Fs.write(path,text);
+        let observed=Oracle.observe(s.root+"/"+s.entry,s.root,s.cfg,s.args);
+        if(Oracle.same(s.wanted,observed)){
+            Json.set(s.files,name,text);return true;
+        }
+        Fs.write(path,Json.str(s.files,name));return false;
+    }
+    function finish(s:Search):void {
+        if(s.cfg.mode!="compile"){s.files=Sources.load(s.root+"/"+s.entry,s.root,false);}
+        for(i in 0..2){this.confirm(s,"unstable failure after reduction");}
+    }
+}
+export {Search,Trials}

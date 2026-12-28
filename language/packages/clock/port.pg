@@ -1,0 +1,9 @@
+component ClockPort {
+    state {words:int[]=[0,0];}
+    host(501) function sample(out:int[]):int;
+    function nanos():long {
+        if(this.sample(this.words)!=0){throw "Cannot read monotonic clock";}
+        return bridgeI64Bits(this.words[1],this.words[0]);
+    }
+}
+export {ClockPort}

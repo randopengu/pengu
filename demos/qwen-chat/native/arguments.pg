@@ -1,0 +1,85 @@
+struct Options {
+    file:string,workers:int,context:int,limit:int,mode:int,
+    interactive:bool,json:bool,stats:bool,message:int[],dump:string,help:bool,query:string[],ids:string
+}
+
+// The native and Node front ends share flag parsing and validation.
+component Arguments {
+    function number(text:string,limit:int):int {
+        let n=0;
+        for(c of text){
+            if(c<48 || c>57 || n>limit){throw "value must be in 1.."+limit;}
+            n=n*10+c-48;
+        }
+        if(n<1 || n>limit){throw "value must be in 1.."+limit;}
+        return n;
+    }
+    function assignment(o:Options,arg:string):bool {
+        let p=StringUtils.indexOf(arg,"=");
+        if(arg.startsWith("-n") && arg.length>2 && p<0){
+            this.setting(o,"-n",StringUtils.substring(arg,2,arg.length));return true;
+        }
+        if(p<1){return false;}
+        let flag=StringUtils.substring(arg,0,p);
+        if(this.flag(o,flag)){return false;}
+        this.setting(o,flag,StringUtils.substring(arg,p+1,arg.length));return true;
+    }
+    function option(o:Options,a:string):bool {
+        if(a=="--json"){o.json=true;return true;}
+        if(a=="--stats"){o.stats=true;return true;}
+        if(a=="--raw" && o.mode==0){o.mode=1;return true;}
+        if(a=="--console" && o.mode==0){o.mode=2;return true;}
+        return this.flag(o,a);
+    }
+    function flag(o:Options,a:string):bool {
+        if(a=="--workers" || a=="--context"){return false;}
+        if(a=="-n" || a=="--tokens"){return false;}
+        if(a=="--dump-logits" || (a=="--ids" && o.mode==0)){return false;}
+        throw "unknown or conflicting option "+a;
+    }
+    function setting(o:Options,a:string,s:string):void {
+        if(a=="--workers"){o.workers=this.number(s,64);}
+        else if(a=="--context"){o.context=this.number(s,1024);}
+        else if(a=="--dump-logits"){o.dump=s;}
+        else if(a=="--ids"){o.ids=s;o.mode=3;}
+        else{o.limit=this.number(s,1024);}
+    }
+    function value(args:string[],i:int,flag:string):string {
+        if(i==args.length || args[i]==""){throw "missing value for "+flag;}
+        return args[i];
+    }
+    function scan(o:Options,args:string[]):string[] {
+        let words:string[]=[];
+        let positional=false;
+        for(let i=0;i<args.length;i++){
+            let a=args[i];
+            if(positional || !a.startsWith("-")){words.push(a);continue;}
+            if(a=="--"){positional=true;continue;}
+            if(a=="--help" || a=="-h"){o.help=true;break;}
+            if(this.assignment(o,a) || this.option(o,a)){continue;}
+            i++;
+            this.setting(o,a,this.value(args,i,a));
+        }
+        return words;
+    }
+    function workers(cores:int):int {
+        let n=cores/2;
+        if(n<1){return 1;}
+        return n>16?16:n;
+    }
+    function parse(args:string[],cores:int,tty:bool):Options {
+        let n=this.workers(cores);
+        let o:Options={file:"",workers:n,context:1024,limit:64,mode:0,interactive:false,
+            json:false,stats:false,message:[],dump:"",help:false,query:[],ids:""};
+        let words=this.scan(o,args);
+        if(o.help){return o;}
+        if(words.length==0){throw "supply a model file (see --help)";}
+        o.file=words[0];words=words.slice(1);
+        o.interactive=words.length==0 && tty && !o.json && o.mode!=3;
+        if((o.dump!="")!=(o.mode==3)){throw "use --ids with --dump-logits";}
+        if(o.mode==3 && words.length>0){throw "invalid --ids input";}
+        o.query=words;
+        return o;
+    }
+}
+export {Arguments,Options}

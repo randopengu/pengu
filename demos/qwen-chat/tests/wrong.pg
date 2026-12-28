@@ -1,0 +1,10 @@
+component Simd {
+    host function dotI8F32x32(bytes:int,offset:int,x:int[],at:int):decimal;
+}
+component Bad {
+    function test():decimal {
+        let x:int[]=arrayFill(32,0);
+        return Simd.dotI8F32x32(0,0,x,0);
+    }
+}
+export {Bad}

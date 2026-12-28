@@ -1,0 +1,134 @@
+import {Arena,Allocator,Memory} from "../../native/sys/memory.pg";
+import {Utf,Bytes} from "../../native/sys/utf8.pg";
+import {Thread} from "../../native/sys/thread.pg";
+import {Wamr} from "./api.pg";
+import {Engine} from "./engine.pg";
+import {Call} from "./call.pg";
+import {Session,Program} from "./session.pg";
+
+struct Job {
+    program:Program,name:string,kernel:long,inputs:int[],outputs:int[],
+    first:int,end:int,fuel:int,handle:long,observed:long,error:long,task:int
+}
+component Pointer {
+    host function address(job:Job):long;
+    host function get(p:long):Job;
+}
+component Address {host function runJob():long;}
+component System {host function pthread_self():long;}
+
+component Workers {
+    function job(p:Program,name:string,kernel:long,inputs:int[],outputs:int[],first:int,end:int,fuel:int):Job {
+        let job:Job={program:p,name:name,kernel:kernel,inputs:inputs,outputs:outputs,first:first,end:end,
+            fuel:fuel,handle:0,observed:0,error:Arena.alloc(1024),task:0};
+        return job;
+    }
+    function start(job:Job):void {
+        Memory.put8(job.error,0);job.observed=0;
+        job.handle=Thread.start(Address.runJob(),Pointer.address(job));
+        if(job.handle==0){throw "start Pengu worker failed";}
+    }
+    function finish(job:Job):string {
+        if(Thread.join(job.handle)!=0){throw "join Pengu worker failed";}
+        job.handle=0;
+        if(job.observed==0 || job.observed==System.pthread_self()){throw "invalid worker execution thread";}
+        return Utf.stringOf(job.error);
+    }
+    function failure(j:Job,e:string):void {
+        let p=Utf.cstr(StringUtils.substring(e,0,300));
+        Allocator.memcpy(j.error,p,Bytes.strlen(p)+1);
+    }
+    function isolated(job:Job,index:int):int {
+        // A new instance per input is mandatory for a general export.
+        // extra stays zero, so guest calls cannot recursively dispatch.
+        let s=Session.open(job.program,job.fuel);
+        try{
+            Session.initialize(s);
+            let f=Call.require(s.machine,job.name,1,1,"invalid parallel export ");
+            return Call.word(s.machine,f,"parallel export "+job.name,1,job.inputs[index],1);
+        }finally{Engine.close(s.machine);}
+    }
+    function full(job:Job):void {
+        for(i in job.first..job.end){
+            let mark=Arena.mark();
+            try{job.outputs[i]=this.isolated(job,i);}
+            catch(e){throw "parallel input "+i+": "+e;}
+            Arena.release(mark);
+        }
+    }
+    function pure(job:Job):void {
+        let m=Engine.open(job.kernel,job.fuel);
+        try{
+            let fn=Call.require(m,"mapper",1,1,"invalid kernel ");
+            let name=(job.task>0?"native async task ":"parallel mapper ")+job.name;
+            for(i in job.first..job.end){
+                let mark=Arena.mark();
+                Wamr.wasm_runtime_set_instruction_count_limit(m.env,job.fuel);
+                try{job.outputs[i]=Call.word(m,fn,name,1,job.inputs[i],1);}
+                catch(e){throw job.task!=0?e:"parallel input "+i+": "+e;}
+                Arena.release(mark);
+            }
+        }finally{Engine.close(m);}
+    }
+    function run(job:Job):void {
+        job.observed=System.pthread_self();
+        if((Wamr.wasm_runtime_init_thread_env()&1)==0){throw "could not initialize Wasm worker";}
+        try{
+            if(job.kernel==0){this.full(job);}else{this.pure(job);}
+        }finally{Wamr.wasm_runtime_destroy_thread_env();}
+    }
+    function validate(count:int,workers:int):void {
+        if(workers<2 || workers>16){throw "parallel worker count must be between 2 and 16";}
+        if(count<1 || count>4096){throw "parallel batch must contain 1 to 4096 inputs";}
+    }
+    function ranges(p:Program,name:string,kernel:long,inputs:int[],workers:int,fuel:int):Job[] {
+        let jobs:Job[]=[];
+        let n=inputs.length;let active=workers<n?workers:n;
+        let results:int[]=arrayFill(n,0);
+        for(i in 0..active){
+            jobs.push(this.job(p,name,kernel,inputs,results,i*n/active,(i+1)*n/active,fuel));
+        }
+        return jobs;
+    }
+    function distinct(jobs:Job[]):void {
+        for(i in 0..jobs.length){
+            for(j in 0..i){
+                if(jobs[i].observed==jobs[j].observed){throw "worker pool reused an active thread";}
+            }
+        }
+    }
+    function dispatch(jobs:Job[]):int[] {
+        let failure="";
+        try{for(job of jobs){this.start(job);}}catch(e){failure=e;}
+        // Always join all started workers before releasing shared storage.
+        for(job of jobs){
+            if(job.handle==0){continue;}
+            let error=this.finish(job);
+            if(failure.length==0){failure=error;}
+        }
+        if(failure.length!=0){throw failure;}
+        this.distinct(jobs);
+        return jobs[0].outputs;
+    }
+    function invoke(p:Program,name:string,inputs:int[],workers:int,fuel:int):int[] {
+        this.validate(inputs.length,workers);
+        if(fuel<inputs.length){throw "parallel batch fuel budget is too small";}
+        if(p.meta.ui){throw "parallel invocation does not support UI modules";}
+        let m=Engine.open(p.module,fuel);
+        try{
+            let fn=Call.lookup(m,name);
+            if(fn==0){throw "missing parallel function export "+name;}
+            if(!Call.typed(m,fn,1,1)){throw "parallel export must have signature (i32) -> i32";}
+        }finally{Engine.close(m);}
+        return this.dispatch(this.ranges(p,name,0,inputs,workers,fuel/inputs.length));
+    }
+}
+component Export {
+    function runJob(p:long):long {
+        let job=Pointer.get(p);
+        try{Workers.run(job);}catch(e){Workers.failure(job,e);}
+        finally{Arena.release(0);}
+        return 0;
+    }
+}
+export {Workers,Job}

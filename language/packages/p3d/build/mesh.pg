@@ -1,0 +1,68 @@
+import {Vec,v,unit,cross,diff,norm} from "../math/vector3.pg";
+
+// Caller-defined header followed by mesh spans and 12 float32 values per vertex.
+// Emit one contiguous mesh at a time, in any order. An empty span draws nothing.
+component Geometry {
+    state {
+        buffer:int[]=[];
+        emitters:decimal[]=[];
+        slot:int= -1;
+        header:int=0;
+        limit:int=0;
+        base:int=0;
+        used:bool[]=[];
+    }
+    function begin(slots:int,prefix:int=0,reserve:int=4096):void {
+        if(slots<=0 || prefix<0 || reserve<0){throw "Invalid geometry capacity";}
+        this.header=prefix;
+        this.limit=slots;
+        this.slot= -1;
+        this.base=prefix+slots*2;
+        this.buffer=arrayFill(this.base+reserve,0);
+        this.buffer.resize(this.base,0);
+        this.emitters=[];
+        this.used=arrayFill(slots,false);
+    }
+    function data():int[] {return this.buffer;}
+    function lights():decimal[] {return this.emitters;}
+    function count():int {return (this.buffer.length-this.base)/12;}
+    function use(index:int):void {
+        if(index<0 || index>=this.limit){throw "Geometry index out of bounds";}
+        if(this.used[index]){throw "Duplicate mesh";}
+        this.used[index]=true;
+        this.slot=this.header+index*2;
+        this.buffer[this.slot]=this.count();
+    }
+    function light(p:Vec,rgb:Vec,r:decimal):void {
+        this.emitters.push(p.x);this.emitters.push(p.y);this.emitters.push(p.z);
+        this.emitters.push(rgb.x);this.emitters.push(rgb.y);this.emitters.push(rgb.z);
+        this.emitters.push(r);
+    }
+    function vertex(p:Vec,n:Vec,s:decimal,t:decimal,mat:decimal,color:Vec):void {
+        if(this.slot<0){throw "Select a mesh before writing vertices";}
+        this.buffer[this.slot+1]=this.buffer[this.slot+1]+1;
+        let out=this.buffer;
+        out.push(bridgeF32ToBits(p.x));out.push(bridgeF32ToBits(p.y));out.push(bridgeF32ToBits(p.z));
+        out.push(bridgeF32ToBits(n.x));out.push(bridgeF32ToBits(n.y));out.push(bridgeF32ToBits(n.z));
+        out.push(bridgeF32ToBits(s));out.push(bridgeF32ToBits(t));out.push(bridgeF32ToBits(mat));
+        out.push(bridgeF32ToBits(color.x));out.push(bridgeF32ToBits(color.y));out.push(bridgeF32ToBits(color.z));
+    }
+    function face(a:Vec,b:Vec,c:Vec,mat:int,tint:Vec,scale:decimal,n:Vec):void {
+        this.vertex(a,n,a.x/scale,(a.y+a.z)/scale,mat,tint);
+        this.vertex(b,n,b.x/scale,(b.y+b.z)/scale,mat,tint);
+        this.vertex(c,n,c.x/scale,(c.y+c.z)/scale,mat,tint);
+    }
+    function tri(a:Vec,b:Vec,c:Vec,mat:int,tint:Vec,scale:decimal=200):void {
+        this.face(a,b,c,mat,tint,scale,unit(cross(diff(b,a),diff(c,a))));
+    }
+    function uvQuad(a:Vec,b:Vec,c:Vec,d:Vec,m:int,tint:Vec,n:Vec,l:decimal,t:decimal,r:decimal,h:decimal):void {
+        this.vertex(a,n,l,t,m,tint);this.vertex(b,n,r,t,m,tint);this.vertex(c,n,r,h,m,tint);
+        this.vertex(a,n,l,t,m,tint);this.vertex(c,n,r,h,m,tint);this.vertex(d,n,l,h,m,tint);
+    }
+    function quad(a:Vec,b:Vec,c:Vec,d:Vec,m:int,scale:decimal,tint:Vec):void {
+        let u=diff(b,a);
+        let w=diff(d,a);
+        this.uvQuad(a,b,c,d,m,tint,unit(cross(u,w)),0,0,norm(u)/scale,norm(w)/scale);
+    }
+}
+export {Geometry}

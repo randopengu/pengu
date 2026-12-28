@@ -1,0 +1,40 @@
+shader library Tree {
+// Stackless depth-first traversal of a BoxTree. Bounds are in world units.
+// The entire tree occupies at most four rows of one 256x256 RGBA8 layer.
+struct P3Hit {distanceToHit:f32; material:f32; normal:vec3;}
+function p3Inverse(direction:vec3):vec3 {
+    let safe:vec3=mix(vec3(-1.),vec3(1.),greaterThanEqual(direction,vec3(0.)));
+    return safe/max(abs(direction),vec3(.000001));
+}
+function p3Box(origin:vec3,invD:vec3,lo:vec3,hi:vec3,mat:f32,inout hit:P3Hit):bool {
+    let t0:vec3=(lo-origin)*invD;
+    let t1:vec3=(hi-origin)*invD;
+    let a:vec3=min(t0,t1), b:vec3=max(t0,t1);
+    let front:f32=max(max(a.x,a.y),a.z);
+    let back:f32=min(min(b.x,b.y),b.z);
+    if(back<max(front,.002) || front>=hit.distanceToHit)return false;
+    if(mat>=0. && front>.001){
+        hit.distanceToHit=front;
+        hit.material=mat;
+        let face:vec3=front==a.x?vec3(1.,0.,0.):(front==a.y?vec3(0.,1.,0.):vec3(0.,0.,1.));
+        hit.normal=-sign(invD)*face;
+    }
+    return true;
+}
+function p3Read(table:highp textureArray,p:ivec3):vec4{
+    return floor(texelFetch(table,p,0)*255.+.5);
+}
+function p3Trace(table:highp textureArray,layer:int,origin:vec3,invD:vec3,inout hit:P3Hit):void {
+    let idx:int=0;
+    for(let guard:int=0;guard<255;guard++){
+        if(idx>=255)break;
+        let p:ivec3=ivec3((idx&63)*4,idx>>6,layer);
+        let a:vec4=p3Read(table,p);
+        let b:vec4=p3Read(table,p+ivec3(1,0,0));
+        let lo:vec3=a.xyz+256.*b.xyz-4096.;
+        let hi:vec3=p3Read(table,p+ivec3(2,0,0)).xyz+256.*p3Read(table,p+ivec3(3,0,0)).xyz-4096.;
+        let overlap:bool=p3Box(origin,invD,lo,hi,a.w-1.,hit);
+        idx=(overlap && a.w<.5)?idx+1:int(b.w);
+    }
+}
+}

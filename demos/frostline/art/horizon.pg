@@ -1,0 +1,51 @@
+import {MathLib} from "packages/node";
+import {Vec,v} from "packages/p3d/math/vector3.pg";
+import {Geometry} from "packages/p3d/build/mesh.pg";
+import {Geo} from "packages/p3d/build/geo.pg";
+import {Forms} from "packages/p3d/build/forms.pg";
+import {Materials} from "./material.pg";
+
+component Horizon {
+    function chimneys():void {
+        let mat=Materials.table();
+        let xList1:int[]=[-2188,2980,-3200,2740,2490,-2484];
+        let hList1:int[]=[1950,2727,2980,1790,2310,1967];
+        let zList1:int[]=[1360,2547,3620,726,-1039,6327];
+        for(let k1=0;k1<xList1.length;k1=k1+1){
+            let x=xList1[k1];
+            let h=hList1[k1];
+            let z=zList1[k1];
+            let qList2:int[]=[0,285];
+            for(let k2=0;k2<qList2.length;k2=k2+1){
+                let q=qList2[k2];
+                let top=h-q*1.84;
+                Forms.tube(v(x+q,0,z),v(x+q,top,z),99,mat.WALL,11,186,0.71);
+                for(let y=1220;y<MathLib.intPart(top);y=y+267){
+                    Forms.tube(v(x+q,y,z),v(x+q,y+58,z),102,mat.PAINT,12);
+                    Forms.tube(v(x+q,y+56,z),v(x+q,y+72,z),107,mat.GUN,12);
+                }
+                Forms.tube(v(x+q,top,z),v(x+q,top+26,z),77,mat.HOT,12);
+                Geo.rect(v(x+q,top+121,z),v(9,185,9),mat.DARK);
+                Geo.rect(v(x+q,top+214,z),v(17,15,17),mat.HOT);
+            }
+        }
+        let xList3:int[]=[-2080,2095,-2270];
+        let zList3:int[]=[2500,965,-1185];
+        for(let k3=0;k3<xList3.length;k3=k3+1){
+            let x=xList3[k3];
+            let z=zList3[k3];
+            for(let side= -1;side<=1;side=side+2){
+                Forms.beam(v(x+side*141,0,z),v(x+side*53,2020,z),44,78,mat.DARK);
+            }
+            for(let i=0;i<6;i=i+1){
+                let y=1070+i*144;
+                Forms.beam(v(x-92,y,z),v(x+92,y+143,z),22,30,mat.DARK);
+                Forms.beam(v(x+92,y,z),v(x-92,y+143,z),22,30,mat.DARK);
+            }
+            Geo.rect(v(x,2016,z),v(630,23,65),mat.PAINT);
+            Geo.rect(v(x+61,2058,z),v(14,65,14),mat.HOT);
+            Forms.cord(v(x,2016,z),v(0,1562,725),241,5,mat.GUN);
+        }
+    }
+}
+export {Horizon}

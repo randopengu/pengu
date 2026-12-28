@@ -1,0 +1,62 @@
+import {Plan,Build} from "packages/build";
+import {Fs,IO,Path,Process,System} from "packages/node";
+import {NativeBuild} from "./system.pg";
+import {MediaBuild} from "./media.pg";
+
+component Core {
+    function installNode():void {
+        let node=Process.node();
+        Fs.mkdir(".scratch",false);Fs.mkdir("logs",false);Fs.mkdir("bin",false);
+        if(!Fs.file("bin/node") || Fs.isLink("bin/node")){
+            let path=Fs.temp("bin")+"/node";
+            Fs.symlink(node,path);Fs.rename(path,"bin/node");
+        }
+    }
+    function bootstrap():void {
+        Build.pengu(["bootstrap","--jit-check","--wasm-check","--install"]);
+        Build.pengu(["check","bootstrap/check.pg"]);
+        for(mode of ["--jit","--vm"]){
+            Build.pengu(["run","bootstrap/check.pg","main",mode]);
+        }
+    }
+    function hosts(which:string):void {
+        if(which=="compiler"){NativeBuild.driver(true);return;}
+        if(which=="all"){
+            for(name of ["runner","stream","protocol"]){NativeBuild.program(name);}
+        }else{NativeBuild.program(which);}
+    }
+    function task(name:string):void {
+        IO.print("Building "+name);
+        if(name=="tools"){this.installNode();Build.task("tools/install-z3.pg",Build.none());}
+        else if(name=="driver"){NativeBuild.driver();}
+        else if(name=="wasm"){NativeBuild.wasm("");}
+        else if(name=="core"){this.bootstrap();}
+        else{NativeBuild.program(name);}
+    }
+    function build():void {
+        NativeBuild.mode();
+        let graph=Plan.create();
+        Plan.add(graph,"tools",Build.none());
+        Plan.add(graph,"driver",["tools"]);
+        let hosts=["runner","stream","protocol","wasm"];
+        for(name of hosts){Plan.add(graph,name,["driver"]);}
+        Plan.add(graph,"core",hosts);
+        for(name of Plan.order(graph,["core"])){this.task(name);}
+    }
+    function take(args:string[],fallback:string):string {
+        if(args.length==0){return fallback;}
+        return args.shift();
+    }
+    function direct(name:string,args:string[]):void {
+        let option=this.take(args,"");
+        if(name=="native" && option=="media"){
+            MediaBuild.install(this.take(args,"bin"));return;
+        }
+        if(args.length>0){Build.usage("Unexpected argument: "+args[0]);}
+        if(name=="native"){if(option==""){option="all";}this.hosts(option);}
+        else if(name=="media"){MediaBuild.install(option==""?"bin":option);}
+        else if(name=="wasm"){NativeBuild.wasm(option);}
+        else{Build.usage("Unknown target: "+name);}
+    }
+}
+export {Core}

@@ -1,0 +1,44 @@
+import {Assert,TestRunner} from "packages/test";
+import {HttpExample} from "./programs/services/http.pg";
+import {Http} from "packages/http";
+
+component HttpTests {
+    function main():void {
+        let suite=TestRunner.suite("Http");
+        TestRunner.test(suite,"example",()=>{Assert.equal(HttpExample.main(),42);});
+        TestRunner.test(suite,"timeouts, cancellation and closing the listener",()=>{
+            let web=Http();
+            try{
+                let s=web.listen();
+                let url="http://127.0.0.1:"+s.port+"/slow";
+                Assert.throws(()=>{web.accept(s,20);},"ETIMEDOUT");
+                Assert.throws(()=>{web.request("GET",url,[],[],50);},"ETIMEDOUT");
+                let id=web.start("GET",url,[],[]);
+                web.cancel(id);
+                Assert.throws(()=>{web.receive(id);},"handle");
+                web.stop(s);
+                Assert.throws(()=>{web.request("GET",url,[],[],1000);},"ECONNREFUSED");
+            }finally{web.dispose();}
+        });
+        TestRunner.test(suite,"binary response and limits",()=>{
+            let web=Http();
+            try{
+                let s=web.listen();
+                let url="http://127.0.0.1:"+s.port+"/bytes";
+                let id=web.start("GET",url,[],[]);
+                let req=web.accept(s);
+                web.respond(req,404,["X-Test","header"],[0,255]);
+                let reply=web.receive(id);
+                Assert.equal(reply.status,404);Assert.array(reply.body,[0,255]);
+                let small=web.start("GET",url,[],[],2000,1);
+                let next=web.accept(s);
+                web.respond(next,200,[],[1,2]);
+                Assert.throws(()=>{web.receive(small);},"limit");
+                Assert.throws(()=>{web.start("GET",url,["unpaired"],[]);},"alternating");
+                Assert.throws(()=>{web.start("GET","file:///x",[],[]);},"http or https");
+            }finally{web.dispose();}
+        });
+        TestRunner.finish(suite);
+    }
+}
+export {HttpTests}

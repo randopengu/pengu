@@ -1,0 +1,75 @@
+import {TomlTree,TomlDocument,TomlNode} from "./tree.pg";
+import {TomlLex} from "./lex.pg";
+import {TomlReader} from "./reader.pg";
+import {PortableJson} from "packages/json";
+
+component Toml {
+    function parse(text:string):TomlDocument {return TomlReader.parse(text);}
+    private function path(key:string):string[] {
+        let c=TomlLex.cursor(key);
+        let keys=TomlLex.path(c);
+        if(c.pos<c.source.length){throw TomlLex.error(c,"invalid key");}
+        return keys;
+    }
+    function get(doc:TomlDocument,path:string):TomlNode {
+        let id=0;
+        for(key of this.path(path)){
+            id=TomlTree.child(doc,id,key);
+            if(id<0){throw "TOML missing key "+path;}
+        }
+        return doc.nodes[id];
+    }
+    private function quote(text:string):string {
+        let out:string[]=["\""];
+        let start=0;
+        for(i in 0..text.length){
+            let n=text[i];
+            if(n<32 || n==127 || n==34 || n==92){
+                out.push(text.slice(start,i));
+                if(n==127){out.push("\\u007f");}
+                else{out.push(PortableJson.quote(text.charAt(i)).slice(1,-1));}
+                start=i+1;
+            }
+        }
+        out.push(text.slice(start));out.push("\"");return out.join("");
+    }
+    private function key(s:string):string {
+        if(s==""){return this.quote(s);}
+        for(n of s){if(!TomlLex.bare(n)){return this.quote(s);}}
+        return s;
+    }
+    private function emit(doc:TomlDocument,id:int,depth:int):string {
+        if(depth>16){throw "TOML depth exceeds 16";}
+        let node=doc.nodes[id];
+        if(node.kind=="string"){return this.quote(node.text);}
+        if(node.kind!="table" && node.kind!="array"){return node.text;}
+        let parts:string[]=[];
+        for(i in 0..node.children.length){
+            let item=this.emit(doc,node.children[i],depth+1);
+            if(node.kind=="table"){item=this.key(node.keys[i])+" = "+item;}
+            parts.push(item);
+        }
+        if(node.kind=="array"){return "["+parts.join(", ")+"]";}
+        return "{"+parts.join(", ")+"}";
+    }
+    function stringify(doc:TomlDocument):string {
+        let root=doc.nodes[0];let rows:string[]=[];
+        for(i in 0..root.keys.length){
+            rows.push(this.key(root.keys[i])+" = "+this.emit(doc,root.children[i],1)+"\n");
+        }
+        return rows.join("");
+    }
+    function set(doc:TomlDocument,path:string,fragment:string):void {
+        let keys=this.path(path);
+        let copy=this.parse(this.stringify(doc));
+        let parent=TomlTree.parent(copy,0,keys,"edit");
+        let c=TomlLex.cursor(fragment);
+        let item=TomlReader.value(c,copy,copy.nodes[parent].depth+1);
+        TomlLex.spaces(c);
+        if(c.pos<c.source.length){throw TomlLex.error(c,"trailing text");}
+        TomlTree.put(copy,parent,keys[keys.length-1],item,true);
+        doc.nodes=copy.nodes;
+    }
+    function setString(doc:TomlDocument,path:string,value:string):void {this.set(doc,path,this.quote(value));}
+}
+export {Toml,TomlDocument,TomlNode}

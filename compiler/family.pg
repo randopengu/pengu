@@ -1,0 +1,119 @@
+import {C, Context, Symbol} from "./context.pg";
+import {Symbols} from "./symbols.pg";
+import {Copies} from "./copies.pg";
+import {Unions} from "./unions.pg";
+
+struct Entry {
+    layer:int, key:int, alias:int, access:int, required:bool,
+    start:int, nameAt:int, body:int, end:int, signature:int[]
+}
+component Family {
+    function signature(c:C,start:int,end:int):int[] {
+        let types:int[]=[];
+        let i=start;
+        while(i<end && c.tok[i]!=228){
+            if(c.tok[i]==61){
+                while(i<end && c.tok[i]!=41 && c.tok[i]!=44){i=i+1;}
+            }else{
+                if(c.tok[i+1]!=58){types.push(c.tok[i]);}
+                i=i+1;
+            }
+        }
+        return types;
+    }
+    function has(c:C,item:Entry,k:int):bool {
+        let i=item.nameAt+1;
+        while(i<item.body){if(c.tok[i]==k){return true;}i=i+1;}
+        return false;
+    }
+    // Ordinary signature matching compares token kinds. It cannot establish
+    // equivalence of predicates, even when only a literal value differs.
+    function contracted(c:C,item:Entry):bool {
+        let i=item.nameAt+1;
+        while(i<item.body){
+            let k=c.tok[i];
+            if(k==228 || ((k==229 || k==230) && c.tok[i+1]==40)){return true;}
+            i=i+1;
+        }
+        return false;
+    }
+    function visibility(c:C,item:Entry,old:Entry):void {
+        if(item.access==227 || (old.access==0 && item.access!=0)){Context.fail(c,366);}
+        if(item.required && old.access!=0){Context.fail(c,366);}
+        if(this.contracted(c,item) || this.contracted(c,old)){Context.fail(c,363);}
+        if(this.has(c,item,61) || this.has(c,old,61)){Context.fail(c,363);}
+    }
+    function compatible(c:C,item:Entry,old:Entry):void {
+        if(old.layer==item.layer || old.access==227){Context.fail(c,362);}
+        if(item.key==286){return;}
+        this.visibility(c,item,old);
+        if(!Unions.same(old.signature,item.signature)){Context.fail(c,363);}
+    }
+    function register(c:C,items:Entry[],item:Entry):void {
+        if(item.required && this.has(c,item,61)){Context.fail(c,363);}
+        let i=items.length-1;
+        while(i>=0 && item.key!=0){
+            let old=items[i];
+            if(old.key==item.key && old.alias==0){
+                this.compatible(c,item,old);
+                if(!old.required && item.required){return;}
+                old.alias=Copies.fresh(c);
+                break;
+            }
+            i=i-1;
+        }
+        items.push(item);
+    }
+    function access(c:C):int {
+        if(Context.peek(c)==227 || Context.peek(c)==297){return Context.take(c);}
+        return 0;
+    }
+    function entry(c:C,items:Entry[],id:int):void {
+        let start=c.pos;
+        let access=this.access(c);
+        let required=Context.eat(c,296) || c.symbols[id].category==9;
+        let nameAt= -1;
+        let key=0;
+        if(Context.eat(c,201)){nameAt=c.pos;key=Context.name(c);}
+        else if(Context.peek(c)==286){nameAt=c.pos;key=Context.take(c);}
+        while(Context.peek(c)!=123 && Context.peek(c)!=59){Context.take(c);}
+        let body=c.pos;
+        if(!Context.eat(c,59)){Symbols.skip(c);}
+        else if(key!=0 && !required){Context.fail(c,362);}
+        let signature:int[]=[];
+        if(key!=0){signature=this.signature(c,nameAt+1,body);}
+        let e:Entry={layer:id,key:key,alias:0,access:access,required:required,
+            start:start,nameAt:nameAt,body:body,end:c.pos,signature:signature};
+        this.register(c,items,e);
+    }
+    function parent(c:C,items:Entry[],path:int[],kind:int):void {
+        let key=Context.name(c);
+        let id=Symbols.resolve(c,c.unit,key);
+        let cat=c.symbols[id].category;
+        if(cat!=kind && !(kind==1 && cat==8)){Context.fail(c,360);}
+        let save=c.pos;
+        let unit=c.unit;
+        this.gather(c,items,path,id);
+        c.pos=save;
+        c.unit=unit;
+    }
+    function gather(c:C,items:Entry[],path:int[],id:int):void {
+        if(Unions.member(path,id)>=0 || path.length>=32){Context.fail(c,361);}
+        path.push(id);
+        let s=c.symbols[id];
+        c.unit=s.unit;
+        c.pos=s.start;
+        if(Context.eat(c,249)){
+            this.parent(c,items,path,s.category==9?9:1);
+            if(s.category==9){while(Context.eat(c,44)){this.parent(c,items,path,9);}}
+        }
+        if(Context.eat(c,308)){
+            this.parent(c,items,path,9);
+            while(Context.eat(c,44)){this.parent(c,items,path,9);}
+        }
+        Context.need(c,123);
+        while(!Context.eat(c,125)){this.entry(c,items,id);}
+        path.pop();
+    }
+}
+export {Entry, Family}

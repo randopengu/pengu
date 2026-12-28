@@ -1,0 +1,21 @@
+import {SQLite} from "packages/db/sqlite";
+
+component Leaderboard {
+    function main():void {
+        SQLite.withDatabase(":memory:",(db)=>{
+            SQLite.exec(db,"CREATE TABLE score(player TEXT PRIMARY KEY, points INTEGER)");
+            SQLite.transaction(db,()=>{
+                SQLite.withStatement(db,"INSERT INTO score VALUES (?, ?)",(s)=>{
+                    SQLite.bind(s,1,"O'Neil 🐧");
+                    SQLite.bindInt(s,2,42);
+                    SQLite.step(s);
+                });
+            });
+            SQLite.withStatement(db,"SELECT player, points FROM score ORDER BY points DESC",(s)=>{
+                while(SQLite.step(s)){
+                    log(SQLite.columnText(s,0)+" scored "+SQLite.columnInt(s,1));
+                }
+            });
+        });
+    }
+}

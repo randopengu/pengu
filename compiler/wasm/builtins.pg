@@ -1,0 +1,21 @@
+import {Context} from "../context.pg";
+import {W, Bytes} from "./bytes.pg";
+
+component Builtins {
+    function primitive(w:W,id:int):void {
+        if(id==0){Bytes.get(w,0);Bytes.transfer(w,1,false,0);return;}
+        if(id==1){Bytes.get(w,0);Bytes.get(w,1);Bytes.transfer(w,1,true,0);return;}
+        if(id==2){
+            Bytes.get(w,0);Bytes.get(w,1);Bytes.get(w,2);
+            w.out.push(252);w.out.push(10);w.out.push(0);w.out.push(0);
+            return;
+        }
+        if(id==3){Bytes.arg(w,63,0);return;}
+        if(id==4){Bytes.get(w,0);Bytes.arg(w,64,0);return;}
+        if(id==5){Bytes.arg(w,35,0);return;}
+        if(id==6){w.out.push(0);return;}
+        if(id==7){Bytes.val(w,1);Bytes.arg(w,36,2);return;}
+        Context.mismatch(w.c,321,id,0);
+    }
+}
+export {Builtins}

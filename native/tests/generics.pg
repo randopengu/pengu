@@ -1,0 +1,62 @@
+import {Arena} from "../sys/memory.pg";
+import {Check} from "./check.pg";
+import {Source} from "./source.pg";
+import {Runtime} from "../vm/runtime.pg";
+
+component GenericTests {
+    function concrete():void {
+        let p=Source.compile(Source.example("generics/main.pg"));
+        Source.sequence(p,["run","wide","text","pair","fromArray"],
+            ["42","\"3000000042\"","\"North\"","3.5","\"3000000000\""],[]);
+        let hidden=0;
+        for(i in 0..p.methods.length){
+            let f=p.methods[i];if(f.visibility!=0){continue;}
+            for(j in 0..i){Check.ok(p.methods[j].name!=f.name,"duplicate specialization");}
+            hidden++;
+        }
+        Check.ok(hidden>=10,"missing generic specializations");
+    }
+    function rejections():void {
+        let bad=["component P{function f<T>(x:T):T{return x;}function run():int{return this.f<int>(\"bad\");}}",
+            "component P{function f<T>(x:T,y:T):T{return x;}function run():int{return f(1,\"bad\");}}",
+            "component P{function f<T>():T{return 1;}function run():int{return f();}}",
+            "component P{function f<T>(x:T):T{return x;}function run():int{return this.f<int,long>(1);}}",
+            "component P{function f(x:int):int{return x;}function run():int{return this.f<int>(1);}}",
+            "component P{function f<T>(x:T):T{return x+x;}function run():bool{return this.f<bool>(true);}}",
+            "component P{function f<T,T>(x:T):T{return x;}function run():int{return f(42);}}"];
+        for(text of bad){Source.reject(text);}
+    }
+    function reload():void {
+        let src="component P{function id<T>(x:T):T{return x;}function run():int{"+
+            "return this.id<int>(20)+this.id(22);}function unrelated():int{return 7;}}";
+        let p=Source.compile(src);
+        Check.number(p.methods.length,3,"duplicate id<int> specialization");
+        let changed=Source.compile(StringUtils.replace(src,"return x;","return x+x;"));
+        Source.selective(p,changed,"unrelated","42","84");
+        Source.reject(StringUtils.replace(src,"return x;","return \"bad\";"));
+    }
+    function logging():void {
+        let p=Source.compile("component P{state{n:int=0;}function id<T>(x:T):T{return x;}function loop(k:int):int{let i:int=0;"+
+            "while(i<k){log(this.id(i));this.n=this.n+1;i=i+1;}return this.n;}function current():int{"+
+            "return this.n;}}");
+        Check.boundaries(p,"loop","[4]",200,true,"current");
+        let s=Runtime.open(p,2,1,0,2);
+        try{
+            let r=Check.value(s,"loop","4","[4]");
+            Check.number(r.logs.length,4,"generic loop log count");
+            for(i in 0..4){Check.text(r.logs[i],StringUtils.intToString(i),"generic loop log");}
+            let failed=Check.call(s,"loop","[4]",bridgeNarrow(999999-r.fuel));
+            Check.number(failed.status,1,"generic log rollback");
+            Check.number(failed.logs.length,0,"discarded partial logs");
+            Check.value(s,"current","4");
+        }finally{Runtime.close(s);}
+    }
+    function run():void {
+        let mark=Arena.mark();
+        this.concrete();Arena.release(mark);
+        this.rejections();Arena.release(mark);
+        this.reload();Arena.release(mark);
+        this.logging();Arena.release(mark);
+    }
+}
+export {GenericTests}

@@ -1,0 +1,88 @@
+import {Pixels} from "../math/pixels.pg";
+
+function rgba(r:int,g:int,b:int,a:int=255):int {return r|(g<<8)|(b<<16)|(a<<24);}
+function mixColor(a:int,b:int,k:int):int {
+    let w=255-k;
+    let rb=(((a&16711935)*w+(b&16711935)*k+8388736)>>8)&16711935;
+    let g=(((a&65280)*w+(b&65280)*k+32768)>>8)&65280;
+    return rb|g;
+}
+
+component Ink {
+    state {w:int=0;h:int=0;start:int=0;data:int[]=[];decal:bool=false;}
+    function use(pixels:int[],offset:int,w:int,h:int,decal:bool=false):void {
+        this.data=pixels;this.start=offset;this.w=w;this.h=h;this.decal=decal;
+    }
+    function width():int {return this.w;}
+    function height():int {return this.h;}
+    function pixels():int[] {return this.data;}
+    function pixel(x:int,y:int,color:int):void {
+        if(x>=0 && y>=0 && x<this.w && y<this.h){this.data[this.start+y*this.w+x]=color;}
+    }
+    function paint(x:int,y:int,color:int,area:decimal):void {
+        if(x<0 || y<0 || x>=this.w || y>=this.h || area<=0){return;}
+        let i=this.start+y*this.w+x;
+        if(area>=0.999){this.data[i]=color;return;}
+        this.data[i]=this.blend(this.data[i],color,area);
+    }
+    function blend(old:int,color:int,area:decimal):int {
+        let fg=(color>>24)&255;
+        let bg=(old>>24)&255;
+        if(this.decal){
+            let alpha=Pixels.round(bg+(fg-bg)*area);
+            return mixColor(old,color,Pixels.round(255*area))|(alpha<<24);
+        }
+        let front=fg*area;
+        let total=front+bg*(1-front/255.0);
+        if(total<0.5){return 0;}
+        if(bg==0){return (color&16777215)|(Pixels.round(total)<<24);}
+        return mixColor(old,color,Pixels.round(255*front/total))|(Pixels.round(total)<<24);
+    }
+    function rect(x:int,y:int,w:int,h:int,ink:int):void {
+        for(let i=0;i<h;i=i+1){
+            for(let j=0;j<w;j=j+1){this.pixel(x+j,y+i,ink);}
+        }
+    }
+    function disc(x:int,y:int,r:int,ink:int):void {
+        for(let i= -r;i<=r;i=i+1){
+            for(let j= -r;j<=r;j=j+1){
+                let q=bridgeF64Sqrt(i*i+j*j);
+                this.paint(x+j,y+i,ink,r+0.5-q);
+            }
+        }
+    }
+    function line(x:int,y:int,r:int,t:int,ink:int,thickness:int):void {
+        let n=Pixels.ceil(Pixels.max(bridgeF64Abs(x-r),bridgeF64Abs(y-t)));
+        for(let i=0;i<=n;i=i+1){
+            let f=i/Pixels.max(1,n);
+            this.disc(Pixels.round(x+(r-x)*f),Pixels.round(y+(t-y)*f),thickness/2,ink);
+        }
+    }
+    // Expand the source mask once. A shadow may never become a new source.
+    function outline(radius:int,tint:int):void {
+        let src=this.data;
+        let mask=arrayFill(src.length,0);
+        for(let p=0;p<src.length;p=p+1){mask[p]=(src[p]>>24)&255;}
+        for(let i=0;i<src.length;i=i+1){
+            if(mask[i]<128){continue;}
+            let x=i%this.w;
+            let y=i/this.w;
+            this.expand(mask,x,y,radius,tint==0?src[i]:tint);
+        }
+    }
+    function expand(mask:int[],x:int,y:int,radius:int,tint:int):void {
+        for(let a= -radius;a<=radius;a=a+1){
+            for(let b= -radius;b<=radius;b=b+1){
+                if(a*a+b*b<=radius*radius){this.edge(mask,x+a,y+b,tint);}
+            }
+        }
+    }
+    function edge(mask:int[],x:int,y:int,tint:int):void {
+        if(x<0 || y<0 || x>=this.w || y>=this.h){return;}
+        let i=x+y*this.w;
+        if(mask[i]<64){
+            this.data[i]=tint;
+        }
+    }
+}
+export {Ink,rgba,mixColor}

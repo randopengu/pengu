@@ -1,0 +1,17 @@
+// Shared pricing policies, specialized by the native compiler.
+component Pricing {
+    function minimum<T>(a:T,b:T):T {
+        if(a<b){return a;}
+        return b;
+    }
+    function apply(rate:long,units:int,calculate:(long,int)=>long):long {
+        return calculate(rate,units);
+    }
+    function tierCost(units:int,reserve:bool):long {
+        let rates:long[]=[3000000000,4000000000];
+        let tier:int=reserve?1:0;
+        let multiply=(rate:long,n:int)=>rate*n;
+        return this.apply(rates[tier],units,multiply);
+    }
+}
+export { Pricing };

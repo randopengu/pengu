@@ -1,0 +1,218 @@
+import {Run,State} from "./state.pg";
+import {Arrays} from "./arrays.pg";
+import {Text} from "./text.pg";
+import {Ty,Initial,Func} from "../image/model.pg";
+import {JSON,Json} from "../sys/json.pg";
+import {Out,Writer} from "../sys/writer.pg";
+import {Parse} from "../sys/parse.pg";
+import {Pointer,Convert} from "../sys/memory.pg";
+
+component Wire {
+    function budget(r:Run,n:int):void {
+        if(n>r.wire){throw "wire value budget";}
+        r.wire-=n;
+    }
+    function alloc(r:Run,n:int):int {
+        let h=Arrays.newObject(r,n);
+        if(r.status!=0){throw Text.failure(r);}
+        return h;
+    }
+    function integer(j:Json):long {
+        if(j.kind==6){
+            let x=Parse.real(j.text);let i=Convert.toInt(x);
+            if(i!=x){throw "expected i32";}
+            return bridgeZeroExtend(i);
+        }
+        return bridgeZeroExtend(JSON.intValue(j));
+    }
+    function wide(j:Json):long {
+        if(j.kind==4){return Parse.integer(j.text);}
+        if(j.kind!=1){throw "long must be exact integer or decimal string";}
+        if(j.value< -9007199254740991 || j.value>9007199254740991){throw "long number must be safe; use decimal string";}
+        return j.value;
+    }
+    function decimalValue(j:Json):decimal {
+        if(j.kind==6){return Parse.real(j.text);}
+        if(j.kind==1){return Convert.fromLong(j.value);}
+        throw "expected decimal number";
+    }
+    function scalar(t:int,j:Json):long {
+        if(t==1){return this.integer(j);}
+        if(t==2){return JSON.check(j,2).value;}
+        if(t==5){return this.wide(j);}
+        if(t==6){return Pointer.number(this.decimalValue(j));}
+        if(t==8){return bridgeZeroExtend(bridgeF32ToBits(this.decimalValue(j)));}
+        if(t==7 && j.kind==0){return 0;}
+        throw "expected null";
+    }
+    function enumeration(r:Run,t:int,j:Json):long {
+        let s=JSON.check(j,4).text;
+        let names=r.p.enums[Ty.ordinal(t)].names;
+        for(i in 0..names.length){if(names[i]==s){return i;}}
+        throw "invalid enum member";
+    }
+    function record(r:Run,t:int,j:Json):long {
+        let fields=r.p.records[Ty.ordinal(t)];
+        if(j.kind!=8 || j.keys.length!=fields.types.length){throw "record field count mismatch";}
+        let h=this.alloc(r,fields.types.length);
+        for(i in 0..fields.types.length){
+            r.data[h+1+i]=this.put(r,fields.types[i],JSON.at(j,fields.names[i]));
+        }
+        return h;
+    }
+    function matches(r:Run,t:int,j:Json):bool {
+        let before=r.used;
+        try{
+            this.put(r,t,j);r.used=before;
+            return true;
+        }catch(e){
+            if(e=="wire value budget"){throw e;}
+            r.status=0;r.used=before;return false;
+        }
+    }
+    function variant(r:Run,t:int,j:Json):long {
+        let members=r.p.sums[Ty.ordinal(t)];let tag= -1;
+        for(i in 0..members.length){
+            if(this.matches(r,members[i],j)){
+                if(tag>=0){throw "ambiguous union argument";}
+                tag=i;
+            }
+        }
+        if(tag<0){throw "argument matches no union variant";}
+        let left=r.wire;r.wire=262144;
+        let h=Arrays.pack(r,tag,this.put(r,members[tag],j));
+        r.wire=left;
+        if(r.status!=0){throw Text.failure(r);}
+        return h;
+    }
+    function vector(r:Run,t:int,j:Json):long {
+        if(j.kind!=7){throw "expected array";}
+        if(j.items.length>r.wire){throw "wire value budget";}
+        let h=this.alloc(r,j.items.length);
+        for(i in 0..j.items.length){r.data[h+1+i]=this.put(r,t-1000,j.items[i]);}
+        return h;
+    }
+    function put(r:Run,t:int,j:Json):long {
+        this.budget(r,1);
+        if(Ty.vector(t)){return this.vector(r,t,j);}
+        if(Ty.record(t)){return this.record(r,t,j);}
+        if(Ty.enumeration(t)){return this.enumeration(r,t,j);}
+        if(Ty.sum(t)){return this.variant(r,t,j);}
+        if(t==4){
+            let s=JSON.check(j,4).text;
+            this.budget(r,s.length);
+            let h=Text.store(r,s);
+            if(r.status!=0){throw Text.failure(r);}
+            return h;
+        }
+        return this.scalar(t,j);
+    }
+    function fieldValue(init:Initial,name:string):Initial {
+        for(i in 0..init.fields.length){if(init.fields[i]==name){return init.items[i];}}
+        throw "missing record field";
+    }
+    function scalarInit(r:Run,t:int,v:Initial):long {
+        if(v.kind>1){throw "invalid scalar value";}
+        if(v.kind==0 && v.ty!=t){throw "initializer type mismatch";}
+        if(v.kind==1 && t!=7 && !Ty.enumeration(t)){throw "invalid initializer tag";}
+        if(t==4){
+            if(v.ty!=4){throw "invalid string initializer";}
+            this.budget(r,v.text.length);
+            return Text.store(r,v.text);
+        }
+        return this.validateBits(r,t,v.bits);
+    }
+    function validateBits(r:Run,t:int,v:long):long {
+        if(t==2 && (v& -2)!=0){throw "invalid boolean initializer";}
+        if(t==7 && v!=0){throw "invalid null initializer";}
+        if((t==1 || t==8) && v!=bridgeZeroExtend(bridgeNarrow(v))){throw "invalid scalar value";}
+        if(Ty.enumeration(t)){this.enumRange(r,t,v);}
+        return v;
+    }
+    function enumRange(r:Run,t:int,v:long):void {
+        if(v<0 || v>=r.p.enums[Ty.ordinal(t)].names.length){throw "invalid enum value";}
+    }
+    function sumInit(r:Run,t:int,v:Initial):long {
+        if(v.kind!=2 || v.items.length!=2){throw "expected tagged union wire value";}
+        let item=v.items[0];
+        if(item.kind!=1 && (item.kind!=0 || item.ty!=1)){throw "invalid union tag";}
+        let members=r.p.sums[Ty.ordinal(t)];let n=item.bits;
+        if(n<0 || n>=members.length){throw "union tag out of range";}
+        let tag=bridgeNarrow(n);
+        return Arrays.pack(r,tag,this.initial(r,members[tag],v.items[1]));
+    }
+    function aggregateInit(r:Run,t:int,v:Initial):long {
+        let n=v.items.length;let h=this.alloc(r,n);
+        if(Ty.vector(t)){
+            if(v.kind!=2){throw "expected array value";}
+            for(i in 0..n){r.data[h+1+i]=this.initial(r,t-1000,v.items[i]);}
+            return h;
+        }
+        if(!Ty.record(t) || v.kind!=3){throw "expected record value";}
+        let fields=r.p.records[Ty.ordinal(t)];
+        if(n!=fields.types.length || fields.opaque){throw "record field count mismatch";}
+        for(i in 0..n){
+            let val=this.fieldValue(v,fields.names[i]);
+            r.data[h+1+i]=this.initial(r,fields.types[i],val);
+        }
+        return h;
+    }
+    function initial(r:Run,t:int,v:Initial):long {
+        this.budget(r,1);
+        if(Ty.scalar(t) || t==4){return this.scalarInit(r,t,v);}
+        if(Ty.sum(t)){return this.sumInit(r,t,v);}
+        return this.aggregateInit(r,t,v);
+    }
+    function loadGlobals(r:Run):void {
+        r.wire=262144;
+        for(i in 0..r.p.globals.length){
+            let g=r.p.globals[i];
+            r.vars[i]=this.initial(r,g.ty,g.value);
+            if(r.status!=0){throw Text.failure(r);}
+        }
+    }
+    function arguments(r:Run,f:Func,args:Json[],compilerInput:bool=false):void {
+        if(args.length>f.params){throw "argument count mismatch";}
+        if(args.length+f.defaults.length<f.params){throw "argument count mismatch: missing required argument";}
+        // Bootstrap sources can span many modules. Keep the explicit stdin
+        // allowance separate from the result, state and normal argument limits.
+        r.wire=compilerInput?JSON.compilerValues():262144;
+        for(i in 0..args.length){r.cells[i]=this.put(r,f.locals[i],args[i]);}
+        for(i in args.length..f.params){
+            r.cells[i]=this.initial(r,f.locals[i],f.defaults[i+f.defaults.length-f.params]);
+        }
+        if(r.status!=0){throw Text.failure(r);}
+    }
+    function scalarOut(o:Writer,r:Run,t:int,v:long):void {
+        if(t==1){Out.number(o,bridgeNarrow(v));}
+        else if(t==2){Out.boolValue(o,v!=0);}
+        else if(t==4){this.budget(r,Arrays.size(r,v));Out.text(o,Text.view(r,v));}
+        else if(t==5){Out.byte(o,34);Out.number(o,v);Out.byte(o,34);}
+        else if(t==6){Out.real(o,Pointer.real(v));}
+        else if(t==8){Out.real(o,bridgeF32Bits(bridgeNarrow(v)));}
+        else if(t==7){Out.raw(o,"null");}
+        else{Out.text(o,r.p.enums[Ty.ordinal(t)].names[bridgeNarrow(v)]);}
+    }
+    function write(o:Writer,r:Run,t:int,v:long):void {
+        this.budget(r,1);
+        if(t<=8 || Ty.enumeration(t)){this.scalarOut(o,r,t,v);return;}
+        let n=Arrays.size(r,v);let base=Arrays.base(r,v);
+        if(Ty.sum(t)){
+            let member=r.p.sums[Ty.ordinal(t)][bridgeNarrow(r.data[base])];
+            this.write(o,r,member,r.data[base+1]);return;
+        }
+        if(Ty.vector(t)){
+            Out.byte(o,91);
+            for(i in 0..n){Out.comma(o,i);this.write(o,r,t-1000,r.data[base+i]);}
+            Out.byte(o,93);return;
+        }
+        let fields=r.p.records[Ty.ordinal(t)];
+        Out.byte(o,123);
+        for(i in 0..n){
+            Out.comma(o,i);Out.key(o,fields.names[i]);
+            this.write(o,r,fields.types[i],r.data[base+i]);
+        }
+        Out.byte(o,125);
+    }
+}
+export {Wire}

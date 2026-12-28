@@ -1,0 +1,67 @@
+import {MathLib} from "packages/node";
+import {Vec,v} from "packages/p3d/math/vector3.pg";
+import {Geometry} from "packages/p3d/build/mesh.pg";
+import {Geo} from "packages/p3d/build/geo.pg";
+import {Forms} from "packages/p3d/build/forms.pg";
+import {Materials} from "./material.pg";
+import layout "../src/frame.pgl";
+import {Outpost} from "../src/level.pg";
+import {Yard} from "./yard.pg";
+import {Transfer} from "./relay.pg";
+import {Wall} from "./wall.pg";
+import {Casing} from "./casing.pg";
+
+component World {
+    function bulkheads():void {
+        let m=Materials.table();
+        for(let s= -1;s<=1;s=s+2){
+            Wall.strip(s*1700,555,2850,1060,-s,0);
+            Wall.strip(s*1120,-870,1160,930,0,1);
+            Wall.strip(s*1040,1980,1306,1160,0,-1);
+            Wall.strip(s*1490,4305,2470,1250,-s,0);
+            Wall.strip(s*930,3040,1090,1180,0,1);
+            Yard.railing(s*1095,566,1466);
+            Yard.railing(s*1095,s<0?24:143,402);
+            Forms.beam(v(s*434,0,1942),v(s*434,688,1942),103,92,m.DARK,13);
+            Geo.rect(v(s*434,240,1894),v(13,336,11),m.FIRE);
+            Geometry.light(v(s*434,238,1806),v(1.56,0.39,0.09),401);
+            let x=s<0?-1450:1230;
+            Geo.rect(v(x+145,733,1920),v(329,317,39),m.GUN);
+            Geo.plane(v(x,878,1899),v(291,0,0),v(0,-291,0),s<0?m.A:m.B,v(0,0,-1),200,0,true);
+            for(let i= -1;i<=1;i=i+2){Geo.rect(v(x+145+i*141,925,1920),v(21,115,24),m.TRIM);}
+            Geometry.light(v(x+145,833,1670),v(0.97,0.82,0.68),535);
+        }
+        Wall.strip(-938,5580,1100,1250,0,-1);
+        Wall.strip(938,5580,1100,1250,0,-1);
+        Geo.rect(v(0,582,1940),v(773,215,65),m.DARK);
+        Geo.plane(v(-97,675,1906),v(194,0,0),v(0,-194,0),m.VAULT,v(0,0,-1),200,0,true);
+        for(let s= -1;s<=1;s=s+2){
+            Geo.rect(v(s*229,581,1903),v(193,53,10),m.STRIPE,104);
+            Geo.rect(v(s*424,245,5532),v(97,485,76),m.DARK);
+            Geo.rect(v(s*424,245,5492),v(15,461,6),m.LIME);
+        }
+        Geo.rect(v(0,480,5520),v(873,68,113),m.GUN);
+        Geo.rect(v(0,678,5530),v(327,311,69),m.GUN,182);
+        Geo.plane(v(-144,820,5491),v(288,0,0),v(0,-285,0),m.NINES,v(0,0,-1),200,0,true);
+        Geometry.light(v(0,230,5280),v(0.02,1.35,0.75),519);
+        Geometry.light(v(0,670,4140),v(1.25,0.49,0.14),932);
+    }
+    function build(game:Frame):void {
+        Geometry.use(0);
+        Geo.plane(v(-1,-1,0),v(2,0,0),v(0,2,0),-2,v(0,0,1),200,0,true);
+        Geometry.use(1);
+        Outpost.load(game);
+        for(let i=0;i<game.solids.index(game.solidEnd);i=i+1){
+            let lo=v(game.solids[i].minX,game.solids[i].minY,game.solids[i].minZ);
+            let hi=v(game.solids[i].maxX,game.solids[i].maxY,game.solids[i].maxZ);
+            Casing.solid(lo,hi,game.solids[i].material);
+        }
+        Yard.tunnel(-1820,-915,540,520,307);
+        Yard.tunnel(2030,2950,385,475,308);
+        Yard.floor();
+        this.bulkheads();
+        Yard.services();
+        Transfer.build(game);
+    }
+}
+export {World}

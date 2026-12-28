@@ -1,0 +1,118 @@
+import {C,Context} from "./context.pg";
+import {Operators} from "./operators.pg";
+import {Copies} from "./copies.pg";
+import {Names} from "./names.pg";
+import {ModelTable} from "./model.pg";
+import {Types} from "./types.pg";
+import {Locals} from "./locals.pg";
+import {Write} from "./write.pg";
+import {Callable} from "./callable.pg";
+import {Branches} from "./branches.pg";
+import {ArrayOps,Walk} from "./arrayOps.pg";
+
+// Explicit worker counts and @worker retain the parallel map contract.
+// A regular callback may capture surrounding values and returns in order.
+component Series {
+    function args(c:C,start:int):int {
+        if(c.tok[start]!=40){return 1;}
+        let i=start+1;
+        let n=1;
+        while(c.tok[i]!=41){
+            let k=c.tok[i];
+            if(k==0){Context.fail(c,101);}
+            if(k==44){n=n+1;}
+            if(k==40){i=Copies.close(c,i,40,41);}
+            if(k==91){i=Copies.close(c,i,91,93);}
+            if(k==123){i=Copies.close(c,i,123,125);}
+            i=i+1;
+        }
+        return n;
+    }
+    function kind(c:C,key:int):int {
+        if(Names.isKey(c,key,"concat")){return 3;}
+        if(Names.isKey(c,key,"filter")){return 1;}
+        if(key!=304){return 0;}
+        if(c.methods[c.current].pool>0 || this.args(c,c.pos)>1){return 0;}
+        return 2;
+    }
+    function hint(c:C,ty:int):int {
+        let k=Context.peek(c);
+        if(k==91 || k==219){return ty;}
+        if(k==123 || ty==1008){return ty-1000;}
+        return 0;
+    }
+    function part(c:C,ty:int,value:int):int {
+        if(value==ty){return Locals.save(c,ty);}
+        return Locals.save(c,Operators.widen(c,ty-1000,value));
+    }
+    // Evaluate every argument before copying. A later argument may mutate
+    // the receiver. Slice copies the outer array and preserves item identity.
+    function concat(c:C,ty:int,parts:int[]):int {
+        Write.one(c,3,parts[0]);Write.one(c,1,0);Write.one(c,1,2147483647);
+        Write.two(c,6,ty,6);let out=Locals.save(c,ty);
+        let i=1;
+        while(i<parts.length){
+            let src=parts[i];
+            if(c.types[src]==ty){
+                let w=ArrayOps.start(c,src,ty,-1);
+                Write.one(c,3,out);ArrayOps.load(c,w);Write.two(c,6,ty,1);
+                ArrayOps.finish(c,w);
+            }else{
+                Write.one(c,3,out);Write.one(c,3,src);Write.two(c,6,ty,1);
+            }
+            i=i+1;
+        }
+        Write.one(c,3,out);c.last= -3;return ty;
+    }
+    function signature(c:C,ty:int,kind:int):int {
+        let n=this.args(c,c.pos);
+        let params=[ty-1000];
+        if(n>1){params.push(1);}
+        if(n>2){params.push(ty);}
+        return Callable.intern(c,params,kind==1?2:ty-1000);
+    }
+    function check(c:C,ty:int,fn:int,kind:int):int {
+        if(!ModelTable.callable(fn)){Context.fail(c,371);}
+        let sig=c.ext.signatures[fn-40000];
+        let n=sig.params.length;
+        if(n<1 || n>3 || sig.res==3){Context.fail(c,371);}
+        Types.need(c,ty-1000,sig.params[0]);
+        if(n>=2){Types.need(c,1,sig.params[1]);}
+        if(n==3){Types.need(c,ty,sig.params[2]);}
+        if(kind==1){Types.need(c,2,sig.res);return ty;}
+        return sig.res+1000;
+    }
+    function invoke(c:C,w:Walk,slot:int,fn:int,item:int):void {
+        let n=c.ext.signatures[fn-40000].params.length;
+        Write.one(c,3,slot);Write.one(c,3,item);
+        if(n>1){Write.one(c,3,w.index);}
+        if(n>2){Write.one(c,3,w.src);}
+        Callable.invoke(c,fn);
+    }
+    function filter(c:C,out:int,item:int,ty:int):void {
+        let skip=Branches.begin(c,3);
+        Write.one(c,3,out);Write.one(c,3,item);Write.two(c,6,ty,1);
+        let end=Branches.otherwise(c,skip);
+        Branches.close(c,end);
+    }
+    function apply(c:C,ty:int,kind:int,fn:int):int {
+        Context.need(c,41);
+        let result=this.check(c,ty,fn,kind);
+        let callback=Locals.save(c,fn);
+        let source=Locals.save(c,ty);
+        Write.two(c,5,result,0);let out=Locals.save(c,result);
+        let w=ArrayOps.start(c,source,ty,-1);
+        // The callback may shrink the source. It may not extend this walk.
+        Write.one(c,3,w.index);Write.one(c,3,source);Write.one(c,7,ty);
+        Write.two(c,15,60,1);Write.mark(c,13,1);let shorter=Write.branch(c,19);
+        ArrayOps.load(c,w);let item=Locals.save(c,ty-1000);
+        if(kind==2){Write.one(c,3,out);}
+        this.invoke(c,w,callback,fn,item);
+        if(kind==1){this.filter(c,out,item,ty);}
+        else{Write.two(c,6,result,1);}
+        ArrayOps.finish(c,w);Write.patch(c,shorter);
+        Write.one(c,3,out);c.last= -3;
+        return result;
+    }
+}
+export {Series}

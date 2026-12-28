@@ -1,0 +1,46 @@
+import {CoreTests} from "./core.pg";
+import {BehaviorTests} from "./behavior.pg";
+import {ReloadTests} from "./reload.pg";
+import {FeatureTests} from "./features.pg";
+import {CallableTests} from "./callables.pg";
+import {GenericTests} from "./generics.pg";
+import {ComponentTests} from "./components.pg";
+import {HeritageTests} from "./heritage.pg";
+import {DefaultTests} from "./defaults.pg";
+import {MergedTests} from "./merged.pg";
+import {SumTests} from "./sums.pg";
+import {ScalingTests} from "./scaling.pg";
+import {ModuleTests} from "./modules.pg";
+import {Arena} from "../sys/memory.pg";
+import {IO} from "../sys/io.pg";
+import {Check} from "./check.pg";
+import {Source} from "./source.pg";
+import {Corpus} from "./corpus.pg";
+
+component FrontendTests {
+    function run():void {
+        let m=Arena.mark();
+        Corpus.run();Arena.release(m);
+        CoreTests.run();Arena.release(m);
+        BehaviorTests.run();Arena.release(m);
+        ReloadTests.run();Arena.release(m);
+        FeatureTests.run();Arena.release(m);
+        CallableTests.run();Arena.release(m);
+        GenericTests.run();Arena.release(m);
+        ComponentTests.run();Arena.release(m);
+        HeritageTests.run();Arena.release(m);
+        DefaultTests.run();Arena.release(m);
+        MergedTests.run();Arena.release(m);
+        SumTests.run();Arena.release(m);
+        ScalingTests.run();Arena.release(m);
+        ModuleTests.run();Arena.release(m);
+        Check.done();
+    }
+}
+component Export {
+    function main(argc:int,argv:long):int {
+        try{FrontendTests.run();return 0;}
+        catch(e){IO.err(e);return 1;}
+        finally{Arena.release(0);}
+    }
+}

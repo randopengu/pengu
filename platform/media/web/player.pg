@@ -1,0 +1,46 @@
+import {Surface} from "./surface.pg";
+import {Controls} from "./controls.pg";
+
+// Run the simulation at 60 Hz, independent of requestAnimationFrame.
+// Reset the accumulator after a visibility change to avoid hidden-tab input.
+component Player {
+    state { clock:decimal=0.0;debt:decimal=0.0;scale:decimal=1.0;slow:int=0; }
+    function start(stick:int[],activate:int[],touch:bool,shortcut:int,test:bool):void {
+        Controls.configure(stick,activate,touch);
+        Controls.tap(shortcut);
+        if(!test){Surface.advance(Controls.touch());}
+    }
+    function reset(now:decimal):void {this.clock=now;this.debt=0.0;}
+    function resize():void {
+        let units=Surface.ceil(Surface.density()/16.0);
+        if(units>120){units=120;}
+        let count=Surface.round(units*this.scale);
+        if(count<40){count=40;}
+        Surface.present(count*16,count*9);
+    }
+    function adapt(ms:decimal):void {
+        if(ms<=40.0 || ms>=500.0 || this.scale<=0.55){return;}
+        this.slow++;
+        if(this.slow<=15){return;}
+        this.scale=this.scale*0.8;
+        if(this.scale<0.55){this.scale=0.55;}
+        this.slow=0;this.resize();
+    }
+    function frame(now:decimal):void {
+        let elapsed=now-this.clock;
+        this.clock=now;
+        if(elapsed<0.0){elapsed=0.0;}
+        this.debt+=elapsed;
+        if(this.debt>100.0){this.debt=100.0;}
+        let dt=1000.0/60.0;
+        if(this.debt<dt){return;}
+        while(this.debt>=dt){
+            let before=Surface.mode();
+            Surface.advance(Controls.touch());
+            if(before!=Surface.mode()){Controls.sync();}
+            this.debt-=dt;
+        }
+        this.adapt(elapsed);Surface.paint();
+    }
+}
+export {Player,Controls}

@@ -1,0 +1,48 @@
+import {Json} from "packages/node";
+import {ByteText} from "packages/binary";
+import {ServicePort} from "packages/services/port.pg";
+
+struct TcpListener {id:int, port:int}
+
+component Tcp {
+    @instance state {io:ServicePort[]=[];}
+    constructor(){this.io.push(ServicePort("tcp"));}
+    private function handle(id:int):int {
+        let args=Json.object();Json.setInt(args,"id",id);return args;
+    }
+    private function address(host:string,port:int):int {
+        if(port<0 || port>65535 || host==""){throw "Invalid TCP address";}
+        let args=Json.object();Json.set(args,"host",host);Json.setInt(args,"port",port);return args;
+    }
+    function lookup(host:string,family:int=0,ms:int=5000):string[] {
+        if(family!=0 && family!=4 && family!=6){throw "Invalid IP family";}
+        let args=this.address(host,0);Json.setInt(args,"family",family);
+        return Json.strings(this.io[0].call("lookup",args,ms));
+    }
+    function listen(host:string="127.0.0.1",port:int=0,ms:int=5000):TcpListener {
+        let res=this.io[0].call("listen",this.address(host,port),ms);
+        return {id:Json.num(res,"id"),port:Json.num(res,"port")};
+    }
+    function connect(host:string,port:int,ms:int=5000):int {
+        if(port==0){throw "Missing TCP port";}
+        return Json.number(this.io[0].call("connect",this.address(host,port),ms));
+    }
+    function accept(server:TcpListener,ms:int=5000):int {
+        return Json.number(this.io[0].call("accept",this.handle(server.id),ms));
+    }
+    function read(id:int,count:int,ms:int=5000):int[] {
+        if(count<=0 || count>1048576){throw "Invalid TCP read size";}
+        let args=this.handle(id);Json.setInt(args,"count",count);
+        return Json.ints(this.io[0].call("read",args,ms));
+    }
+    function write(id:int,bytes:int[],ms:int=5000):void {
+        if(bytes.length>1048576){throw "TCP write too large";}
+        ByteText.check(bytes);
+        let args=this.handle(id);Json.put(args,"bytes",Json.words(bytes));
+        this.io[0].call("write",args,ms);
+    }
+    function close(id:int):void {this.io[0].call("close",this.handle(id));}
+    function stop(server:TcpListener):void {this.io[0].call("stop",this.handle(server.id));}
+    function dispose():void {this.io[0].close();}
+}
+export {Tcp,TcpListener}

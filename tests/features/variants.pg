@@ -1,0 +1,17 @@
+component Variants {
+    function read(n:int):int? {
+        if(n<0){return null;}
+        return n;
+    }
+    function increment(n:int):int? input(n<100)
+        output((n<0)==(result==null)) output(result==null || result==n+1) {
+        const value:int=try this.read(n);
+        return value+1;
+    }
+    function unsafe(n:int):int output(result>=0) {
+        return this.read(n) as int;
+    }
+    function unknown(n:int?):int output(result>=0) {return n??0;}
+    function echo(s:string):string output(result==s) {return s;}
+    function different():bool output(result) {return "low"=="high";}
+}

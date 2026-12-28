@@ -1,0 +1,140 @@
+import {C, Context} from "./context.pg";
+import {Chars} from "./chars.pg";
+component Write {
+    function physical(ty:int):int {
+        if(ty>=10000 && ty<20000){return 1001;}
+        return ty;
+    }
+    function word(c:C,n:int):void {
+        if(c.used>=c.code.length){Context.fail(c,118);}
+        c.code[c.used]=n;
+        c.used=c.used+1;
+    }
+    function data(c:C,src:int[],start:int,end:int):void {
+        let i=start;
+        while(i<end){this.word(c,src[i]);i=i+1;}
+    }
+    function digits(c:C,v:int):void {
+        if(v>=10){this.digits(c,v/10);}
+        this.word(c,48+v%10);
+    }
+    function ident(c:C,key:int):void {
+        if(key>=1000000){
+            this.word(c,36);
+            this.digits(c,key-1000000);
+            return;
+        }
+        if(key<100000){
+            let text=c.keys[key-200];
+            let i=0;
+            while(i<text.length){this.word(c,text[i]);i=i+1;}
+            return;
+        }
+        let start=c.at[key-100000];
+        let end=Chars.word(c.src,start,c.src.length);
+        this.data(c,c.src,start,end);
+    }
+    function name(c:C,key:int):void {
+        let at=c.used;
+        this.word(c,0);
+        this.ident(c,key);
+        c.code[at]=c.used-at-1;
+    }
+    function full(c:C,m:int,owner:int,key:int):void {
+        let at=c.used;
+        this.word(c,0);
+        this.data(c,c.paths[m],0,c.paths[m].length);
+        this.word(c,58);
+        this.word(c,58);
+        if(owner>0){
+            this.ident(c,owner);
+            this.word(c,46);
+        }
+        this.ident(c,key);
+        c.code[at]=c.used-at-1;
+    }
+    function literal(c:C,s:string):void {
+        this.one(c,10,s.length);
+        let i=0;
+        while(i<s.length){this.word(c,s[i]);i=i+1;}
+    }
+    function fragment(c:C):void {
+        let i=c.at[c.pos];
+        Context.need(c,4);
+        let end=c.at[c.pos];
+        this.op(c,10);
+        let at=c.used;
+        this.word(c,0);
+        while(i<end){
+            let ch=c.src[i];
+            if(ch==92){
+                i=i+1;
+                if(i>=end){Context.fail(c,113);}
+                ch=c.src[i];
+                if(ch!=96 && ch!=36){ch=Chars.escape(c,ch);}
+            }
+            this.word(c,ch);i=i+1;
+        }
+        c.code[at]=c.used-at-1;
+    }
+    function quoted(c:C):void {
+        let i=c.at[c.pos]+1;
+        let q=c.src[i-1];
+        Context.need(c,2);
+        let at=c.used;
+        this.word(c,0);
+        while(c.src[i]!=q){
+            let ch=c.src[i];
+            if(ch==92){i=i+1;ch=Chars.escape(c,c.src[i]);}
+            this.word(c,ch);
+            i=i+1;
+        }
+        c.code[at]=c.used-at-1;
+    }
+    function op(c:C,tag:int):void {
+        c.last=c.used;
+        this.word(c,tag);
+        c.pc=c.pc+1;
+        if(c.pc>8192){Context.fail(c,119);}
+    }
+    function one(c:C,tag:int,x:int):void {
+        this.op(c,tag);
+        this.word(c,x);
+    }
+    function two(c:C,tag:int,x:int,y:int):void {
+        this.one(c,tag,x);
+        this.word(c,y);
+    }
+    // Branch destinations suffice for the VM. Keep lexical scopes for WebAssembly.
+    function mark(c:C,kind:int,operand:int):int {
+        if(!c.web){return -1;}
+        c.marks.push(c.current);
+        c.marks.push(c.pc);
+        c.marks.push(kind);
+        c.marks.push(operand);
+        return c.marks.length-1;
+    }
+    function loopStart(c:C):void {
+        this.mark(c,2,1);
+        this.mark(c,3,0);
+    }
+    function loopEnd(c:C):void {
+        this.mark(c,12,-1);
+        this.mark(c,11,0);
+        this.mark(c,11,0);
+    }
+    function branch(c:C,tag:int):int {
+        this.one(c,tag,-1);
+        return c.used-1;
+    }
+    function patch(c:C,index:int):void {c.code[index]=c.pc;}
+    function chain(c:C,head:int):void {
+        let i=head;
+        while(i>=0){
+            let next=c.code[i];
+            this.patch(c,i);
+            i=next;
+        }
+    }
+}
+export {Write}

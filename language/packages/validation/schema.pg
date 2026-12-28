@@ -1,0 +1,85 @@
+// Schema-based validation
+// Define validation rules and validate data against them
+
+component ValidationSchema {
+    state {
+        rules: Rule[] = [];
+    }
+    
+    function addRule(field: string, ruleType: string, params: int[]): void {
+        const rule: Rule = {
+            field: field,
+            ruleType: ruleType,
+            params: params
+        };
+        this.rules[this.rules.length] = rule;
+    }
+    
+    function validate(data: Data): ValidationResult {
+        const validator = new Validator();
+        let isValid = true;
+        let i = 0;
+        
+        while (i < this.rules.length) {
+            const rule = this.rules[i];
+            const value = data[rule.field];
+            const ruleValid = this.validateRule(validator, rule, value);
+            if (!ruleValid) {
+                isValid = false;
+            }
+            i = i + 1;
+        }
+        
+        return {
+            isValid: isValid,
+            errors: validator.getErrors()
+        };
+    }
+    
+    function validateRule(validator: Validator, rule: Rule, value: any): bool {
+        if (rule.ruleType == "required") {
+            return validator.validateRequired(value);
+        }
+        if (rule.ruleType == "minLength") {
+            return validator.validateMinLength(value, rule.params[0]);
+        }
+        if (rule.ruleType == "maxLength") {
+            return validator.validateMaxLength(value, rule.params[0]);
+        }
+        if (rule.ruleType == "range") {
+            return validator.validateRange(value, rule.params[0], rule.params[1]);
+        }
+        if (rule.ruleType == "email") {
+            return validator.validateEmail(value);
+        }
+        if (rule.ruleType == "positive") {
+            return validator.validatePositive(value);
+        }
+        return true;
+    }
+}
+
+// Rule type
+component Rule {
+    state {
+        field: string;
+        ruleType: string;
+        params: int[];
+    }
+}
+
+// Validation result
+component ValidationResult {
+    state {
+        isValid: bool;
+        errors: string[];
+    }
+}
+
+// Data type for validation
+component Data {
+    state {
+        // Dynamic data - will be accessed via field names
+    }
+}
+

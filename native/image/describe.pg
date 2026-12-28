@@ -1,0 +1,162 @@
+import {Program,Func,Ty,Initial,Op} from "./model.pg";
+import {Operation,Names} from "./operation.pg";
+import {Out,Writer} from "../sys/writer.pg";
+import {Arena} from "../sys/memory.pg";
+
+component Describe {
+    function types(o:Writer,list:int[],count:int):void {
+        Out.byte(o,91);
+        for(i in 0..count){Out.comma(o,i);Out.text(o,Ty.name(list[i]));}
+        Out.byte(o,93);
+    }
+    function indices(o:Writer,list:int[]):void {
+        Out.byte(o,91);
+        for(i in 0..list.length){Out.comma(o,i);Out.number(o,list[i]);}
+        Out.byte(o,93);
+    }
+    function initial(o:Writer,v:Initial):void {
+        if(v.kind<2){
+            if(v.ty==4){Out.text(o,v.text);}
+            else{Operation.bits(o,v.bits);}
+            return;
+        }
+        Out.byte(o,v.kind==2?91:123);
+        for(i in 0..v.items.length){
+            Out.comma(o,i);
+            if(v.kind==3){Out.key(o,v.fields[i]);}
+            this.initial(o,v.items[i]);
+        }
+        Out.byte(o,v.kind==2?93:125);
+    }
+    function globals(o:Writer,p:Program):void {
+        Out.raw(o,"\"state\":[");
+        for(i in 0..p.globals.length){
+            Out.comma(o,i);
+            let g=p.globals[i];
+            Out.raw(o,"{\"name\":");Out.text(o,g.name);Operation.ty(o,g.ty);
+            Out.raw(o,",\"bits\":\"\",\"value\":");this.initial(o,g.value);
+            Out.byte(o,125);
+        }
+        Out.byte(o,93);
+    }
+    function method(o:Writer,n:Names,f:Func):void {
+        Out.raw(o,"{\"name\":");Out.text(o,f.name);
+        Out.raw(o,",\"params\":");this.types(o,f.locals,f.params);
+        Out.raw(o,",\"result\":");Out.text(o,Ty.name(f.result));
+        Out.raw(o,",\"locals\":");this.types(o,f.locals,f.locals.length);
+        Out.raw(o,",\"code\":[");
+        for(pc in 0..f.code.length){
+            Out.comma(o,pc);Operation.write(o,n,f.code[pc]);
+        }
+        Out.raw(o,"],\"internal\":");Out.boolValue(o,f.visibility==0);
+        Out.raw(o,",\"owner\":");
+        if(f.owner==0){Out.raw(o,"null");}else{Out.text(o,Ty.name(f.owner));}
+        Out.raw(o,",\"factory\":");Out.boolValue(o,f.factory);
+        Out.raw(o,",\"relation\":");Out.boolValue(o,f.derived);
+        Out.raw(o,",\"async_coordinator\":");Out.boolValue(o,f.tasks);Out.byte(o,125);
+    }
+    function records(o:Writer,p:Program):void {
+        Out.raw(o,",\"records\":[");
+        for(i in 0..p.records.length){
+            Out.comma(o,i);
+            let r=p.records[i];Out.raw(o,"{\"name\":");Out.text(o,r.name);
+            Out.raw(o,",\"fields\":[");
+            for(j in 0..r.names.length){
+                Out.comma(o,j);
+                Out.raw(o,"{\"name\":");Out.text(o,r.names[j]);Operation.ty(o,r.types[j]);Out.byte(o,125);
+            }
+            Out.raw(o,"],\"instance\":");Out.boolValue(o,r.opaque);Out.byte(o,125);
+        }
+        Out.raw(o,"],\"enums\":[");
+        for(i in 0..p.enums.length){
+            Out.comma(o,i);
+            let e=p.enums[i];Out.raw(o,"{\"name\":");Out.text(o,e.name);
+            Out.raw(o,",\"members\":");Out.strings(o,e.names);Out.byte(o,125);
+        }
+        Out.byte(o,93);
+    }
+    function calls(o:Writer,p:Program):void {
+        Out.raw(o,",\"signatures\":[");
+        for(i in 0..p.signatures.length){
+            Out.comma(o,i);let sig=p.signatures[i];
+            Out.raw(o,"{\"params\":");this.types(o,sig.types,sig.types.length);
+            Out.raw(o,",\"result\":");Out.text(o,Ty.name(sig.result));Out.byte(o,125);
+        }
+        Out.raw(o,"],\"closures\":[");
+        for(i in 0..p.closures.length){
+            Out.comma(o,i);let c=p.closures[i];
+            Out.raw(o,"{\"ty\":");Out.text(o,Ty.name(c.ty));
+            Operation.number(o,"function",c.target);
+            Out.raw(o,",\"captures\":");this.types(o,c.captures,c.captures.length);Out.byte(o,125);
+        }
+        Out.byte(o,93);
+    }
+    function metadata(o:Writer,p:Program):void {
+        Out.raw(o,",\"sums\":[");
+        for(i in 0..p.sums.length){
+            Out.comma(o,i);let types=p.sums[i];
+            Out.raw(o,"{\"members\":");this.types(o,types,types.length);Out.byte(o,125);
+        }
+        Out.raw(o,"],\"effects\":[");
+        for(i in 0..p.effects.length){
+            Out.comma(o,i);let e=p.effects[i];
+            Out.raw(o,"{\"slot\":");Out.number(o,e.slot);
+            Operation.number(o,"function",e.target);Out.byte(o,125);
+        }
+        Out.byte(o,93);
+    }
+    function program(o:Writer,p:Program):void {
+        let names=Operation.names();
+        Out.raw(o,"{\"version\":1,");this.globals(o,p);
+        Out.raw(o,",\"functions\":[");
+        for(i in 0..p.methods.length){Out.comma(o,i);this.method(o,names,p.methods[i]);}
+        Out.byte(o,93);this.records(o,p);
+        Out.raw(o,",\"lifecycle\":");this.indices(o,p.lifecycle);
+        this.calls(o,p);this.metadata(o,p);Out.byte(o,125);
+    }
+    function entries(o:Writer,p:Program):void {
+        Out.raw(o,",\"entries\":[");
+        for(i in 0..p.entries.length){
+            Out.comma(o,i);Out.byte(o,91);Out.text(o,p.entries[i]);Out.byte(o,44);
+            Out.number(o,p.publicIds[i]);Out.byte(o,93);
+        }
+        Out.byte(o,93);
+    }
+    function defaults(o:Writer,p:Program):void {
+        Out.raw(o,",\"defaults\":{");
+        let count=0;
+        for(f of p.methods){
+            if(f.visibility==0 || f.defaults.length==0){continue;}
+            Out.comma(o,count++);Out.key(o,f.name);Out.byte(o,91);
+            let first=f.params-f.defaults.length;
+            for(i in 0..f.params){
+                Out.comma(o,i);
+                if(i<first){Out.raw(o,"null");}
+                else{this.initial(o,f.defaults[i-first]);}
+            }
+            Out.byte(o,93);
+        }
+        Out.byte(o,125);
+    }
+    function contracts(o:Writer,p:Program):void {
+        Out.raw(o,",\"contracts\":{");
+        let count=0;
+        for(id in 0..p.methods.length){
+            let f=p.methods[id];
+            if(f.pre+f.post==0){continue;}
+            Out.comma(o,count++);Out.key(o,StringUtils.intToString(id));
+            Out.raw(o,"{\"line\":");Out.number(o,f.line);
+            Out.raw(o,",\"names\":");Out.strings(o,f.names);
+            Operation.number(o,"input",f.pre);Operation.number(o,"output",f.post);
+            Out.byte(o,125);
+        }
+        Out.byte(o,125);
+    }
+    function image(o:Writer,p:Program):void {
+        Out.raw(o,"{\"ownership\":");Out.boolValue(o,p.strict);
+        Out.raw(o,",\"format\":\"pengu.image/1\",\"program\":");
+        this.program(o,p);this.entries(o,p);this.defaults(o,p);this.contracts(o,p);
+        Out.byte(o,125);
+    }
+}
+export {Describe}

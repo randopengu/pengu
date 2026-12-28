@@ -1,0 +1,26 @@
+// Compile+run smoke: generic stdlib components, locals at component method scope (L2 naming).
+import { ArrayList } from 'packages/stdlib/arraylist.cg';
+import { Queue } from 'packages/stdlib/queue.cg';
+import { Set } from 'packages/stdlib/set.cg';
+import { HashMap } from 'packages/stdlib/hashmap.cg';
+
+component StdlibGenericsSmoke {
+    function main(): void {
+        const list: ArrayList<int> = ArrayList();
+        list.init();
+        list.add(1);
+        list.add(2);
+
+        const q: Queue<int> = Queue();
+        q.init();
+        q.enqueue(3);
+
+        const s: Set<int> = Set();
+        s.init();
+        s.add(4);
+
+        const m: HashMap<int, string> = HashMap();
+        m.init();
+        m.put(1, "one");
+    }
+}

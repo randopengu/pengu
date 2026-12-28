@@ -1,0 +1,85 @@
+import layout "../src/frame.pgl";
+import {IO,Codec} from "packages/node";
+import {Geometry} from "packages/p3d/build/mesh.pg";
+import {World} from "./world.pg";
+import {Ridges} from "./ridges.pg";
+import {Horizon} from "./horizon.pg";
+import {Suits} from "./suits.pg";
+import {Actors} from "./actors.pg";
+import {Arms} from "./arms.pg";
+import {Props} from "./props.pg";
+import {Trace} from "./trace.pg";
+import {Bake} from "./bake.pg";
+import {Type} from "packages/p3d/text/typeset.pg";
+import {Menu} from "./menu.pg";
+import {Visor} from "./visor.pg";
+import {Portrait} from "./hero/portrait.pg";
+import {Atlas} from "./atlas.pg";
+import {Relief} from "packages/p3d/build/relief.pg";
+import {Surfaces} from "./surface.pg";
+import {Tree} from "./bvh.pg";
+import {Shadows} from "./shadows.pg";
+import {Effects} from "./sfx.pg";
+
+component Build {
+    function models(game:Frame):void {
+        Geometry.begin(384,6,20000000);
+        World.build(game);
+        Trace.setup(game);
+        IO.print("Baking "+StringUtils.intToString(Geometry.lights().length/7)+" lights");
+        Bake.vertices();
+        Geometry.use(2);
+        Ridges.build();Horizon.chimneys();
+        Actors.drone();Actors.walker();Actors.warden();Suits.build();
+        Props.door();Props.pickups();Props.effects();
+        Arms.rifle();Arms.launcher();Arms.flash();
+        Type.load(IO.bytes("art/font/DejaVuSansCondensed-Bold.ttf"));
+        Type.load(IO.bytes("art/font/DejaVuSansCondensed.ttf"));
+        Type.load(IO.bytes("art/font/DejaVuSansCondensed-BoldOblique.ttf"));
+        Portrait.build();
+        Atlas.base();Menu.build();Visor.build();Atlas.pack();
+    }
+    function validate(data:int[]):void {
+        let total=0;
+        for(let i=6;i<774;i=i+2){
+            IO.check(data[i+1]%3==0 && data[i]+data[i+1]<=data[1],"Invalid mesh range");
+            total=total+data[i+1];
+        }
+        IO.check(total==data[1],"Unreferenced vertices");
+        for(let i=774;i<data.length;i=i+1){
+            if((data[i]&2139095040)==2139095040){IO.check(false,"Nonfinite mesh data");}
+        }
+    }
+    function pack(data:int[]):void {
+        let n=data.length*4;
+        let zip=Codec.deflate(data,4);
+        for(let i=0;i<4;i=i+1){zip[i]=(n>>(8*i))&255;}
+        IO.save("sector.fst",zip);
+        IO.print("FST3: "+StringUtils.intToString(data[1]/3)+" triangles, "+
+            StringUtils.intToString(data[2])+" layers, "+StringUtils.intToString(zip.length)+" bytes");
+    }
+    function main():void {
+        let game=Frame.create();
+        this.models(game);
+        let raw=Geometry.data();
+        raw[0]=861164358;raw[1]=Geometry.count();raw[3]=2048;raw[4]=2048;
+        this.validate(raw);
+        let start=raw.length;
+        Surfaces.append(raw);
+        Shadows.append(raw,game);
+        IO.check(raw.length-start==46*65536,"Unexpected ray texture index");
+        Tree.append(raw,game);
+        let roughness:int[]=[52,139,90,88,74,76,60,64,91,114,148,93,76,71,162,188];
+        for(let i=0;i<roughness.length;i=i+1){
+            Relief.append(raw,start+65536*i,roughness[i]);
+        }
+        raw[2]=(raw.length-start)/65536;
+        IO.check(start+raw[2]*65536==raw.length,"Invalid texture layer");
+        Atlas.append(raw);
+        let first=raw.length;
+        Effects.append(raw);
+        raw[5]=(raw.length-first)*4;
+        IO.check(raw[5]==16*22050*2,"Unexpected sound bank size");
+        this.pack(raw);
+    }
+}

@@ -1,0 +1,33 @@
+import {McpServer} from "./index.pg";
+import {Stdio} from "packages/stdio";
+import {ByteText} from "packages/binary";
+import {JsonRpc} from "packages/jsonrpc";
+
+component McpStdio {
+    private function line(server:McpServer,handler:(string,string)=>string,bytes:int[],overflow:bool):void {
+        if(overflow){Stdio.print(JsonRpc.error("null",-32600,"Message too large")+"\n");return;}
+        let text="";
+        try{text=ByteText.decode(bytes);}
+        catch(reason){Stdio.print(JsonRpc.error("null",-32700,"Invalid UTF-8")+"\n");return;}
+        let reply=server.process(text,handler);
+        if(reply!=""){Stdio.print(reply+"\n");}
+    }
+    function serve(server:McpServer,handler:(string,string)=>string):void {
+        let bytes:int[]=[];let overflow=false;
+        let chunk=arrayFill(16384,0);
+        while(true){
+            let size=Stdio.readInto(chunk);
+            if(size==0){break;}
+            for(i in 0..size){
+                let n=chunk[i];
+                if(n==10){
+                    this.line(server,handler,bytes,overflow);
+                    bytes.resize(0,0);overflow=false;
+                }else if(bytes.length<1048576){bytes.push(n);}
+                else{overflow=true;}
+            }
+        }
+        if(bytes.length>0){this.line(server,handler,bytes,overflow);}
+    }
+}
+export {McpStdio}

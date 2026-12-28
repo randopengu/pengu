@@ -1,0 +1,84 @@
+import {JsonRpc,RpcMessage} from "packages/jsonrpc";
+import {PortableJson,JsonDocument} from "packages/json";
+
+component McpServer {
+    @instance state {
+        name:string=""; version:string=""; phase:int=0;
+        names:string[]=[]; tools:string[]=[];
+    }
+    constructor(name:string,version:string){this.name=name;this.version=version;}
+    private function object(json:string):JsonDocument {
+        let doc=PortableJson.parse(json);
+        if(doc.nodes[doc.root].kind!="object"){throw "Expected object";}
+        return doc;
+    }
+    private function field(doc:JsonDocument,key:string,kind:string):int {
+        let id=PortableJson.get(doc,doc.root,key);
+        if(id<0 || doc.nodes[id].kind!=kind){throw "Expected "+kind+" field "+key;}
+        return id;
+    }
+    private function text(doc:JsonDocument,key:string):string {
+        return doc.nodes[this.field(doc,key,"string")].text;
+    }
+    function tool(name:string,description:string,schema:string):void {
+        if(this.phase!=0 || name=="" || this.names.includes(name)){throw "Cannot register MCP tool";}
+        let input=this.object(schema);
+        if(this.text(input,"type")!="object"){throw "MCP inputSchema must describe an object";}
+        this.names.push(name);
+        this.tools.push("{\"name\":"+PortableJson.quote(name)+",\"description\":"+PortableJson.quote(description)+
+            ",\"inputSchema\":"+PortableJson.stringify(input)+"}");
+    }
+    private function initialize(msg:RpcMessage):string {
+        if(this.phase!=0){return JsonRpc.error(msg.id,-32600,"Already initialized");}
+        let params=this.object(msg.payload);
+        this.field(params,"protocolVersion","string");
+        this.field(params,"capabilities","object");
+        this.field(params,"clientInfo","object");
+        let result="{\"protocolVersion\":\"2025-11-25\",\"capabilities\":{\"tools\":{}},"+
+            "\"serverInfo\":{\"name\":"+PortableJson.quote(this.name)+",\"version\":"+PortableJson.quote(this.version)+"}}";
+        this.phase=1;
+        return JsonRpc.result(msg.id,result);
+    }
+    private function call(msg:RpcMessage,handler:(string,string)=>string):string {
+        let params=this.object(msg.payload);
+        let name=this.text(params,"name");
+        if(!this.names.includes(name)){return JsonRpc.error(msg.id,-32602,"Unknown tool");}
+        let args="{}";
+        if(PortableJson.get(params,params.root,"arguments")>=0){
+            args=PortableJson.render(params,this.field(params,"arguments","object"));
+        }
+        let text="";let failed=false;
+        try{text=handler(name,args);}
+        catch(reason){failed=true;text=reason;}
+        let content="[{\"type\":\"text\",\"text\":"+PortableJson.quote(text)+"}]";
+        return JsonRpc.result(msg.id,"{\"content\":"+content+",\"isError\":"+(failed?"true":"false")+"}");
+    }
+    private function handle(msg:RpcMessage,handler:(string,string)=>string):string {
+        if(msg.kind=="notification"){
+            if(this.phase==1 && msg.method=="notifications/initialized"){this.phase=2;}
+            return "";
+        }
+        if(msg.kind!="request"){return "";}
+        if(msg.id=="null"){return JsonRpc.error("null",-32600,"Invalid request ID");}
+        if(msg.method=="ping"){return JsonRpc.result(msg.id,"{}");}
+        if(msg.method=="initialize"){return this.initialize(msg);}
+        if(this.phase!=2){return JsonRpc.error(msg.id,-32002,"Not initialized");}
+        return this.dispatch(msg,handler);
+    }
+    private function dispatch(msg:RpcMessage,handler:(string,string)=>string):string {
+        if(msg.method=="tools/list"){return JsonRpc.result(msg.id,"{\"tools\":["+this.tools.join(",")+"]}");}
+        if(msg.method=="tools/call"){return this.call(msg,handler);}
+        return JsonRpc.error(msg.id,-32601,"Method not found");
+    }
+    function process(line:string,handler:(string,string)=>string):string {
+        try{
+            let msg=JsonRpc.parse(line);
+            try{return this.handle(msg,handler);}
+            catch(reason){return JsonRpc.error(msg.id,-32602,"Invalid params",PortableJson.quote(reason));}
+        }catch(reason){
+            if(reason.startsWith("JSON at ")){return JsonRpc.error("null",-32700,"Parse error");}
+            return JsonRpc.error("null",-32600,"Invalid request");
+        }
+    }
+}
+export {McpServer}

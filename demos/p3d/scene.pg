@@ -1,0 +1,26 @@
+import {Scene,Object3D,Matrix4,Vector3,v,Mesh,BoxGeometry,PerspectiveCamera} from "packages/p3d";
+
+// A rotating arm carries a box. Update in parent order without a scene host.
+component Orbit {
+    function main():int {
+        let graph=Scene.create();
+        let arm=Scene.node(graph,-1,-1);
+        let box=Scene.node(graph,arm,0);
+        Object3D.pose(graph.local[arm],3.0,1.0,0.0,90,2.0);
+        Object3D.updateMatrixWorld(graph.local[box],1.0,0.0,0.0);
+        let vertices=Mesh.box(0.5);
+        if(vertices.length!=BoxGeometry.indexCount()*3){return -1;}
+        if(Scene.update(graph)!=1){return -2;}
+        let p=Vector3.transform(v(0,0,0),graph.world[box]);
+        if(bridgeF64Abs(p.z+2.0)>0.000001 || bridgeF64Abs(p.x-3.0)>0.000001){return -3;}
+        let eye=Matrix4.create();
+        PerspectiveCamera.updateProjectionMatrix(eye,90.0,1.0,1.0,100.0);
+        let near=Vector3.transform(v(0,0,-1),eye);
+        let far=Vector3.transform(v(0,0,-100),eye);
+        if(bridgeF64Abs(near.z+1)>0.000001 || bridgeF64Abs(far.z-1)>0.000001){return -4;}
+        graph.shown[arm]=false;
+        if(Scene.update(graph)!=0){return -5;}
+        return 42;
+    }
+}
+export {Orbit}

@@ -1,0 +1,57 @@
+struct Box { numbers:int[], score:int }
+component Vectors {
+    state { active:int[]=[]; }
+    function create(n:int):int[] {
+        this.active=arrayFill(n,4);
+        return this.active;
+    }
+    function mutate(n:int):int[] {
+        let alias=this.active;
+        this.active.resize(n,-7);
+        alias[0]=42;
+        return alias;
+    }
+    function aliasing(n:int):int[] {
+        let a:int[]=[7,9];
+        let b=a;
+        let box:Box={numbers:b,score:13};
+        a.resize(n,box.score);
+        b.push(-5);
+        box.numbers.insert(1,17);
+        let tail=b.pop();
+        let first=box.numbers.remove(0);
+        b[1]=tail+first;
+        return a;
+    }
+    function matrix():int {
+        let row:int[]=[];
+        let m:int[][]=[row,row];
+        m[0].resize(19,42);
+        return m[1][18];
+    }
+    function wide():decimal {
+        let a:decimal[]=[1.25,2.5];
+        let b=a;
+        a.resize(30,4.5);
+        b.insert(0,7.0);
+        let t=a.remove(1);
+        return b.pop()+t;
+    }
+    function longTest():long {
+        let a:long[]=arrayFill(0,12345678901);
+        a.resize(2,-9123456789);
+        return a.pop();
+    }
+    function branches(n:int):int {
+        let sum=0;
+        for(let i=0;i<n;i=i+1){
+            if(i==7){break;}
+            switch(i){
+                case 0:{continue;}
+                case 2:{sum=sum+3;}
+                default:{sum=sum+((i>2 && i<6)?5:1);}
+            }
+        }
+        return sum;
+    }
+}

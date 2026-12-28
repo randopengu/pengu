@@ -1,0 +1,66 @@
+shader library Reflections {
+// Intersect moving objects after the static tree, with the current hit as a cap.
+function actorHit(origin:vec3,invD:vec3,unitInfo:vec4,layer:f32,inout hit:P3Hit):void {
+    if(unitInfo.w==0.)return;
+    let span:vec3=vec3(34.,91.,31.);
+    if(unitInfo.w==1.)span=vec3(59.,36.,48.);
+    if(unitInfo.w==2.)span=vec3(51.,100.,43.);
+    if(unitInfo.w==3.)span=vec3(152.,161.,146.);
+    p3Box(origin,invD,unitInfo.xyz-span,unitInfo.xyz+span,layer,hit);
+}
+function traceWorld(origin:vec3,ray:vec3,limit:f32):P3Hit{
+    let invD:vec3=p3Inverse(ray);
+    let hit:P3Hit=P3Hit(limit,-1.,vec3(0.));
+    p3Box(origin,invD,vec3(-385.,uTrace.y,2045.),vec3(385.,475.+uTrace.y,2110.),31.,hit);
+    p3Box(origin,invD,vec3(-385.,uTrace.z,5580.),vec3(385.,475.+uTrace.z,5645.),31.,hit);
+    actorHit(origin,invD,uRook,12.,hit);
+    actorHit(origin,invD,uKite,11.,hit);
+    actorHit(origin,invD,uVex,8.,hit);
+    actorHit(origin,invD,uBoss,8.,hit);
+    actorHit(origin,invD,uTargetA,12.,hit);
+    actorHit(origin,invD,uTargetB,12.,hit);
+    p3Trace(tiles,int(uTrace.w),origin,invD,hit);
+    return hit;
+}
+function bounce(origin:vec3,dir:vec3,rough:f32):vec3{
+    let h:P3Hit=traceWorld(origin,dir,4100.);
+    let cold:vec3=mix(vec3(.6,.61,.65),vec3(.29,.52,.76),max(.0,dir.y));
+    if(h.material<0.)return cold;
+    let p:vec3=origin+h.distanceToHit*dir;
+    let n:vec3=abs(h.normal);
+    let uv:vec2=vec2(p.x,-p.y);
+    if(n.x>.5)uv.x=p.z;
+    if(n.y>.5)uv.y=p.z;
+    let lod:f32=1.+rough*3.+h.distanceToHit*.00065;
+    let layer:vec4=textureLod(tiles,vec3(uv/205.,h.material),lod);
+    let lit:vec3=layer.rgb*(vec3(.43,.56,.67)+vec3(.68,.51,.34)*max(0.,dot(h.normal,sun)));
+    if(h.material==16.)lit=vec3(.045,1.02,1.61);
+    if(h.material==17.)lit=vec3(1.55,.41,.035);
+    if(h.material==19.)lit=vec3(1.6,1.26,.78);
+    if(h.material==20.)lit=vec3(.075,1.29,.59);
+    if(abs(uLight.w)>.0){
+        let d:f32=p3Halo(origin,dir,h.distanceToHit,uLight.xyz,65.);
+        lit+=d*d*(uLight.w<0.?vec3(.25,1.3,1.9):vec3(1.8,.48,.13));
+    }
+    return mix(lit,cold,1.-exp(-.000186*h.distanceToHit));
+}
+function reflectFloor(c:vec3,p:vec3,n:vec3,view:vec3,rough:f32):vec3 {
+    let patchNoise:f32=noise(p.xz*.0061)*.55+noise(p.xz*.018)*.25+noise(p.xz*.003)*.2;
+    let wet:f32=smoothstep(.20,.68,patchNoise);
+    let cover:f32=1.-smoothstep(1700.,3300.,length(uEye.xyz-p));
+    let fresnel:f32=pow(1.-clamp(view.y,0.,1.),3.);
+    let mask:f32=(.13+.67*wet)*cover*(.38+.55*fresnel);
+    if(mask<.065)return c;
+    let wave:vec3=normalize(mix(vec3(0.,1.,0.),n,.09));
+    wave.xz+=.006*vec2(noise(p.xz*.14)-.5,noise(p.zx*.1)-.5);
+    let dir:vec3=reflect(-view,normalize(wave));
+    let reflected:vec3=bounce(p+vec3(0.,2.5,0.),dir,rough);
+    return mix(c*(1.-wet*.23),reflected,mask);
+}
+function transmission(origin:vec3,delta:vec3):f32{
+    if(uTrace.x==0. || dot(delta,delta)>167281.)return 1.;
+    let len:f32=length(delta);
+    let h:P3Hit=traceWorld(origin,delta/max(len,.001),len);
+    return h.material>=0.?.09:1.;
+}
+}

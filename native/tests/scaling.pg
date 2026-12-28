@@ -1,0 +1,69 @@
+import {Arena} from "../sys/memory.pg";
+import {Check,Fixture} from "./check.pg";
+import {Source} from "./source.pg";
+import {Runtime} from "../vm/runtime.pg";
+import {Model,Ty} from "../image/model.pg";
+import {Verify} from "../image/verify.pg";
+
+component ScalingTests {
+    function wide():void {
+        let files=[""];let paths=["main.pg"];let links:int[][]=[[]];
+        for(i in 0..70){
+            let path="m"+i+".pg";
+            files[0]+="import { C"+i+" } from \"./"+path+"\";\n";
+            files.push("export component C"+i+"{function value():int{return "+i+";}"+
+                "function a():int{return 1;}function b():int{return 2;}function c():int{return 3;}}");
+            paths.push(path);links[0].push(i+1);links.push([]);
+        }
+        files[0]+="component P{function run():int{return C0.value()+C63.value()+C69.value();}}";
+        let p=Source.image(Source.bundle(files,paths,links));
+        Check.number(p.methods.length,281,"wide direct graph");
+        Check.tiers(p,"run","132");
+        let s=Runtime.open(p,2,1,0,2);
+        try{
+            Check.text(Check.value(s,"run","132").tier,"llvm","wide import LLVM");
+            Check.number(s.counters.functions,4,"reachable imported functions");
+        }finally{Runtime.close(s);}
+    }
+    function templates():void {
+        let text="component P{\n";
+        for(i in 0..130){
+            text+="function id"+i+"<T>(x:T):T{return x;}\nfunction use"+i+
+                "():int{return this.id"+i+"<int>("+i+");}\n";
+        }
+        let p=Source.compile(text+"function run():int{return this.use129();}\n}");
+        Check.number(p.methods.length,261,"template and concrete methods");
+        Check.tiers(p,"run","129");
+    }
+    function closures():void {
+        let text="component P{\n";
+        for(i in 0..257){text+="function f"+i+"():int{let call=(x:int)=>x+"+i+";return call(1);}\n";}
+        let p=Source.compile(text+"}");
+        Check.number(p.methods.length,514,"lifted methods");
+        Check.number(p.closures.length,257,"lifted closure identity");
+        Source.sequence(p,["f0","f256"],["1","257"],[]);
+    }
+    function records(n:int):void {
+        let p=Fixture.single([Fixture.local(0),Fixture.ret()],100);
+        p.methods[0].params=1;p.methods[0].locals=[100];
+        for(i in 0..n){
+            let r=Model.fields("R"+i);r.names=["next"];
+            r.types=[i==n-1?1:Ty.nominal(100,i+1)];p.records.push(r);
+        }
+        if(n<=15){Verify.program(p);}else{Check.reject(p,"record ABI depth",n==16?"record/union nesting limit":"recursive record layout");}
+    }
+    function depth():void {
+        this.records(15);this.records(16);this.records(4096);
+        let text="";
+        for(i in 0..128){text+="struct R"+i+"{next:"+(i==127?"int":"R"+(i+1))+"}";}
+        Source.invalid(text+"component P{function echo(x:R0):R0{return x;}}");
+    }
+    function run():void {
+        let mark=Arena.mark();
+        this.wide();Arena.release(mark);
+        this.templates();Arena.release(mark);
+        this.closures();Arena.release(mark);
+        this.depth();Arena.release(mark);
+    }
+}
+export {ScalingTests}

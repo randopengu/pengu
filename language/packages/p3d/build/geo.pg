@@ -1,0 +1,56 @@
+import {Vec,v,add,diff,mul,unit,cross,norm,white} from "../math/vector3.pg";
+import {Geometry} from "./mesh.pg";
+import {Pixels} from "../math/pixels.pg";
+
+component Geo {
+    // Keep UVs continuous across the light-bake grid.
+    function plane(o:Vec,u:Vec,w:Vec,m:int,n:Vec,scale:decimal=200,step:decimal=0,fit:bool=false):void {
+        this.sheet(o,u,w,m,n,white(),scale,step,fit);
+    }
+    function sheet(o:Vec,u:Vec,w:Vec,m:int,n:Vec,tint:Vec,scale:decimal,step:decimal,fit:bool):void {
+        let lu=norm(u);
+        let lw=norm(w);
+        let nx=step>0?Pixels.ceil(lu/step):1;
+        let ny=step>0?Pixels.ceil(lw/step):1;
+        let du=mul(u,1.0/nx);
+        let dw=mul(w,1.0/ny);
+        let dx=(fit?1.0:lu/scale)/nx;
+        let dy=(fit?1.0:lw/scale)/ny;
+        for(let y=0;y<ny;y=y+1){
+            let row=add(o,mul(dw,y));
+            for(let x=0;x<nx;x=x+1){
+                let a=add(row,mul(du,x));
+                let b=add(a,du);
+                Geometry.uvQuad(a,b,add(b,dw),add(a,dw),m,tint,n,x*dx,y*dy,(x+1)*dx,(y+1)*dy);
+            }
+        }
+    }
+    function box(a:Vec,b:Vec,m:int,scale:decimal=200,step:decimal=0,faces:string="FBLRTD",fit:bool=false):void {
+        let u=v(b.x-a.x,0,0);
+        let down=v(0,a.y-b.y,0);
+        let w=v(0,0,b.z-a.z);
+        if(StringUtils.contains(faces,"F")){
+            this.plane(v(a.x,b.y,a.z),u,down,m,v(0,0,-1),scale,step,fit);
+        }
+        if(StringUtils.contains(faces,"B")){
+            this.plane(b,mul(u,-1),down,m,v(0,0,1),scale,step,fit);
+        }
+        if(StringUtils.contains(faces,"L")){
+            this.plane(v(a.x,b.y,b.z),mul(w,-1),down,m,v(-1,0,0),scale,step,fit);
+        }
+        if(StringUtils.contains(faces,"R")){
+            this.plane(v(b.x,b.y,a.z),w,down,m,v(1,0,0),scale,step,fit);
+        }
+        if(StringUtils.contains(faces,"T")){
+            this.plane(v(a.x,b.y,b.z),u,mul(w,-1),m,v(0,1,0),scale,step,fit);
+        }
+        if(StringUtils.contains(faces,"D")){
+            this.plane(a,u,w,m,v(0,-1,0),scale,step,fit);
+        }
+    }
+    function rect(p:Vec,size:Vec,mat:int,scale:decimal=100,step:decimal=0):void {
+        let half=mul(size,0.5);
+        this.box(diff(p,half),add(p,half),mat,scale,step);
+    }
+}
+export {Geo}

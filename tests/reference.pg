@@ -1,0 +1,95 @@
+import {IO,Fs,Json,Process,Path,System,JsonData} from "packages/node";
+import {Tools} from "../integration/common.pg";
+import {Check} from "./check.pg";
+
+component ReferenceTest {
+    function scheduler(stderr:string,expected:int):void {
+        let label="PENGU_SCHEDULER ";
+        for(line of StringUtils.split(stderr,"\n")){
+            if(!StringUtils.startsWith(line,label)){continue;}
+            let stats=Json.parse(StringUtils.substring(line,label.length,line.length));
+            for(key of Json.keys(expected)){Check.same(Json.get(stats,key),Json.get(expected,key),key);}
+            return;
+        }
+        throw "Missing scheduler report";
+    }
+    function answer(result:string,answer:int,opts:int,host:bool):void {
+        let text=Check.trim(result);
+        if(!host && Json.get(opts,"main")!=0 && Check.last(text)=="null"){
+            let lines=StringUtils.split(text,"\n");
+            lines.pop();text=lines.join("\n");
+        }
+        if(!host && StringUtils.startsWith(text,"\"") && StringUtils.endsWith(text,"\"")){
+            text=Json.text(Json.parse(text));
+        }
+        if(Json.kind(answer)=="number"){
+            Check.expect(JsonData.equal(text,Json.dump(answer)),"numeric answer "+text+" vs "+Json.dump(answer));
+        }else{Check.equal(text,Json.text(answer),"fixture result");}
+    }
+    function run(exe:string,args:string[],answer:int,opts:int,host:bool):void {
+        let trap=Json.get(opts,"trap")!=0;
+        let p=Check.command(System.sdk(),exe,args,trap?-1:0,20000);
+        if(trap){return;}
+        this.answer(p.stdout,answer,opts,host);
+        if(host && Json.get(opts,"stats")!=0){this.scheduler(p.stderr,Json.get(opts,"stats"));}
+    }
+    function check(row:int,host:bool):void {
+        let dir=Check.temp();let src=dir+"/main.pg";
+        let answer=Json.item(row,1);let opts=Json.item(row,2);
+        Fs.create(src,Json.text(Json.item(row,0)));
+        let files=Json.get(opts,"files");
+        if(files!=0){
+            for(name of Json.keys(files)){
+                Check.expect(Path.inside(dir,dir+"/"+name),"fixture path");
+                Fs.create(dir+"/"+name,Json.str(files,name));
+            }
+        }
+        let name=Json.get(opts,"main")!=0?"main":"run";
+        let out=dir+(host?"/probe.wasm":"/probe.pgi");
+        let build=["build",src,"-o",out];
+        if(host){build.push("--target=wasm-host");}
+        if(Json.get(opts,"reject")!=0){Check.reject(dir,build);return;}
+        Check.report(dir,build);
+        if(host){
+            let args=[out,"--scheduler-stats"];
+            if(name!="main"){args.push("--invoke");args.push("Probe_"+name);}
+            this.run(Tools.binary("pengu-wasm"),args,answer,opts,true);
+        }else{
+            for(tier of Check.tiers()){this.run(Tools.native(),[out,name,tier],answer,opts,false);}
+        }
+    }
+    function group(title:string,rows:int,pattern:string):int[] {
+        let count=0;let failures=0;
+        let prefix=StringUtils.split(title," ")[0];
+        for(i in 0..Json.count(rows)){
+            let key=prefix+"/"+i;
+            if(pattern!="" && Process.run("grep",["-E","-e",pattern],key+"\n").status!=0){continue;}
+            count++;
+            for(target in 0..2){
+                try{this.check(Json.item(rows,i),target==1);}
+                catch(err){failures++;IO.print(key+(target==1?" wasm ":" native ")+err);}
+            }
+        }
+        return [count,failures];
+    }
+    function main():void {
+        let dir=Check.file("reference-tests");
+        let argv=Process.args();let filter=argv.length>0?argv[0]:"";
+        let count=0;let failures=0;
+        for(file of Fs.list(dir)){
+            if(!StringUtils.startsWith(file,"r12-") || !StringUtils.endsWith(file,".json")){continue;}
+            let suite=Json.parse(Fs.utf8(dir+"/"+file));
+            let groups=suite;
+            if(Json.kind(suite)=="array"){
+                groups=Json.object();Json.put(groups,Path.stem(file),suite);
+            }
+            for(key of Json.keys(groups)){
+                let info=this.group(key,Json.get(groups,key),filter);
+                count+=info[0];failures+=info[1];
+            }
+        }
+        IO.print(""+count+" R12 fixtures on native and wasm-host, failures "+failures);
+        Check.expect(count>0 && failures==0,"R12 fixtures");
+    }
+}
+export {ReferenceTest}

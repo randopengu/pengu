@@ -1,0 +1,49 @@
+import {Scheduler,Pool} from "./pool.pg";
+import {Chat} from "./transcript.pg";
+import {Shell} from "./shell.pg";
+import {Port} from "../../../native/vm/ports.pg";
+import {Store,Weights} from "./weights.pg";
+import {Allocator,Convert,Pointer} from "../../../native/sys/memory.pg";
+import {Heap} from "../../../native/sys/heap.pg";
+
+struct Host { file:Store,chat:Chat,pool:Pool }
+component Elementary {
+    host function exp(x:decimal):decimal;
+
+    host function sin(x:decimal):decimal;
+    host function cos(x:decimal):decimal;
+}
+component CName {host function c_log(x:decimal):decimal;}
+component Device {
+    function integer(x:decimal):long {
+        if(x!=x){return 0;}
+        if(x>=2147483647.0){return 2147483647;}
+        if(x<= -2147483648.0){return bridgeZeroExtend(-2147483648);}
+        return bridgeZeroExtend(Convert.toInt(x));
+    }
+    function scalar(id:int,x:decimal):long {
+        if(id==261){return Pointer.number(Elementary.exp(x));}
+        if(id==262){return Pointer.number(CName.c_log(x));}
+        if(id==263){return Pointer.number(Elementary.sin(x));}
+        if(id==264){return Pointer.number(Elementary.cos(x));}
+        if(id==265){return this.integer(x);}
+        throw "unknown Qwen Chat math operation";
+    }
+    function check(r:Port):void {
+        if(r.args[0]==0){
+            let text=Heap.make(r.n);
+            Allocator.memcpy(Heap.data(text),r.x,8*r.n);
+            throw Pointer.getString(text);
+        }
+    }
+    function serve(d:Host,r:Port):long {
+        if(r.kind==0){return Shell.scalar(d.chat,r);}
+        if(r.id==256){return Pointer.number(Convert.fromLong(d.file.size));}
+        if(r.id==257){Weights.read(d.file,r,false);return 0;}
+        if(r.id==258 || r.id==259){Scheduler.map(d.pool,r);return 0;}
+        if(r.id==260){this.check(r);return 0;}
+        if(r.id>=300){Shell.words(d.chat,r);return 0;}
+        return this.scalar(r.id,Pointer.real(r.args[0]));
+    }
+}
+export {Device,Host}

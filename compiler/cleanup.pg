@@ -1,0 +1,117 @@
+import {C, Context} from "./context.pg";
+import {Finalizer} from "./model.pg";
+import {Contracts} from "./contracts.pg";
+import {Locals} from "./locals.pg";
+import {Write} from "./write.pg";
+import {Copies} from "./copies.pg";
+
+component Cleanup {
+    function suffix(c:C):int {
+        let i=Copies.close(c,c.pos,123,125)+1;
+        if(c.tok[i]==302){return 1;}
+        if(c.tok[i]!=238){Context.failAt(c,102,c.at[i]);}
+        i=i+1;
+        if(c.tok[i]==40){i=Copies.close(c,i,40,41)+1;}
+        i=Copies.close(c,i,123,125)+1;
+        if(c.tok[i]==302){return 2;}
+        return 0;
+    }
+    function enter(c:C):Finalizer {
+        let f:Finalizer={mode:Locals.alloc(c,1),result:-1,error:Locals.alloc(c,4),
+            jumps:-1,paths:0,loops:c.loops,switches:c.switches};
+        Write.op(c,10);Write.word(c,0);Write.one(c,4,f.error);
+        let ty=c.methods[c.current].res;
+        if(ty!=3){
+            let stored=ty;
+            if(ty==1 || ty==2){Write.one(c,ty,0);}
+            else if(ty==4){Write.op(c,10);Write.word(c,0);}
+            else if(ty==5 || ty==6 || ty==8){Write.one(c,1,0);Write.one(c,25,ty);}
+            else{stored=ty+1000;Write.two(c,5,stored,0);}
+            f.result=Locals.alloc(c,stored);
+            Write.one(c,4,f.result);
+        }
+        c.ext.cleanups.push(f);
+        Write.mark(c,2,4);
+        Write.mark(c,2,3);
+        c.catcher= -2;
+        return f;
+    }
+    function status(c:C,f:Finalizer,n:int):void {
+        Write.one(c,1,n);Write.one(c,4,f.mode);
+        f.paths=f.paths|(1<<n);
+    }
+    function route(c:C,mode:int):void {
+        let list=c.ext.cleanups;
+        if(list.length!=0){
+            let f=list[list.length-1];
+            if(mode==1 || (f.loops==c.loops && (mode==4 || f.switches==c.switches))){
+                this.redirect(c,f,mode);
+                return;
+            }
+        }
+        if(mode==1){Contracts.exit(c);}
+        else{this.loopExit(c,mode+222);}
+    }
+    function loopExit(c:C,k:int):void {
+        if(c.loops==0 && (k==226 || c.switches==0)){Context.fail(c,174);}
+        Write.mark(c,12,k-224);
+        if(k==225){
+            Write.one(c,18,c.breaks);
+            c.breaks=c.used-1;
+        }else{
+            Write.one(c,18,c.continues);
+            c.continues=c.used-1;
+        }
+    }
+    function redirect(c:C,f:Finalizer,mode:int):void {
+        let res=c.methods[c.current].res;
+        if(mode==1 && res!=3){
+            if(res>=7 && res!=8){Write.two(c,5,res+1000,1);}
+            Write.one(c,4,f.result);
+        }
+        this.status(c,f,mode);
+        Write.mark(c,12,4);
+        Write.one(c,18,f.jumps);f.jumps=c.used-1;
+    }
+    function catchError(c:C,f:Finalizer,old:int):void {
+        this.status(c,f,0);
+        let normal=Write.branch(c,18);
+        Write.mark(c,14,0);
+        Write.chain(c,c.catcher);
+        c.catcher=old;
+        Write.one(c,4,f.error);
+        this.status(c,f,2);
+        Write.patch(c,normal);
+        Write.chain(c,f.jumps);
+        Write.mark(c,11,0);
+        c.ext.cleanups.pop();
+    }
+    function restore(c:C,f:Finalizer):void {
+        let ty=c.methods[c.current].res;
+        Write.one(c,3,f.result);
+        if(ty>=7 && ty!=8){Write.one(c,1,0);Write.one(c,8,ty+1000);}
+    }
+    function resume(c:C,f:Finalizer):void {
+        let mode=1;
+        while(mode<=4){
+            if((f.paths&(1<<mode))!=0){this.path(c,f,mode);}
+            mode=mode+1;
+        }
+    }
+    function path(c:C,f:Finalizer,mode:int):void {
+        Write.one(c,3,f.mode);Write.one(c,1,mode);Write.two(c,15,15677,1);
+        Write.mark(c,4,3);
+        let skip=Write.branch(c,19);
+        if(mode==2){
+            c.throwing=true;
+            Write.one(c,3,f.error);Write.one(c,29,c.catcher);
+            if(c.catcher!=-1){c.catcher=c.used-1;}
+        }else{
+            if(mode==1 && f.result>=0){this.restore(c,f);}
+            this.route(c,mode);
+        }
+        Write.patch(c,skip);
+        Write.mark(c,11,0);
+    }
+}
+export {Cleanup}

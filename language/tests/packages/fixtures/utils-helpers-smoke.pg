@@ -1,0 +1,9 @@
+// Smoke: packages/utils/helpers only (index pulls ArrayUtils HOF → invalid WASM today)
+import { Utils } from '../../../packages/utils/helpers.pg';
+
+component UtilsHelpersSmoke {
+    function main(): void {
+        let _v: int = Utils.min(1, 2);
+        log("utils helpers ok");
+    }
+}

@@ -1,0 +1,66 @@
+import {Fs,Path,Process,System} from "packages/node";
+
+component Build {
+    function none():string[] {let empty:string[]=[];return empty;}
+    function usage(message:string):void {System.error(message+"\n");System.exit(2);}
+    function env(key:string,fallback:string):string {
+        let value=System.env(key);
+        return value==""?fallback:value;
+    }
+    function fail(program:string,status:int):void {
+        if(status!=0){
+            System.error(program+" exited with status "+status+"\n");
+            System.exit(status);
+        }
+    }
+    function launch(program:string,argv:string[],dir:string,env:string[],out:string="",err:string="",timeout:int=0):void {
+        this.fail(program,Process.launch(program,argv,dir,env,"",out,err,timeout));
+    }
+    function run(program:string,argv:string[],dir:string="."):void {
+        let env:string[]=[];this.launch(program,argv,dir,env);
+    }
+    function to(program:string,argv:string[],out:string,dir:string="."):void {
+        let env:string[]=[];this.launch(program,argv,dir,env,out);
+    }
+    function read(program:string,argv:string[],dir:string="."):string {
+        let child=Process.at(program,argv,dir,false,"",120000);
+        if(child.status!=0){System.error(child.stderr);this.fail(program,child.status);}
+        return child.stdout.trim();
+    }
+    function node(argv:string[],dir:string="."):void {this.run(Process.node(),argv,dir);}
+    function task(file:string,argv:string[]):void {
+        this.node([System.sdk()+"/platform/node/task.mjs","--project",file].concat(argv));
+    }
+    function pengu(argv:string[],dir:string="."):void {
+        if(System.os()=="win32"){
+            this.node([System.sdk()+"/tools/portable.mjs"].concat(argv),dir);
+        }else{this.run(System.sdk()+"/bin/pengu",argv,dir);}
+    }
+    function record(program:string,argv:string[],path:string):void {
+        Fs.mkdir(Path.parent(path),false);
+        let status=Process.launch(program,argv,".",this.none(),"",path,"",0);
+        if(Fs.file(path)){System.print(Fs.utf8(path));}
+        this.fail(program,status);
+    }
+    function stage(parent:string):string {Fs.mkdir(parent,false);return Fs.temp(parent);}
+    function publish(source:string,path:string):void {
+        System.require(Fs.file(source) && Fs.size(source)>0,"empty build output: "+source);
+        Fs.mkdir(Path.parent(path),false);Fs.rename(source,path);
+    }
+    function stale(path:string,stamp:long):bool {
+        if(Fs.isLink(path)){return Fs.mtime(path)>stamp;}
+        if(Fs.directory(path)){
+            if(Fs.mtime(path)>stamp){return true;}
+            for(file of Fs.list(path)){if(this.stale(path+"/"+file,stamp)){return true;}}
+            return false;
+        }
+        return !Fs.file(path) || Fs.mtime(path)>stamp;
+    }
+    function changed(output:string,inputs:string[]):bool {
+        if(!Fs.file(output)){return true;}
+        let stamp=Fs.mtime(output);
+        for(input of inputs){if(this.stale(input,stamp)){return true;}}
+        return false;
+    }
+}
+export {Build}

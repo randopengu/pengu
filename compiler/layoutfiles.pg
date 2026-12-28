@@ -1,0 +1,37 @@
+import {C, Context} from "./context.pg";
+import {Layouts} from "./layouts.pg";
+
+component LayoutFiles {
+    function schema(path:int[]):bool {
+        let n=path.length;
+        if(n<4){return false;}
+        return path[n-4]==46 && path[n-3]==112 && path[n-2]==103 && path[n-1]==108;
+    }
+    function prepare(c:C):void {
+        let i=0;
+        while(i<c.first.length){
+            let units:int[]=[];
+            c.included.push(units);
+            if(this.schema(c.paths[i])){
+                c.unit=i;
+                c.pos=c.first[i];
+                c.layoutFile[i]=true;
+                while(Context.peek(c)!=0){Layouts.parse(c);}
+            }
+            i=i+1;
+        }
+    }
+    function include(c:C,target:int):void {
+        if(!c.layoutFile[target]){Context.fail(c,309);}
+        let i=0;
+        while(i<c.layouts.length){
+            let item=c.layouts[i];
+            if(item.unit==target && Layouts.imported(c,item.name)!=0){Context.fail(c,301);}
+            i=i+1;
+        }
+        c.included[c.unit].push(target);
+        Context.need(c,2);
+        Context.need(c,59);
+    }
+}
+export {LayoutFiles}

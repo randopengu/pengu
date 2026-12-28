@@ -1,0 +1,38 @@
+import {Assert,TestRunner} from "packages/test";
+import {JsonExample} from "./programs/packages/json.pg";
+import {PortableJson,JsonMinimal} from "packages/json";
+
+component JsonTests {
+    function main():void {
+        let suite=TestRunner.suite("PortableJson");
+        TestRunner.test(suite,"example",()=>{Assert.equal(JsonExample.main(),42);});
+        TestRunner.test(suite,"syntax and offset",()=>{
+            for(bad of ["00","-","1.","1e+","[1,]","{}[]","{\"a\":}","\"\\z\"","\"\\uxyzw\"","\"a\nb\""]){
+                Assert.throws(()=>{PortableJson.parse(bad);},"JSON at ");
+            }
+            Assert.throws(()=>{PortableJson.parse("[1 2]");},"JSON at 3");
+        });
+        TestRunner.test(suite,"duplicates, controls and legacy fragments",()=>{
+            let doc=PortableJson.parse("{\"a\":1,\"a\":2}");
+            Assert.equal(PortableJson.render(doc,PortableJson.get(doc,doc.root,"a")),"2");
+            Assert.equal(PortableJson.stringify(doc),"{\"a\":1,\"a\":2}");
+            Assert.equal(PortableJson.stringify(PortableJson.parse("\"\\u0001\\/\\b\\f\"")),"\"\\u0001/\\b\\f\"");
+            let zeros=PortableJson.parse("\"a\\u0000b\"");
+            Assert.equal(zeros.nodes[zeros.root].text,StringUtils.fromUnits([97,0,98]));
+            Assert.equal(PortableJson.stringify(zeros),"\"a\\u0000b\"");
+            Assert.throws(()=>{PortableJson.parse("\"\\ud800\"");},"surrogate");
+            Assert.equal(JsonMinimal.encodeString("\\u000a\n"),"\"\\\\u000a\\n\"");
+            Assert.equal(JsonMinimal.encodeIntArray3(-1,0,2),"[-1,0,2]");
+            Assert.throws(()=>{doc.nodes[0].text="01";PortableJson.stringify(doc);},"invalid scalar");
+        });
+        TestRunner.test(suite,"empty containers, mixed nesting and cycles",()=>{
+            let s="[{\"a\":[{},[],null],\"b\":{}},[],2]";
+            let doc=PortableJson.parse(s);
+            Assert.equal(PortableJson.stringify(doc),s);
+            doc.nodes[doc.root].children[0]=doc.root;
+            Assert.throws(()=>{PortableJson.stringify(doc);},"invalid tree");
+        });
+        TestRunner.finish(suite);
+    }
+}
+export {JsonTests}

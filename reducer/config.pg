@@ -1,0 +1,53 @@
+import {Args,Tools} from "../integration/common.pg";
+import {System,Json} from "packages/node";
+
+struct Config {fn:string,mode:string,tier:string,against:string,fuel:int,owned:bool}
+
+component Predicate {
+    function validate(c:Config):void {
+        let valid=c.fn!="" && !StringUtils.startsWith(c.fn,"-") && !StringUtils.startsWith(c.against,"-");
+        System.require(valid,"invalid Pengu function");
+        let modes=["compare","property","compile","differential","trap"];
+        let known=false;
+        for(mode of modes){if(mode==c.mode){known=true;}}
+        System.require(known && (c.tier=="vm" || c.tier=="jit"),"unsupported failure configuration");
+        System.require(c.fuel>=1 && c.fuel<=1000000000,"invalid fuel budget");
+        System.require((c.mode=="compare")==(c.against!=""),"unsupported comparison");
+    }
+    function options(args:string[]):Config {
+        let name=Args.next(args,"main");
+        let against=Args.take(args,"--against");
+        let chosen:string[]=[];
+        if(against!=""){chosen.push("compare");}
+        if(Args.flag(args,"--property")){chosen.push("property");}
+        if(Args.flag(args,"--compile-error")){chosen.push("compile");}
+        if(Args.flag(args,"--differential")){chosen.push("differential");}
+        System.require(chosen.length<=1,"select a single failure mode");
+        let mode=chosen.length>0?chosen[0]:"trap";
+        let tier=Args.flag(args,"--jit")?"jit":"vm";
+        if(tier=="vm"){Args.flag(args,"--vm");}
+        let fuel=Args.number(args,"--fuel",1000000,1,1000000000);
+        let c:Config={fn:name,mode:mode,tier:tier,against:against,fuel:fuel,owned:Args.flag(args,"--ownership")};
+        this.validate(c);
+        System.require(mode!="differential" || tier=="vm","--differential already runs both tiers");
+        return c;
+    }
+    function encode(c:Config):int {
+        let result=Json.object();
+        Json.set(result,"function",c.fn);Json.set(result,"mode",c.mode);Json.set(result,"tier",c.tier);
+        Json.put(result,"against",c.against==""?Json.parse("null"):Json.literal(c.against));
+        Json.setInt(result,"fuel",c.fuel);Json.put(result,"ownership",Json.flag(c.owned));
+        return result;
+    }
+    function decode(o:int):Config {
+        let other=Json.get(o,"against");
+        let c:Config={fn:Json.str(o,"function"),mode:Json.str(o,"mode"),tier:Json.str(o,"tier"),
+            against:Json.kind(other)=="null"?"":Json.text(other),fuel:Json.num(o,"fuel"),owned:Json.yes(o,"ownership")};
+        this.validate(c);return c;
+    }
+    function functionAt(image:int,name:string):int {
+        let id=Tools.entry(image,name);
+        return Json.item(Json.get(Json.get(image,"program"),"functions"),id);
+    }
+}
+export {Config,Predicate}

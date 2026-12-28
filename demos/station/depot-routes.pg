@@ -1,0 +1,27 @@
+component DepotRoutes {
+    @worker routePool[4]
+    function distances(): int[] {
+        let matrix: int[][] = [[2,4,3,5,1],[4,6,4,7,2]];
+        return matrix[0];
+    }
+    // Compute the ordered route energy estimates on the declared native pool.
+    function routeEnergySum():int {
+        let distances:int[]=this.distances();
+        let energy:int[]=distances.map((d:int)=>d*2-1);
+        let total:int=0;
+        for(let i:int=0;i<energy.length;i=i+1){total=total+energy[i];}
+        return total;
+    }
+    function reserveCost(n:int):int {return n*3+1;}
+    function reserveScore():int {return parallelMapReduce(reserveCost,[2,4],0,2);}
+    function requireDistance(zone:int):int {
+        let distances:int[]=this.distances();
+        if(zone<0 || zone>=distances.length){throw "Unknown route";}
+        return distances[zone];
+    }
+    function reportRoute(zone:int):void {
+        try { log("Route distance: "+this.requireDistance(zone)); }
+        catch(reason) { log("Route rejected: "+reason); }
+    }
+}
+export { DepotRoutes };

@@ -1,0 +1,47 @@
+import {Assert,TestRunner} from "packages/test";
+import {System,Fs,Process,Path,Project} from "packages/node";
+import {Build} from "packages/build";
+import {Wasm} from "packages/test/wasm.pg";
+import {Browser} from "packages/test/browser.pg";
+import {WebChecks} from "./web.pg";
+
+component PortablePackages {
+    function nativeRun(image:string,mode:string,count:int):void {
+        let args=["run",image,"PackageChecks.main",mode,"--arena-mib","64",
+            "--fuel","50000000","--jit-ir-mib","16"];
+        let run=Process.run(System.sdk()+"/bin/pengu",args);
+        Assert.equal(run.status,0,run.stderr);
+        Assert.equal(run.stdout.trim(),""+count,mode+" (a negative number identifies the failed example)");
+    }
+    function node(dir:string,root:string,count:int):void {
+        let file=dir+"/packages.wasm";
+        Fs.binary(file,Project.compile(root,"all.pg",false));
+        let id=Wasm.standalone(file);
+        Wasm.expect(id,"PackageChecks_main",[],count);
+        Wasm.close(id);
+    }
+    function page(dir:string,root:string,count:int):void {
+        WebChecks.run(dir,["web",Path.absolute(root+"/all.pgx"),"--out","packages.html"]);
+        let id=Browser.start();
+        Browser.page(id,960,720,false,true);
+        Browser.visit(id,dir+"/packages.html");
+        Browser.wait(id,"pengu-root[data-ready]");
+        Assert.equal(Browser.text(id,"pengu-root pre"),""+count);
+        Browser.clean(id);
+        Browser.close(id);
+    }
+    function main():void {
+        let dir=WebChecks.temp();
+        let root="tests/programs/packages";
+        let image=dir+"/packages.pgi";
+        let count=12;
+        Build.pengu(["build",root+"/all.pg","-o",image]);
+        let suite=TestRunner.suite("Portable packages");
+        TestRunner.test(suite,"VM",()=>{this.nativeRun(image,"--vm",count);});
+        TestRunner.test(suite,"LLVM",()=>{this.nativeRun(image,"--jit",count);});
+        TestRunner.test(suite,"Node without host imports",()=>{this.node(dir,root,count);});
+        TestRunner.test(suite,"offline Chrome",()=>{this.page(dir,root,count);});
+        TestRunner.finish(suite);
+    }
+}
+export {PortablePackages}

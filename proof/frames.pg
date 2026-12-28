@@ -1,0 +1,103 @@
+import {Json} from "packages/node";
+import {Session,Context,Term} from "./session.pg";
+import {Logic} from "./logic.pg";
+import {Query} from "./query.pg";
+import {Model} from "./model.pg";
+
+struct Frame {
+    name:string,code:int[],resultType:string,pc:int,pre:int,post:int,required:int,firstPost:int,
+    stack:Term[],locals:Term[],visited:int[]
+}
+struct Branch {frames:Frame[],path:string[],globals:Term[]}
+
+component Frames {
+    function empty(n:int):Term[] {
+        let values:Term[]=[];
+        let none=Logic.term("","");
+        for(i in 0..n){values.push(none);}
+        return values;
+    }
+    function begin(s:Session,id:int,args:Term[]):Frame {
+        let f=Context.fn(s,id);let meta=Context.meta(s,id);
+        let code=Json.values(Json.get(f,"code"));
+        let pre=meta==0?0:Json.num(meta,"input");
+        let first=0;
+        while(pre>0 && first<code.length){
+            if(Json.str(code[first],"op")=="assert"){pre--;}
+            first++;
+        }
+        if(pre!=0){throw "missing input contract in compiled function";}
+        let locals=this.empty(Json.count(Json.get(f,"locals")));
+        for(i in 0..args.length){locals[i]=args[i];}
+        let frame:Frame={name:Json.str(f,"name"),code:code,resultType:Json.str(f,"result"),
+            pc:0,pre:0,post:0,required:meta==0?0:Json.num(meta,"output"),firstPost:first,
+            stack:[],locals:locals,visited:arrayFill(code.length,0)};
+        return frame;
+    }
+    function take(stack:Term[],n:int):Term[] {
+        let values=stack.slice(stack.length-n);
+        for(i in 0..n){stack.pop();}
+        return values;
+    }
+    function copy(f:Frame):Frame {
+        let other:Frame={name:f.name,code:f.code,resultType:f.resultType,pc:f.pc,pre:f.pre,post:f.post,
+            required:f.required,firstPost:f.firstPost,stack:f.stack.slice(0),
+            locals:f.locals.slice(0),visited:f.visited.slice(0)};
+        return other;
+    }
+    function fork(p:Branch,condition:string,target:int):Branch {
+        let other:Branch={frames:[],path:p.path.slice(0),globals:p.globals.slice(0)};
+        for(f of p.frames){other.frames.push(this.copy(f));}
+        other.path.push(condition);
+        this.current(other).pc=target;
+        return other;
+    }
+    function current(p:Branch):Frame {return p.frames[p.frames.length-1];}
+    function location(f:Frame):string {return f.name+"@"+(f.pc-1);}
+    function fetch(f:Frame,limit:int):int {
+        f.visited[f.pc]++;
+        if(f.visited[f.pc]>limit){throw "reachable loop exceeds visit bound";}
+        return f.code[f.pc++];
+    }
+    function check(s:Session,p:Branch,f:Frame):bool {
+        let cond=f.stack.pop().code;
+        let reason="postcondition";
+        if(f.pc<=f.firstPost){
+            f.pre++;
+            if(p.frames.length==1){
+                if(!Query.feasible(s,p.path,cond)){return false;}
+                p.path.push(cond);return true;
+            }
+            reason="callee precondition";
+        }else{f.post++;}
+        let input=f.pc<=f.firstPost;
+        let n=input?f.pre:f.post;
+        this.require(s,p,f,cond,reason,n);
+        return true;
+    }
+    // Keep solver diagnostics and replay data independent of one another.
+    function require(s:Session,p:Branch,f:Frame,cond:string,reason:string,number:int=0):void {
+        let message=reason+" "+this.location(f);
+        if(number>0){message+=" #"+number;}
+        try {
+            Model.require(s,p.path,cond,message);
+        }catch(problem){
+            let site=Json.object();
+            Json.set(site,"function",f.name);
+            Json.setInt(site,"pc",f.pc-1);
+            if(number>0){
+                Json.set(site,"condition",f.pc<=f.firstPost?"input":"output");
+                Json.setInt(site,"number",number);
+            }
+            s.site=site;
+            throw problem;
+        }
+    }
+    function finish(s:Session,p:Branch):void {
+        let f=p.frames.pop();
+        if(f.post<f.required){throw "return without the expected output contract";}
+        if(p.frames.length==0){s.returns++;return;}
+        if(f.resultType!="void"){this.current(p).stack.push(f.stack.pop());}
+    }
+}
+export {Branch,Frame,Frames}

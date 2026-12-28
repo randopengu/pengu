@@ -1,0 +1,28 @@
+import {Fs, IO} from "packages/node";
+import {Check} from "./check.pg";
+
+component NodeValues {
+    function cli(dir:string,src:string,name:string,want:string):void {
+        let got=Check.run(dir,["node",src,name]);
+        Check.equal(got,want,name);
+    }
+    function main():void {
+        let dir=Check.temp();
+        let source=dir+"/strings.pg";
+        Fs.write(source,"component Labels { function words():string{return [\"red\",\"snow\",\"🐧\"].join(\" \");} "+
+            "function flag():bool{return [7,8].includes(8);} function number():int{return 152;} function blank():string{return \"\";} "+
+            "function fail():int{throw \"ice 🐧\";} } export {Labels}");
+        let wasm=dir+"/labels.wasm";
+        Check.run(dir,["build",source,"--target=node","-o",wasm]);
+        for(entry of [source,wasm]){
+            this.cli(dir,entry,"Labels_words","red snow 🐧");
+            this.cli(dir,entry,"Labels_number","152");
+            this.cli(dir,entry,"Labels_flag","true");
+            this.cli(dir,entry,"Labels_blank","");
+            let error=Check.reject(dir,["node",entry,"Labels_fail"],"ice 🐧");
+            Check.expect(!error.includes("unreachable"),"replace raw Wasm traps only for Pengu throws");
+        }
+        IO.print("Node reports typed strings, booleans, i32 values and uncaught Pengu errors from source and Wasm.");
+    }
+}
+export {NodeValues}

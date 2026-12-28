@@ -1,0 +1,62 @@
+component TomlDate {
+    private function number(s:string,start:int,width:int):int {
+        if(start+width>s.length){throw "Incomplete date or time";}
+        let n=0;
+        for(let i=start;i<start+width;i++){
+            if(s[i]<48 || s[i]>57){throw "Invalid date or time digit";}
+            n=n*10+s[i]-48;
+        }
+        return n;
+    }
+    private function calendar(s:string):void {
+        let year=this.number(s,0,4);
+        let month=this.number(s,5,2);
+        let day=this.number(s,8,2);
+        if(s[7]!=45 || month<1 || month>12){throw "Invalid month";}
+        let days=[31,28,31,30,31,30,31,31,30,31,30,31];
+        if(year%4==0 && (year%100!=0 || year%400==0)){days[1]=29;}
+        if(day<1 || day>days[month-1]){throw "Invalid day";}
+    }
+    private function hours(s:string,start:int):void {
+        let h=this.number(s,start,2);
+        let m=this.number(s,start+3,2);
+        if(s[start+2]!=58 || h>23 || m>59){throw "Invalid hour or minute";}
+    }
+    private function clock(s:string,start:int):int {
+        this.hours(s,start);
+        let seconds=this.number(s,start+6,2);
+        if(s[start+5]!=58 || seconds>59){throw "Invalid seconds";}
+        let i=start+8;
+        if(i<s.length && s[i]==46){
+            i++;let first=i;
+            while(i<s.length && s[i]>=48 && s[i]<=57){i++;}
+            if(i==first){throw "Missing fractional seconds";}
+        }
+        return i;
+    }
+    private function timestamp(s:string):string {
+        if(s[10]!=84 && s[10]!=116 && s[10]!=32){throw "Invalid date separator";}
+        let at=this.clock(s,11);
+        if(at==s.length){return "local-datetime";}
+        if(s[at]==90 || s[at]==122){at++;}
+        else{
+            if(s[at]!=43 && s[at]!=45){throw "Invalid UTC offset";}
+            this.hours(s,at+1);at+=6;
+        }
+        if(at!=s.length){throw "Invalid timestamp suffix";}
+        return "offset-datetime";
+    }
+    function kind(s:string):string {
+        if(s.length>=10 && s[4]==45 && s[7]==45){
+            this.calendar(s);
+            if(s.length==10){return "date";}
+            return this.timestamp(s);
+        }
+        if(s.length>=8 && s[2]==58){
+            if(this.clock(s,0)!=s.length){throw "Invalid time suffix";}
+            return "time";
+        }
+        return "";
+    }
+}
+export {TomlDate}

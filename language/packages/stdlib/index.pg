@@ -1,0 +1,19 @@
+// Standard library index
+// This file serves as entry point for stdlib package
+// Individual components are exported from their respective files
+
+// Import all components
+import { ArrayList } from './arraylist';
+import { HashMap } from './hashmap';
+import { Set } from './set';
+import { Queue } from './queue';
+import { Stack } from './stack';
+import { StringUtils } from './strings';
+
+// Export all components
+export { ArrayList };
+export { HashMap };
+export { Set };
+export { Queue };
+export { Stack };
+export { StringUtils };

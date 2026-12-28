@@ -1,0 +1,35 @@
+
+import {Json,Path,System,Fs} from "packages/node";
+
+// A request describes which host capability an asynchronous step needs.
+// Only the SDK launchers create these records. Application results are data.
+component Launch {
+    function limit(usage:string):void {System.error(usage+"\n");System.exit(2);}
+    function request(kind:string,path:string,args:string[]):int {
+        let task=Json.object();
+        Json.set(task,"kind",kind);Json.set(task,"path",path);Json.put(task,"args",Json.list(args));
+        return task;
+    }
+    function command(file:string,args:string[]):int {
+        let task=this.request("program",System.sdk()+"/"+file,args);
+        Json.set(task,"code",System.sdk());return task;
+    }
+    function media(argv:string[]):int {
+        if(argv.length==0 || argv[0]==""){this.limit("pengu node --media PATH/media.json [--headless | --replay ...]");}
+        let file=Path.absolute(argv.shift());
+        let task=this.request("media",file,argv);
+        let manifest=Json.parse(Fs.utf8(file));
+        let module=Json.str(manifest,"module");
+        if(module==""){throw "Missing module in media manifest";}
+        Json.set(task,"module",module);
+        if(argv.length>0 && argv[0]=="--headless"){this.format(task,argv);}
+        return task;
+    }
+    function format(task:int,argv:string[]):void {
+        if(argv.length>2 || (argv.length==2 && argv[1]!="--raw-json" && argv[1]!="--json")){
+            throw "Unknown frame format";
+        }
+        Json.set(task,"format",argv.length==2?argv[1]:"binary");
+    }
+}
+export {Launch}

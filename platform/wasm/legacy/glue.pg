@@ -1,0 +1,108 @@
+// The original c-host format pairs the module with a generated *_glue.h.
+// This reader consumes its macros and literal table as data only.
+import {Arena,Pointer} from "../../../native/sys/memory.pg";
+import {Heap} from "../../../native/sys/heap.pg";
+import {Utf} from "../../../native/sys/utf8.pg";
+import {Out,Writer} from "../../../native/sys/writer.pg";
+import {Parse} from "../../../native/sys/parse.pg";
+import {Files} from "../file.pg";
+import {Manifest,Metadata} from "../manifest.pg";
+
+struct Header { meta:Manifest,ctor:string,entry:string,tests:string }
+component Text {
+    function find(text:string,needle:string,start:int):int {
+        return Heap.find(Pointer.stringAddress(text),Pointer.stringAddress(needle),start);
+    }
+    function skip(text:string,start:int):int {
+        let i=start;
+        while(i<text.length && text[i]<=32){i++;}
+        return i;
+    }
+    function trim(text:string):string {
+        let end=text.length;
+        while(end>0 && text[end-1]<=32){end--;}
+        return StringUtils.substring(text,this.skip(text,0),end);
+    }
+    function tail(text:string,start:int):string {return StringUtils.substring(text,start,text.length);}
+    function lower(c:int):int {return c>=65 && c<=90?c+32:c;}
+}
+component Glue {
+    function path(module:string):string {
+        let dot=module.length;
+        for(i in 0..module.length){
+            if(module[i]==47){dot=module.length;}
+            if(module[i]==46 && i>0 && module[i-1]!=47){dot=i;}
+        }
+        return StringUtils.substring(module,0,dot)+"_glue.h";
+    }
+    function load(path:string):Header {
+        try{
+            let bytes=Files.read(path);
+            return this.parse(Utf.decode(bytes.data,bytes.n));
+        }catch(e){throw "read glue header "+path+": "+e;}
+    }
+    function define(lines:string[],name:string,required:bool):string {
+        let prefix="#define "+name+" \"";
+        for(raw of lines){
+            let line=Text.trim(raw);
+            if(!StringUtils.startsWith(line,prefix)){continue;}
+            let end=Text.find(line,"\"",prefix.length);
+            if(end>=0){return StringUtils.substring(line,prefix.length,end);}
+            break;
+        }
+        if(required){throw "missing #define "+name;}
+        return "";
+    }
+    function parse(text:string):Header {
+        let lines=StringUtils.split(text,"\n");
+        let m=Metadata.empty();
+        m.base=32768;m.pages=0;
+        m.componentName=this.define(lines,"PENGU_COMPONENT",true);
+        let h:Header={meta:m,ctor:this.define(lines,"PENGU_CONSTRUCTOR",true),
+            entry:this.define(lines,"PENGU_ENTRY",false),tests:this.define(lines,"PENGU_RUN_TESTS",false)};
+        let needle="pengu_static_strings[] = {";
+        let at=Text.find(text,needle,0);
+        if(at<0){throw "missing pengu_static_strings[] block";}
+        at+=needle.length;
+        let end=Text.find(text,"};",at);
+        if(end<0){throw "unterminated pengu_static_strings[] block";}
+        let chunk=StringUtils.substring(text,at,end);
+        for(line of StringUtils.split(chunk,"\n")){this.entry(m,Text.trim(line));}
+        return h;
+    }
+    function entry(m:Manifest,line:string):void {
+        if(line.length==0 || line[0]!=123){return;}
+        let comma=Text.find(line,",",1);
+        if(comma<0){return;}
+        let quote=Text.skip(line,comma+1);
+        if(quote>=line.length || line[quote]!=34){return;}
+        let ptr=Parse.i32(Text.trim(StringUtils.substring(line,1,comma)));
+        let out=this.literal(line,quote+1);
+        if(ptr<0 || ptr>67108864-out.n){throw "invalid static string offset";}
+        Metadata.literal(m,ptr,out.data,out.n);
+    }
+    function escape(c:int):int {
+        if(c==110){return 10;}
+        if(c==114){return 13;}
+        if(c==116){return 9;}
+        if(c==48){return 0;}
+        return c;
+    }
+    function literal(line:string,start:int):Writer {
+        let units:int[]=[];let i=start;
+        while(i<line.length){
+            let c=line[i++];
+            if(c==34){
+                let out=Out.make(8388612);Out.raw(out,StringUtils.fromUnits(units));Out.byte(out,0);
+                return out;
+            }
+            if(c==92){
+                if(i>=line.length){throw "truncated escape in glue string";}
+                c=this.escape(line[i++]);
+            }
+            units.push(c);
+        }
+        throw "unterminated string in glue entry";
+    }
+}
+export {Header,Glue,Text}

@@ -1,0 +1,100 @@
+import {Check} from "./check.pg";
+import {Source} from "./source.pg";
+import {Arena} from "../sys/memory.pg";
+
+component CallableTests {
+    function higherOrder():void {
+        Source.run("component Probe{function apply(x:int,f:(int)=>int):int{return f(x);}function run():int{"+
+            "let double=(x:int)=>x*2;return this.apply(5,double)+double(3);}}","16","run");
+        let choose=Source.compile("component Probe{function apply(x:int,f:(int)=>int):int{return f(x);}function run(flag:bool):int{"+
+            "let plus=(x:int)=>x+2;let minus=(x:int)=>x-3;let selected=flag?plus:minus;"+
+            "return this.apply(40,selected);}}");
+        Check.tiers(choose,"run","42","[true]");
+        Check.tiers(choose,"run","37","[false]");
+        Source.run("component Probe{function run():int{let y=2;let f=(x:int)=>x*y;return f(21);}}","42","run");
+        Source.reject("component Probe{function apply(x:int,f:(int)=>int):int{return f(x);}function run():int{"+
+            "let f=(x:long)=>x+3000000000;return this.apply(2,f);}}");
+    }
+    function captures():void {
+        Source.values("component P{function make(base:int):(int)=>int{let n:int=base;return (x:int)=>{n=n+x;return n;};"+
+            "}function run():int{let f=this.make(10);let g=this.make(20);let a=f(3);let b=g(4);"+
+            "return a+b+f(2);}function shared():int{let n:int=1;let a:()=>int=()=>n;"+
+            "let b:(int)=>int=(x:int)=>{n=n+x;return n;};n=20;return b(1)+a();}}",["run","shared"],["52","42"]);
+        Source.run("component P{function run():int{let n:int=20;let maker:()=>()=>int=()=>{return ()=>n;};"+
+            "let read=maker();n=42;return read();}}","42","run");
+        Source.run("component P{function run():int{let x:int=10;let f:(int)=>int=(x:int)=>x+1;let g:()=>int=()=>{"+
+            "let x:int=30;return x;};return f(1)+g()+x;}}","42","run");
+        Source.run("component P{function run():int{let n:int=40;let f:(int)=>int=(x)=>n+x;return f(2);}}","42","run");
+    }
+    function references():void {
+        Source.run("component Depot{@instance state{n:int=20;}function add(x:int):int{this.n=this.n+x;return this.n;"+
+            "}function maker():(int)=>int{return (x:int)=>this.add(x);}}component Probe{"+
+            "function inc(x:int):int{return x+1;}function apply(f:(int)=>int,x:int):int{return f(x);}"+
+            "function run():int{let d=Depot();let f:(int)=>int=d.add;let a=f(1);let g=d.maker();"+
+            "return g(20)+this.apply(inc,0);}}","42","run");
+        Source.run("component A{@instance state{n:int=20;}function step(x:int):int{return this.n+x;}}"+
+            "component B extends A{function step(x:int):int{return super.step(x)+100;}"+
+            "function ref():(int)=>int{return super.step;}}component P{function run():int{let b=B();"+
+            "let f=b.ref();return f(22);}}","42","run");
+        Source.run("component P{function run():int{let f:(int)=>int=(x:int)=>x+1;let g:(int)=>int=(x:int)=>f(x);"+
+            "f=(x:int)=>x*2;return g(21);}}","42","run");
+        Source.run("component P{function id<T>(x:T):T{return x;}function run():int{let a:int[]=[20,1];"+
+            "let f:()=>int=()=>{a[0]=a[0]+1;return a[0];};let g=this.id(f);return g()+f();}}","43","run");
+        let choices=Source.compile("component P{function run(flag:bool):int{let f=(x:int)=>x+1;let g=(x:int)=>x*2;let values=[f,g];"+
+            "let i:int=flag?1:0;return values[i](21);}}");
+        Check.tiers(choices,"run","42","[true]");
+        Check.tiers(choices,"run","22","[false]");
+    }
+    function effects():void {
+        Source.values("component P{state{n:int=0;}function run():int{let f:()=>int=()=>{this.n=this.n+1;throw \"bad\";};"+
+            "try{return 20+f();}catch(e){if(e==\"bad\"){return 42;}}return 0;}function fatal():int{"+
+            "let f:()=>int=()=>1/0;try{return f();}catch(e){return 42;}}function now():int{return this.n;}}",
+            ["run","fatal","now"],["42","!division by zero","1"]);
+        Source.run("component P{function run():int{let n:int=1;let f:()=>int=()=>{try{throw \"bad\";}catch(e){n=20;"+
+            "return n;}finally{n=n+2;}};return f()+n;}}","42","run");
+        Source.run("component P{function apply(f:(int)=>void):void{f(20);f(22);}function run():int{let n:int=0;"+
+            "let f:(int)=>void=(x:int)=>{n=n+x;};this.apply(f);return n;}}","42","run");
+    }
+    function loops():void {
+        let normal=Source.compile("component P{function run(k:int):int{let n:int=0;let f:(int)=>int=(limit:int)=>{let i:int=0;"+
+            "while(i<limit){n=n+1;i=i+1;}return n;};return f(k)+n;}}");
+        Check.boundaries(normal,"run","[5]",200);
+        Check.tiers(normal,"run","10","[5]");
+        let caught=Source.compile("component P{function run(k:int):int{let n:int=0;let f:(int)=>int=(limit:int)=>{let i:int=0;"+
+            "while(i<limit){n=n+1;i=i+1;}throw \"done\";};let read:()=>int=()=>n;try{f(k);}catch(e){"+
+            "return read();}return 0;}}");
+        Check.boundaries(caught,"run","[5]",180);
+        Check.tiers(caught,"run","5","[5]");
+    }
+    function reload():void {
+        let src="component P{function helper(x:int):int{return x+2;}function run():int{let f:(int)=>int=helper;"+
+            "return f(40);}function independent():int{return 1;}}";
+        let next=StringUtils.replace(src,"x+2","x+3");
+        Source.selective(Source.compile(src),Source.compile(next),"independent","42","43");
+    }
+    function signatures():void {
+        let bad=["component P{function run():int{let f:(int)=>int=(x:long)=>1;return f(1);}}",
+            "component P{function run():int{let f:(int)=>int=(x:int)=>{x=1;return x;};return f(1);}}",
+            "component P{function run():int{let f:()=>int=()=>1;return f(1);}}",
+            "component P{function run():int{let f:()=>int=()=>true;return f();}}",
+            "component P{function f(x:int):int{return x;}function run():int{let g:()=>int=this.f;return g();}}",
+            "component P{function run():int{let f=(x)=>x;return f(42);}}",
+            "component P{function run():int{let f=()=>{return 42;};return f();}}",
+            "component P{state{f:()=>int=()=>42;}function run():int{return 42;}}"];
+        for(src of bad){Source.reject(src);}
+        let p=Source.compile("component P{function make():()=>int{return ()=>42;}function run():int{return this.make()();}}");
+        for(name of p.entries){Check.ok(name!="P.make" && name!="make","public closure result");}
+        Check.tiers(p,"run","42");
+    }
+    function run():void {
+        let m=Arena.mark();
+        this.higherOrder();Arena.release(m);
+        this.captures();Arena.release(m);
+        this.references();Arena.release(m);
+        this.effects();Arena.release(m);
+        this.loops();Arena.release(m);
+        this.reload();Arena.release(m);
+        this.signatures();
+    }
+}
+export {CallableTests}

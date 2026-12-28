@@ -1,0 +1,112 @@
+import {TestRunner,Assert} from "packages/test";
+import {System,Process,Json,Fs,Result} from "packages/node";
+
+component ProfileTests {
+    function cli(args:string[]):Result {
+        return Process.run(System.sdk()+"/bin/pengu",args,"",60000);
+    }
+    function profile(args:string[]):int {
+        let p=this.cli(["profile"].concat(args).concat(["--json"]));
+        Assert.equal(p.status,0,p.stderr);
+        let report=Json.parse(p.stdout);
+        Assert.equal(Json.str(report,"schema"),"pengu-profile-v1");
+        return report;
+    }
+    function find(rows:int,name:string):int {
+        for(row of Json.values(rows)){
+            if(Json.str(row,"name")==name){return row;}
+        }
+        throw "missing "+name;
+    }
+    function sum(rows:int,key:string):decimal {
+        let n=0.0;
+        for(row of Json.values(rows)){n+=Json.numeric(Json.get(row,key));}
+        return n;
+    }
+    function totals(report:int):void {
+        let duration=Json.numeric(Json.get(report,"duration_ns"));
+        Assert.isTrue(duration>0.0);
+        for(key of ["functions","lines","files","stacks"]){
+            let rows=Json.get(report,key);
+            Assert.isTrue(this.sum(rows,"self_ns")==duration,key);
+            if(key!="stacks"){Assert.isTrue(this.sum(rows,"arena_bytes")==Json.numeric(Json.get(report,"arena_bytes")),key);}
+        }
+    }
+    function recursive(world:string,tier:string):void {
+        let report=this.profile([world,"recursion",tier,"--args","[8]","--repeat","2"]);
+        Assert.equal(Json.str(report,"tier"),tier=="--jit"?"llvm":"vm");
+        Assert.equal(Json.str(report,"stdout").trim(),"21");
+        Assert.equal(Json.num(report,"max_depth"),9);
+        Assert.equal(Json.count(Json.get(report,"files")),2);
+        let functions=Json.get(report,"functions");
+        let root=this.find(functions,"main.pg::World.recursion");
+        let fib=this.find(functions,"rules.pg::Rules.fib");
+        Assert.equal(Json.num(root,"calls"),2);
+        Assert.equal(Json.num(fib,"calls"),134);
+        Assert.equal(Json.num(fib,"line"),18);
+        Assert.isTrue(Json.numeric(Json.get(root,"inclusive_ns"))==Json.numeric(Json.get(report,"duration_ns")));
+        this.totals(report);
+    }
+    function fault(world:string,tier:string):void {
+        let failure=this.cli(["profile",world,"bad",tier,"--json"]);
+        Assert.notEqual(failure.status,0);
+        let report=Json.parse(failure.stdout);
+        Assert.equal(Json.str(report,"error"),"division by zero");
+        Assert.equal(Json.num(report,"error_line"),29);
+        Assert.equal(Json.str(Json.get(report,"site"),"function"),"main.pg::World.bad");
+    }
+    function memory(world:string,tier:string):void {
+        let report=this.profile([world,"make",tier,"--args","[1]","--repeat","3"]);
+        Assert.equal(Json.num(report,"arena_bytes"),96);
+        Assert.equal(Json.str(report,"stdout").trim(),"[1,2,3]");
+        this.totals(report);
+    }
+    function exports(world:string,dir:string):void {
+        let baseline=dir+"/before.json";let html=dir+"/report.html";let speedscope=dir+"/stacks.json";
+        let p=this.cli(["profile",world,"recursion","--args","[7]","--top","1","--html",html,
+            "--label","A <frame> & B","--speedscope",speedscope,"-o",baseline]);
+        Assert.equal(p.status,0,p.stderr);Assert.equal(p.stdout.trim(),"13");
+        Assert.includes(p.stderr,"functions by self_ns");
+        Assert.includes(p.stderr,"rules.pg:");
+        Assert.includes(Fs.utf8(html),"Pengu Profiler");Assert.includes(Fs.utf8(html),"World.recursion");
+        let old=Json.parse(Fs.utf8(baseline));let scope=Json.parse(Fs.utf8(speedscope));
+        Assert.equal(Json.str(old,"label"),"A <frame> & B");
+        Assert.isTrue(!Fs.utf8(html).includes("A <frame> & B"));
+        let data=Json.item(Json.get(scope,"profiles"),0);
+        Assert.equal(Json.str(data,"unit"),"nanoseconds");
+        Assert.equal(Json.num(data,"endValue"),Json.num(old,"duration_ns"));
+        Assert.equal(Json.count(Json.get(data,"weights")),Json.count(Json.get(data,"samples")));
+        let report=this.profile([world,"recursion","--args","[8]","--baseline",baseline]);
+        let fib=this.find(Json.get(report,"changes"),"rules.pg::Rules.fib");
+        Assert.equal(Json.num(fib,"calls"),26);
+        let before=Fs.hash(html);
+        Assert.notEqual(this.cli(["profile",world,"--html",html]).status,0);
+        Assert.equal(Fs.hash(html),before);
+    }
+    function ordinary(world:string,dir:string):void {
+        let image=dir+"/test.pgi";
+        let built=this.cli(["build",world,"-o",image]);
+        Assert.equal(built.status,0,built.stderr);
+        let normal=this.cli(["run",image,"--vm"]);
+        Assert.equal(normal.status,0);Assert.equal(normal.stderr,"");
+        let source=this.profile([world]);
+        let saved=this.profile([image,"--functions-only"]);
+        Assert.equal(Json.str(source,"image_sha256"),Fs.hash(image));
+        Assert.equal(Json.str(source,"stdout"),normal.stdout);
+        Assert.equal(Json.str(saved,"stdout"),normal.stdout);
+        Assert.isTrue(Json.yes(saved,"functions_only"));
+    }
+    function main():void {
+        let world=System.sdk()+"/tests/programs/world/main.pg";
+        let dir=Fs.temp("");let suite=TestRunner.suite("Pengu profiler");
+        for(tier of ["--vm","--jit"]){
+            TestRunner.test(suite,tier+" recursion and stack totals",()=>{this.recursive(world,tier);});
+            TestRunner.test(suite,tier+" arena allocation",()=>{this.memory(world,tier);});
+            TestRunner.test(suite,tier+" fault site",()=>{this.fault(world,tier);});
+        }
+        TestRunner.test(suite,"unchanged bytecode and program output",()=>{this.ordinary(world,dir);});
+        TestRunner.test(suite,"reports, comparison and exclusive files",()=>{this.exports(world,dir);});
+        TestRunner.finish(suite);
+    }
+}
+export {ProfileTests}

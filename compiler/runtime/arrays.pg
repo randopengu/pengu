@@ -1,0 +1,92 @@
+import {Memory} from "./memory.pg";
+
+// The public view is [length, elements...]. A shared cell before the view
+// locates the current backing store, even through aliases kept before a grow.
+component Arrays {
+    function backing(n:int,capacity:int,width:int,cell:int):int {
+        Memory.limit(capacity,width);
+        let p=Memory.alloc(16+capacity*width)+12;
+        let handle=cell;
+        if(handle==0){handle=p-8;}
+        Memory.store(p-12,handle);
+        Memory.store(handle,p);
+        Memory.store(p-4,capacity);
+        Memory.store(p,n);
+        return p;
+    }
+    function make(n:int,width:int):int {return this.backing(n,n,width,0);}
+    function current(p:int):int {
+        if(p<12){Memory.trap();}
+        return Memory.load(Memory.load(p-12));
+    }
+    function size(p:int):int {return Memory.load(this.current(p));}
+    function at(p:int,i:int,width:int):int {
+        let a=this.current(p);
+        return a+4+Memory.checked(i,Memory.load(a))*width;
+    }
+    function change(p:int,n:int,width:int):int {
+        Memory.limit(n,width);
+        let a=this.current(p);
+        let cap=Memory.load(a-4);
+        if(n<=cap){Memory.store(a,n);return a;}
+        let room=cap*2;
+        if(room<4){room=4;}
+        if(room<n || room>(268435456-16)/width){room=n;}
+        let b=this.backing(n,room,width,Memory.load(a-12));
+        Memory.copy(b+4,a+4,Memory.load(a)*width);
+        return b;
+    }
+    function insert(p:int,i:int,width:int):int {
+        let n=this.size(p);
+        let index=Memory.checked(i,n+1);
+        let start=this.change(p,n+1,width)+4+index*width;
+        Memory.copy(start+width,start,(n-index)*width);
+        return start;
+    }
+    function append(p:int,width:int):int {
+        return this.insert(p,this.size(p),width);
+    }
+    function remove(p:int,i:int,width:int):int {
+        let a=this.current(p);
+        let n=Memory.load(a);
+        let index=Memory.checked(i,n);
+        let start=a+4+index*width;
+        let last=a+4+(n-1)*width;
+        // Preserve the removed value while moving overlapping elements.
+        let saved=Memory.load(start);
+        let high=0;
+        if(width==8){high=Memory.load(start+4);}
+        Memory.copy(start,start+width,last-start);
+        Memory.store(last,saved);
+        if(width==8){Memory.store(last+4,high);}
+        Memory.store(a,n-1);
+        return last;
+    }
+    function pop(p:int,width:int):int {
+        return this.remove(p,this.size(p)-1,width);
+    }
+    function bound(i:int,n:int):int {
+        if(i<0){return i< -n?0:i+n;}
+        return i>n?n:i;
+    }
+    function slice(p:int,lo:int,hi:int,width:int):int {
+        let a=this.current(p);
+        let n=Memory.load(a);
+        let start=this.bound(lo,n);
+        let end=this.bound(hi,n);
+        let count=end>start?end-start:0;
+        let result=this.make(count,width);
+        Memory.copy(result+4,a+4+start*width,count*width);
+        return result;
+    }
+    function spread(start:int,bytes:int,width:int):void {
+        let chunk=width;
+        while(chunk<bytes){
+            let count=chunk;
+            if(chunk>bytes-chunk){count=bytes-chunk;}
+            Memory.copy(start+chunk,start,count);
+            chunk=chunk+count;
+        }
+    }
+}
+export {Arrays}

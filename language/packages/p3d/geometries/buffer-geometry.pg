@@ -1,0 +1,19 @@
+// Device vertices use float32. Expand an indexed xyz stream once at upload.
+component BufferGeometry {
+    function positionStride():int {return 12;}
+    function positionSize():int {return 3;}
+    function valid(first:int,count:int,total:int):bool {
+        return first>=0 && first<=total && count>=0 && count<=total-first && count%3==0;
+    }
+    function expand(positions:decimal[],indices:int[]):int[] {
+        if(indices.length%3!=0 || positions.length%3!=0){throw "Incomplete triangle or point";}
+        let out=arrayFill(indices.length*3,0);
+        for(let i=0;i<indices.length;i=i+1){
+            let index=indices[i];
+            if(index<0 || index>=positions.length/3){throw "Vertex out of bounds";}
+            for(let k=0;k<3;k=k+1){out[i*3+k]=bridgeF32ToBits(positions[index*3+k]);}
+        }
+        return out;
+    }
+}
+export {BufferGeometry}

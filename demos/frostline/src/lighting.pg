@@ -1,0 +1,67 @@
+import layout "./frame.pgl";
+import {Media} from "pengu:media";
+import {Fixed} from "packages/p3d/physics";
+import {Events} from "./events.pg";
+
+// The trace scene binds the two doors and nearest moving units separately.
+component Lighting {
+    function setup(app:Application):void {
+        app.shader.ray=Media.uniform(0,10);
+        app.shader.boss=Media.uniform(0,11);
+        app.shader.rook=Media.uniform(0,12);
+        app.shader.kite=Media.uniform(0,13);
+        app.shader.vex=Media.uniform(0,14);
+        app.shader.left=Media.uniform(0,15);
+        app.shader.right=Media.uniform(0,16);
+        app.shader.env=Media.uniform(0,17);
+        app.shader.post=Media.uniform(1,17);
+    }
+    function controls(game:Frame,b:int):void {
+        if(Events.pressed(game,b,262144)){
+            game.tracing=1-game.tracing;
+            Events.note(game,17-game.tracing);
+        }
+        if(Events.pressed(game,b,524288)){
+            game.visuals=game.visuals==7?0:7;
+            Events.note(game,game.visuals==0?19:18);
+        }
+        if(Events.pressed(game,b,1048576)){game.visuals=game.visuals^1;}
+        if(Events.pressed(game,b,2097152)){game.visuals=game.visuals^2;}
+        if(Events.pressed(game,b,4194304)){game.visuals=game.visuals^4;}
+    }
+    function actor(app:Application,loc:int,i:int):void {
+        if(i<0 || app.robots[i].kind==0){
+            Media.vector(loc,0,0,0,0);
+            return;
+        }
+        Media.vector(loc,app.robots[i].x,app.robots[i].y,app.robots[i].z,app.robots[i].kind);
+    }
+    function nearest(app:Application):void {
+        let left= -1;let right= -1;
+        let a=10240000;let b=a;
+        for(let i=0;i<app.robots.length;i=i+1){
+            if(app.robots[i].kind==0 || app.robots[i].kind>2){continue;}
+            let x=app.robots[i].x-app.player.x;
+            let z=app.robots[i].z-app.player.z;
+            let dist=x*x+z*z;
+            if(dist<a){right=left;b=a;left=i;a=dist;}
+            else if(dist<b){right=i;b=dist;}
+        }
+        this.actor(app,app.shader.left,left);
+        this.actor(app,app.shader.right,right);
+    }
+    function env(app:Application,loc:int):void {
+        Media.vector(loc,app.visuals&1,app.visuals&2,app.visuals&4,app.boost);
+    }
+    function upload(app:Application):void {
+        this.env(app,app.shader.env);
+        Media.vector(app.shader.ray,app.tracing,app.gateLift,app.relayLift,46);
+        if(app.tracing==0){return;}
+        this.actor(app,app.shader.boss,8);
+        this.actor(app,app.shader.rook,11);
+        this.actor(app,app.shader.kite,12);
+        this.actor(app,app.shader.vex,13);
+        this.nearest(app);
+    }
+}
+export {Lighting}

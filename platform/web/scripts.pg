@@ -1,0 +1,21 @@
+import {Project} from "packages/node";
+
+// Inline the SDK modules used by file: pages. Each bundle has one shared ABI.
+component Scripts {
+    function module(path:string):string {return Project.sdk("platform/"+path);}
+    function compiler():string {
+        let source=this.module("web/compiler.mjs");
+        let dep="import {bindPengu} from '../abi.mjs';";
+        return StringUtils.replace(source,dep,this.module("abi.mjs"));
+    }
+    function classic(sources:string[]):string {
+        let parts:string[]=[];
+        for(source of sources){
+            for(line of source.split("\n")){
+                parts.push(line.startsWith("export ")?StringUtils.substring(line,7,line.length):line);
+            }
+        }
+        return parts.join("\n");
+    }
+}
+export {Scripts}

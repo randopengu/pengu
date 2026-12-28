@@ -1,0 +1,28 @@
+import layout "../frostline/src/frame.pgl";
+import {Trace} from "../frostline/tests/trace.pg";
+
+component Recorder {
+    wasm function step(index:int,keys:int,dx:int,dy:int):void;
+}
+component Replay {
+    state { inputs:int[]=[]; }
+    function load(text:string):int {
+        this.inputs=Trace.parse(text);
+        return Trace.count();
+    }
+    function runs():int {return 2;}
+    function record(index:int):void {
+        if(index==1){Trace.variant(this.inputs);}
+        for(i in 0..Trace.count()){
+            let p=i*3;
+            Recorder.step(i,this.inputs[p],this.inputs[p+1],this.inputs[p+2]);
+        }
+    }
+    function position(last:Frame):int {return last.player.z;}
+    function equal(expected:string[],actual:string[]):bool {
+        if(expected.length!=this.runs() || actual.length!=expected.length){return false;}
+        for(i in 0..expected.length){if(expected[i]!=actual[i]){return false;}}
+        return true;
+    }
+}
+export {Replay}

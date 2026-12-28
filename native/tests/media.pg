@@ -1,0 +1,95 @@
+import {Devices,MediaSession} from "../../platform/media/devices.pg";
+import {Replay} from "../../platform/media/replay.pg";
+import {Sys} from "../../platform/media/sys.pg";
+import {Utf,Bytes} from "../sys/utf8.pg";
+import {Audio} from "../../platform/media/audio.pg";
+import {Memory,Arena} from "../sys/memory.pg";
+import {IO} from "../sys/io.pg";
+import {Resources,Zlib} from "../../platform/media/resources.pg";
+import {Bindings} from "../../platform/media/bindings.pg";
+
+component AudioTests {
+    function mix():void {
+        let s=Audio.create();s.voices=2;s.gain=900;
+        let clip=Arena.alloc(6);let out=Arena.alloc(8);
+        Memory.put16(clip,30000);Memory.put16(clip+2,-30000);Memory.put16(clip+4,20);
+        for(i in 0..2){s.clips[i]=clip;s.left[i]=3;}
+        Audio.mix(s,out,4);
+        let expected=[32767,32768,36,0];
+        for(i in 0..4){if(Memory.get16(out+2*i)!=expected[i]){throw "PCM mixing failed";}}
+    }
+}
+component MediaTests {
+    function write(path:string,s:string):void {
+        let p=Utf.cstr(s);
+        Sys.write(path,p,bridgeNarrow(Bytes.strlen(p)));
+    }
+    function fixture(dir:string):string {
+        let data=Arena.alloc(8);
+        Memory.put32(data,42);Memory.put32(data+4,77);
+        let buf=Arena.alloc(128);Memory.put32(buf,8);
+        let n=Arena.alloc(8);Memory.put64(n,124);
+        if(Zlib.compress2(buf+4,n,data,8,6)!=0){throw "test payload compression";}
+        Sys.write(dir+"/test.bin",buf,4+bridgeNarrow(Memory.get64(n)));
+        this.write(dir+"/test.trace","17 9 -2 first\n20 5 6\n");
+        let path=dir+"/media.json";
+        this.write(path,"{\"title\":\"Pengu\",\"payload\":\"test.bin\",\"image\":\"test.pgi\",\"programs\":[],\"uniforms\":[]}");
+        return path;
+    }
+    function slot(s:MediaSession,name:string):int {
+        for(i in 0..s.methods.length){if(s.methods[i].name==name){return i;}}
+        throw "unknown media method "+name;
+    }
+    function rejects(s:MediaSession,name:string,args:int[]):void {
+        let id=this.slot(s,name);
+        try{Devices.dispatch(s,id,args);}catch(e){return;}
+        throw "accepted invalid media command "+name;
+    }
+    function replay(s:MediaSession):void {
+        let t=s.replay;
+        if(Replay.step(t)!=1 || t.current.tag!="first"){throw "tagged sample";}
+        if(Devices.dispatch(s,this.slot(s,"sampleKey"),[])!=17){throw "input key";}
+        if(Devices.dispatch(s,this.slot(s,"sampleY"),[])!= -2){throw "signed axis";}
+        if(Replay.step(t)!=1 || t.current.tag!="" || Replay.step(t)!=0){throw "replay length";}
+        try{Replay.sample("4 0 0 first",["first"]);}catch(e){return;}
+        throw "accepted duplicate captures";
+    }
+    function audio(s:MediaSession):void {
+        let a=s.display.sound;
+        if(Audio.open(a,48000,2,900)!=1){throw "SDL dummy audio";}
+        try{
+            Audio.play(a,s.assets,0,4);
+            Audio.silence(a);
+            if(a.left[0]!=0){throw "queued PCM clip after silence";}
+        }finally{Audio.close(a);}
+    }
+    function run(dir:string):void {
+        AudioTests.mix();
+        let methods=Bindings.register();
+        if(methods.length!=47 || methods[1].arity!=5 || methods[46].name!="report"){throw "media API";}
+        let args=["--replay",dir+"/test.trace","--captures",dir+"/captures"];
+        let s=Devices.configure(this.fixture(dir),"test",args,methods);
+        try{
+            if(s.display.scene.maps.length!=16){throw "texture slots";}
+            if(Devices.dispatch(s,this.slot(s,"resourceSize"),[])!=8){throw "resource size";}
+            if(Devices.dispatch(s,this.slot(s,"readWord"),[4])!=77){throw "payload contents";}
+            this.rejects(s,"readWord",[5]);
+            this.rejects(s,"readWord",[-1]);
+            this.rejects(s,"screenHeight",[]);
+            this.rejects(s,"ratio",[1,0]);
+            this.replay(s);
+            this.audio(s);
+        }finally{Devices.close(s);}
+        this.rejects(s,"resourceSize",[]);
+        IO.out("Pengu media checks passed");
+    }
+}
+component Export {
+    function main(argc:int,argv:long):int {
+        try{
+            MediaTests.run(IO.args(argc,argv)[0]);
+            return 0;
+        }catch(e){IO.err(e);return 1;}
+        finally{Arena.release(0);}
+    }
+}

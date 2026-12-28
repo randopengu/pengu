@@ -1,0 +1,18 @@
+component Stack<T> {
+    @instance state { items:T[]=[]; }
+    function init():void {}
+    function push(item:T):void {this.items.push(item);}
+    function pop():T? {
+        if(this.isEmpty()){return null;}
+        return this.items.pop();
+    }
+    function peek():T? {
+        if(this.isEmpty()){return null;}
+        return this.items[this.items.length-1];
+    }
+    function size():int {return this.items.length;}
+    function isEmpty():bool {return this.items.length==0;}
+    function clear():void {this.items=[];}
+    function free():void {this.clear();}
+}
+export {Stack}

@@ -1,0 +1,11 @@
+document Redirect {
+render {
+<html lang="en"><head>
+  <meta charset="utf-8"/>
+  <meta name="robots" content="noindex"/>
+  <link rel="canonical" href={canonical}/>
+  <meta http-equiv="refresh" content="0;url=../"/>
+  <title>Pengu</title>
+</head><body><a href="../">Pengu</a></body></html>
+}
+}

@@ -1,0 +1,48 @@
+import {Assert,TestRunner} from "packages/test";
+import {MessagePackExample} from "./programs/packages/msgpack.pg";
+import {MessagePack} from "packages/msgpack";
+
+component MessagePackTests {
+    function main():void {
+        let suite=TestRunner.suite("MessagePack");
+        TestRunner.test(suite,"example",()=>{Assert.equal(MessagePackExample.main(),42);});
+        TestRunner.test(suite,"wide integers, UTF-8, extensions and floats",()=>{
+            let bytes=[154,192,195,194,162,0,65,202,63,192,0,0,203,192,4,0,0,0,0,0,0,212,255,99,207,255,255,255,255,255,255,255,255,211,128,0,0,0,0,0,0,0,206,255,255,255,255];
+            let doc=MessagePack.decode(bytes);
+            Assert.equal(doc.nodes[3].text.length,2);
+            Assert.near(doc.nodes[4].real,1.5,0.0);
+            Assert.near(doc.nodes[5].real,-2.5,0.0);
+            Assert.equal(doc.nodes[7].kind,"uint64");
+            Assert.array(MessagePack.encode(doc),bytes);
+        });
+        TestRunner.test(suite,"postorder for maps and empty containers",()=>{
+            let bytes=[130,161,97,146,192,144,161,98,128];
+            let tree=MessagePack.decode(bytes);
+            Assert.equal(tree.root,6);
+            Assert.array(tree.nodes[6].children,[0,3,4,5]);
+            Assert.array(tree.nodes[3].children,[1,2]);
+            Assert.array(MessagePack.encode(tree),bytes);
+        });
+        TestRunner.test(suite,"depth limit in both directions",()=>{
+            let bytes=arrayFill(64,145);bytes.push(128);
+            let doc=MessagePack.decode(bytes);
+            Assert.array(MessagePack.encode(doc),bytes);
+            let outer=MessagePack.value("array");outer.children=[doc.root];
+            doc.nodes.push(outer);doc.root=65;
+            Assert.throws(()=>{MessagePack.encode(doc);},"MessagePack depth exceeds 64");
+            bytes.insert(0,145);
+            Assert.throws(()=>{MessagePack.decode(bytes);},"MessagePack depth exceeds 64");
+        });
+        TestRunner.test(suite,"malformed values",()=>{
+            Assert.throws(()=>{MessagePack.decode([193]);},"reserved");
+            Assert.throws(()=>{MessagePack.decode([256]);},"byte");
+            Assert.throws(()=>{MessagePack.decode([129,128]);},"truncated");
+            Assert.throws(()=>{MessagePack.decode([161,255]);},"UTF-8");
+            Assert.throws(()=>{MessagePack.decode([163,237,160,128]);},"UTF-8");
+            Assert.throws(()=>{MessagePack.decode([219,255,255,255,255]);},"truncated");
+            Assert.throws(()=>{MessagePack.decode([0,1]);},"trailing");
+        });
+        TestRunner.finish(suite);
+    }
+}
+export {MessagePackTests}

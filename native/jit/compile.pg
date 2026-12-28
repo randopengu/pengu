@@ -1,0 +1,65 @@
+import {Profiler} from "../vm/profile.pg";
+import {Program} from "../image/model.pg";
+import {Graph} from "../image/graph.pg";
+import {Run} from "../vm/state.pg";
+import {Arena} from "../sys/memory.pg";
+import {IR,Sink} from "../llvm/ir.pg";
+import {IntrinsicsIR} from "../llvm/intrinsics.pg";
+import {Frame,Context} from "./frame.pg";
+import {Engine,EngineAPI} from "./llvm.pg";
+import {API} from "./api.pg";
+import {Control} from "./control.pg";
+import {IndexIR} from "./index.pg";
+
+component Indirect {
+    host function enter(address:long,r:Run,base:int):long;
+}
+component JIT {
+    function emit(e:Engine,p:Program,id:int,osr:int,limit:int,profile:long=0):void {
+        let ids=Graph.reachable(p,id);
+        let ops=0;
+        for(index of ids){ops+=p.methods[index].code.length;}
+        // A user can supply millions of operations. Saturate before the
+        // multiplication, and grow estimates up to the actual byte budget.
+        let estimate=limit;
+        if(ops<(limit-65536)/1200){estimate=ops*1200+65536;}
+        let o=IR.create(estimate+4096);
+        o.limit=limit+4096;
+        if(profile!=0){API.profile(o);}
+        API.declarations(o);IndexIR.declare(o);IntrinsicsIR.declarations(o);
+        for(index of ids){
+            let c:Context={points:Profiler.points(profile,index),p:p,f:p.methods[index],id:index,pc:0,o:o,slot:0,live:false,osr:index==id?osr:0,fastEnd:0};
+            Frame.start(c,profile!=0);
+            Control.body(c);
+        }
+        IR.text(o,"define i64 @pengu_entry(i64 %run,i32 %base) {\n");
+        IR.fmt(o,"  %v = call i64 @f$(i64 %run, i32 %base, i1 true)\n  ret i64 %v\n}\n",id);
+        if(o.n>limit){throw "reachable LLVM IR budget exceeded";}
+        e.functions=ids.length;
+        EngineAPI.parse(e,o);
+    }
+    function compile(p:Program,id:int,limit:int,osr:int=0):Engine {
+        let e=EngineAPI.empty();
+        this.compileInto(e,p,id,limit,osr);
+        return e;
+    }
+    function compileInto(e:Engine,p:Program,id:int,limit:int,osr:int=0,profile:long=0):void {
+        if(limit<2097152 || limit>33554432){throw "invalid LLVM IR limit";}
+        let mark=Arena.mark();
+        try{
+            API.register();
+            this.emit(e,p,id,osr,limit,profile);
+            Arena.release(mark);
+            EngineAPI.finish(e);
+            Arena.release(mark);
+        }catch(error){
+            EngineAPI.close(e);
+            throw error;
+        }
+    }
+    function run(e:Engine,r:Run,base:int):long {
+        if(e.code==0){throw "LLVM entry is closed";}
+        return Indirect.enter(e.code,r,base);
+    }
+}
+export {JIT}

@@ -1,0 +1,25 @@
+import {Compression} from "packages/compression";
+import {CompressionExample} from "./compression.pg";
+import {ZipExample} from "./zip.pg";
+
+component CodecsTest {
+    function reject(data:int[],size:int,limit:bool):bool {
+        try{Compression.gunzip(data,size);}
+        catch(e){return !limit || e.includes("limit");}
+        return false;
+    }
+    function main():int {
+        if(CompressionExample.main()!=42 || ZipExample.main()!=42){return 1;}
+        let bytes=[31,139,8,0,0,0,0,0,0,3,11,72,205,75,47,5,0,30,161,83,186,5,0,0,0];
+        let two=bytes.concat(bytes);
+        if(Compression.gunzip(two,10).length!=10 || !this.reject(two,9,true)){return 2;}
+        if(!this.reject(bytes.slice(0,-1),5,false)){return 3;}
+        if(!this.reject(bytes.concat(42),6,false)){return 4;}
+        bytes[17]=0;
+        if(!this.reject(bytes,5,false)){return 5;}
+        if(Compression.inflateRaw(Compression.deflateRaw([])).length!=0){return 6;}
+        if(Compression.gunzip(Compression.gzip([])).length!=0){return 7;}
+        return 42;
+    }
+}
+export {CodecsTest}

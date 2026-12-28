@@ -1,0 +1,27 @@
+import {PortableJson, JsonMinimal} from "packages/json";
+
+component JsonExample {
+    function depth():bool {
+        let nested=StringUtils.fromUnits(arrayFill(64,91))+"0"+StringUtils.fromUnits(arrayFill(64,93));
+        if(PortableJson.stringify(PortableJson.parse(nested))!=nested){return false;}
+        try{PortableJson.parse("["+nested+"]");}
+        catch(message){return message.includes("depth exceeds 64");}
+        return false;
+    }
+    function main():int {
+        if(!this.depth()){return 8;}
+        let nul=PortableJson.parse("\"x\\u0000y\"");
+        if(PortableJson.stringify(nul)!="\"x\\u0000y\""){return 9;}
+        let data=PortableJson.parse(" { \"rows\": [true, null, {\"🐧\":\"\\ud83d\\udc27\\u00e9\\n\"}, -9007199254740993.00e+07] } ");
+        let rows=PortableJson.get(data,data.root,"rows");
+        let list=data.nodes[rows].children;
+        let name=PortableJson.get(data,list[2],"🐧");
+        if(data.nodes[name].text!="🐧é\n"){return 1;}
+        if(PortableJson.render(data,list[3])!="-9007199254740993.00e+07"){return 2;}
+        data.nodes[name].text="A\t\"\\";
+        let output=PortableJson.stringify(data);
+        if(output!="{\"rows\":[true,null,{\"\\ud83d\\udc27\":\"A\\t\\\"\\\\\"},-9007199254740993.00e+07]}"){return 3;}
+        return JsonMinimal.parseIntFragment("42");
+    }
+}
+export {JsonExample}

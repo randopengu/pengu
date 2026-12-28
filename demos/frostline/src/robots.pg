@@ -1,0 +1,127 @@
+import layout "./frame.pgl";
+import {Events} from "./events.pg";
+import {Rivals} from "./rivals.pg";
+import { Bodies } from "./bodies.pg";
+import {Fixed} from "packages/p3d/math/fixed.pg";
+import { Trace } from "./trace.pg";
+import { Space } from "./space.pg";
+import { Shots } from "./shots.pg";
+import { Damage } from "./damage.pg";
+component Robots {
+    function spawn(game:Frame,slot:int,kind:int,x:int,y:int,z:int,hp:int):void {
+        let i:int=slot;
+        game.robots[i].kind=kind;game.robots[i].x=x;game.robots[i].y=y;game.robots[i].z=z;game.robots[i].health=hp;
+        game.robots[i].cooldown=65+slot*11%53;
+        game.robots[i].age=slot*49;game.robots[i].homeY=y;
+        game.robots[i].side=1;
+        if(slot%2==1){game.robots[i].side=-1;}
+        game.robots[i].yaw=2048;game.robots[i].pitch=0;
+        game.robots[i].homeX=x;game.robots[i].homeZ=z;
+    }
+    function populate(game:Frame):void {
+        this.spawn(game,0,1,-318,251,-145,65);
+        this.spawn(game,1,2,380,103,242,130);
+        this.spawn(game,2,1,760,515,440,65);
+        this.spawn(game,3,2,-566,103,664,130);
+        this.spawn(game,4,1,-1305,665,1360,65);
+        this.spawn(game,5,1,1265,612,1060,65);
+        this.spawn(game,6,2,274,439,1660,130);
+        this.spawn(game,7,1,-410,387,1870,65);
+        this.spawn(game,8,3,0,173,4750,1180);
+        this.spawn(game,9,1,1000,448,4290,65);
+        this.spawn(game,10,1,-1000,448,4290,65);
+        this.spawn(game,11,4,-340,91,7370,130);
+        this.spawn(game,12,4,1440,91,6520,130);
+        this.spawn(game,13,4,-325,901,9740,156);
+        this.spawn(game,14,1,-1360,545,7320,65);
+        this.spawn(game,15,1,1270,810,9140,65);
+        game.rivals=3;
+        game.bossHealth=1180;
+    }
+    function fire(game:Frame,i:int,offset:int):void {
+        let x:int=game.robots[i].x;
+        let y:int=game.robots[i].y+24;
+        let z:int=game.robots[i].z;
+        let dx:int=game.player.x-x;
+        let dy:int=game.player.y+105-y;
+        let dz:int=game.player.z-z;
+        let d:int=Fixed.divisor(dx,dy,dz);
+        let kind:int=1;
+        if(game.robots[i].kind==3){kind=2;}
+        Shots.launch(game,kind,x,y,z,(dx*1024+dz*offset)/d,dy*1024/d,(dz*1024-dx*offset)/d);
+        Events.sound(game,256);
+    }
+    function attack(game:Frame,i:int,d:int):void {
+        if(game.robots[i].cooldown>0){game.robots[i].cooldown=game.robots[i].cooldown-1;return;}
+        if(!Trace.visible(game,game.robots[i].x,game.robots[i].y+24,game.robots[i].z)){game.robots[i].cooldown=22;return;}
+        this.fire(game,i,0);
+        game.robots[i].cooldown=107+(game.robots[i].age%33);
+        if(game.robots[i].kind==2){game.robots[i].cooldown=83;}
+        if(game.robots[i].kind==3){
+            this.fire(game,i,185);
+            this.fire(game,i,-185);
+            game.robots[i].cooldown=62;
+            if(game.robots[i].health<540){game.robots[i].cooldown=38;}
+        }
+        if(d<170){Damage.player(game,14);}
+    }
+    function hover(game:Frame,i:int):void {
+        let y:int=game.robots[i].homeY+Fixed.sine(game.robots[i].age*19)*47/1024;
+        let x:int=game.robots[i].homeX+Fixed.sine(game.robots[i].age*11)*145/1024;
+        let z:int=game.robots[i].homeZ+Fixed.cosine(game.robots[i].age*14)*147/1024;
+        if(Space.clearance(game,x,y-46,z,55,96) && Bodies.canMove(game,i,x,y,z)){
+            game.robots[i].x=x;game.robots[i].y=y;game.robots[i].z=z;
+        }
+    }
+    function walk(game:Frame,i:int,x:int,z:int,d:int):void {
+        let r:int=53;
+        let pace:int=3;
+        if(game.robots[i].kind==3){r=160;pace=5;}
+        let advance:int=0;
+        if(d>738){advance=pace;}
+        if(d<462){advance=0-pace;}
+        let side:int=pace*game.robots[i].side;
+        let a:int=game.robots[i].x+(x*advance+z*side)/d;
+        let b:int=game.robots[i].z+(z*advance-x*side)/d;
+        let feet:int=game.robots[i].y-103;
+        if(game.robots[i].kind==3){feet=0;}
+        if(!this.valid(game,a,feet,b,r) || !Bodies.canMove(game,i,a,game.robots[i].y,b)){game.robots[i].side=0-game.robots[i].side;return;}
+        game.robots[i].x=a;game.robots[i].z=b;
+    }
+    function valid(game:Frame,x:int,y:int,z:int,r:int):bool {
+        if(y>200 && (z<1550 || z>1780)){return false;}
+        if(r>100 && z<3420){return false;}
+        if(r>100){return Space.clearance(game,x,y,z,r,346);}
+        return Space.clearance(game,x,y,z,r,206);
+    }
+    function update(game:Frame,i:int):void {
+        game.robots[i].age=game.robots[i].age+1;
+        game.robots[i].flash=Fixed.max(0,game.robots[i].flash-1);
+        let x:int=game.player.x-game.robots[i].x;
+        let z:int=game.player.z-game.robots[i].z;
+        let d:int=Fixed.divisor(x,0,z);
+        game.robots[i].yaw=Fixed.heading(x,z);
+        if(i>=11 && game.objective<3){return;}
+        if(game.robots[i].kind==4){Rivals.update(game,i,x,z,d);return;}
+        this.hunt(game,i,x,z,d);
+    }
+    function hunt(game:Frame,i:int,x:int,z:int,d:int):void {
+        if(game.robots[i].kind==1){this.hover(game,i);}
+        if(i>=8 && game.objective<2){return;}
+        if(game.robots[i].alert==0){
+            if(d>2200 || (game.robots[i].age%15)!=0){return;}
+            if(!Trace.visible(game,game.robots[i].x,game.robots[i].y,game.robots[i].z)){return;}
+            game.robots[i].alert=1;
+        }
+        if(game.robots[i].kind!=1){this.walk(game,i,x,z,d);}
+        this.attack(game,i,d);
+    }
+    function tick(game:Frame):void {
+        let i:int=0;
+        while(i<game.robots.length){
+            if(game.robots[i].kind!=0){this.update(game,i);}
+            i=i+1;
+        }
+    }
+}
+export {Robots}

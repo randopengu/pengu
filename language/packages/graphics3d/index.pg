@@ -1,0 +1,4 @@
+// 3D graphics package — math core + wireframe primitives
+import { Graphics3D } from './graphics3d.pg';
+import { Primitives3D } from './primitives3d.pg';
+export { Graphics3D, Primitives3D };

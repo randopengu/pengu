@@ -1,0 +1,17 @@
+import {Breather} from "./breather.pg";
+import {Gear} from "./gear.pg";
+import {Hair} from "./hair.pg";
+import {IO} from "packages/node";
+import {Geometry} from "packages/p3d/build/mesh.pg";
+import {Indexed} from "packages/p3d/build/indexed.pg";
+
+component Portrait {
+    function build():void {
+        Geometry.use(43);
+        Indexed.append(IO.bytes("art/hero/head.mesh"),0.001,1);
+        Indexed.append(IO.bytes("art/hero/eyes.mesh"),0.001,2);
+        Breather.build();Gear.build();
+        Hair.build();
+    }
+}
+export {Portrait}

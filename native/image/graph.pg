@@ -1,0 +1,158 @@
+import {Program,Func,Op,Ty} from "./model.pg";
+import {Arena} from "../sys/memory.pg";
+
+struct GraphBudget {left:int}
+struct Traversal {ids:int[],seen:bool[],budget:GraphBudget}
+component Graph {
+    function charge(b:GraphBudget,cost:int):void {
+        if(b.left<cost){throw "program graph analysis budget";}
+        b.left-=cost;
+    }
+    function link(f:Func,seen:int[],id:int,target:int):void {
+        if(seen[target]!=id){f.edges.push(target);seen[target]=id;}
+    }
+    function links(p:Program):void {
+        let seen=arrayFill(p.methods.length,-1);let budget:GraphBudget={left:32000000};
+        for(id in 0..p.methods.length){
+            let f=p.methods[id];
+            this.charge(budget,f.code.length);
+            for(q of f.code){
+                if(q.sp<0){continue;}
+                this.edge(p,f,q,id,seen,budget);
+            }
+        }
+    }
+    function direct(k:int):bool {return k==17 || k==28 || k==42 || k==44;}
+    function edge(p:Program,f:Func,q:Op,id:int,seen:int[],b:GraphBudget):void {
+        let k=q.tag;
+        if(this.direct(k)){this.link(f,seen,id,q.x);}
+        if(k==32){
+            this.charge(b,p.effects.length);
+            for(e of p.effects){if(e.slot==q.x){this.link(f,seen,id,e.target);}}
+        }
+        if(k==41){
+            this.charge(b,p.closures.length);
+            for(c of p.closures){if(c.ty==q.x){this.link(f,seen,id,c.target);}}
+        }
+    }
+    function workspace(p:Program,b:GraphBudget):Traversal {
+        let traversal:Traversal={ids:[],seen:arrayFill(p.methods.length,false),budget:b};
+        return traversal;
+    }
+    function traversal(p:Program):Traversal {
+        let b:GraphBudget={left:32000000};
+        return this.workspace(p,b);
+    }
+    function reachable(p:Program,id:int):int[] {
+        let b:GraphBudget={left:32000000};
+        return this.bounded(p,id,b);
+    }
+    function bounded(p:Program,id:int,b:GraphBudget):int[] {
+        return this.walk(p,id,this.workspace(p,b));
+    }
+    // The next traversal borrows and resets these same buffers. This keeps
+    // large sets of unrelated relations linear in method count, even when
+    // each of them needs its own reachability query.
+    function walk(p:Program,id:int,t:Traversal):int[] {
+        if(!bridgeU32Lt(id,p.methods.length)){throw "unknown entry";}
+        let seen=t.seen;let ids=t.ids;let b=t.budget;
+        for(i of ids){seen[i]=false;}
+        ids.resize(0,0);ids.push(id);seen[id]=true;
+        for(let i=0;i<ids.length;i++){
+            let f=p.methods[ids[i]];
+            this.charge(b,f.code.length);
+            if(f.edges.length>f.code.length){this.charge(b,f.edges.length-f.code.length);}
+            for(target of f.edges){
+                if(!seen[target]){seen[target]=true;ids.push(target);}
+            }
+        }
+        return ids;
+    }
+    function writes(q:Op):bool {
+        let k=q.tag;
+        if(k==6){return q.y!=0 && q.y!=6;}
+        return k==9 || k==14 || k==24 || k==28 || k==29 || this.moreWrites(k);
+    }
+    function moreWrites(k:int):bool {return k==32 || (k>=41 && k<=44) || k==47;}
+    function checkTree(p:Program,id:int,relation:bool,t:Traversal):void {
+        for(target of this.walk(p,id,t)){
+            let f=p.methods[target];
+            for(q of f.code){
+                if(relation && this.writes(q)){throw "relation has observable writes";}
+                if(!relation && q.tag>=42 && q.tag<=44){throw "parallel tasks cannot run during component startup";}
+            }
+        }
+    }
+    function check(p:Program):void {
+        let mark=Arena.mark();let t=this.traversal(p);
+        for(id in 0..p.methods.length){
+            if(p.methods[id].derived){
+                this.checkTree(p,id,true,t);
+            }
+        }
+        for(id of p.lifecycle){
+            this.checkTree(p,id,false,t);
+        }
+        Arena.release(mark);
+    }
+}
+component Effects {
+    function watched(t:int):bool {return t==2 || t==4 || Ty.number(t);}
+    function allowed(k:int,x:int):bool {
+        if(k==11){return x<=2 || x==10 || x==11;}
+        return k<=4 || k==10 || (k>=15 && k<=21 && k!=17) || this.other(k);
+    }
+    function other(k:int):bool {return (k>=25 && k<=27) || k==30 || k==36 || k==45;}
+    function handler(p:Program,f:Func,edges:int[]):void {
+        for(pc in 0..f.code.length){
+            let q=f.code[pc];let k=q.tag;
+            if(q.sp<0){continue;}
+            if(k==31 || k==32){
+                if(!this.watched(p.globals[q.x].ty)){throw "effect read/write requires scalar state";}
+                if(k==32){edges.push(q.x);}
+            }else{this.check(q,pc);}
+        }
+    }
+    function check(q:Op,pc:int):void {
+        let k=q.tag;
+        if((k==18 || k==19) && q.x<=pc){throw "effect handler must be acyclic";}
+        if(!this.allowed(k,q.x)){throw "effect handlers require scalar assignments and conditional expressions";}
+        if(k==15 || k==16){
+            if(!this.watched(q.y)){throw "effect expression requires scalar type";}
+        }
+    }
+    function visit(edges:int[][],marks:int[],slot:int):void {
+        if(marks[slot]==2){return;}
+        if(marks[slot]==1){throw "cyclic effect dependency at state slot "+slot;}
+        marks[slot]=1;
+        for(to of edges[slot]){this.visit(edges,marks,to);}
+        marks[slot]=2;
+    }
+    function signature(f:Func):void {
+        if(f.visibility!=0 || f.params!=0 || f.result!=3 || f.owner!=0 || f.derived || f.factory){
+            throw "invalid effect handler signature";
+        }
+    }
+    function validate(p:Program):void {
+        if(p.effects.length==0){return;}
+        let used=arrayFill(p.methods.length,false);
+        for(id of p.lifecycle){used[id]=true;}
+        let edges:int[][]=[];
+        for(g of p.globals){edges.push([]);}
+        for(e of p.effects){
+            this.ids(p,e.slot,e.target);
+            if(used[e.target]){throw "duplicate effect handler";}
+            used[e.target]=true;
+            this.signature(p.methods[e.target]);
+            this.handler(p,p.methods[e.target],edges[e.slot]);
+        }
+        let marks=arrayFill(edges.length,0);
+        for(i in 0..edges.length){this.visit(edges,marks,i);}
+    }
+    function ids(p:Program,slot:int,target:int):void {
+        if(!bridgeU32Lt(slot,p.globals.length)){throw "unknown effect trigger";}
+        if(!bridgeU32Lt(target,p.methods.length)){throw "unknown effect handler";}
+        if(!this.watched(p.globals[slot].ty)){throw "effect trigger requires scalar state";}
+    }
+}
+export {Graph,GraphBudget,Traversal,Effects}

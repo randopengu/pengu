@@ -1,0 +1,98 @@
+import {C,Context} from "../../compiler/context.pg";
+import {Frame,Places} from "../../compiler/ownership/places.pg";
+import {Func,Program,Op,Ty} from "./model.pg";
+
+// Reuse the compiler's place representation and loan checks, but take
+// all types, arities and edges from the independently verified program.
+component Loans {
+    function supported(p:Program,t:int):void {
+        let b=Ty.base(t);
+        if(b==9 || Ty.sum(b) || Ty.callable(b) || Ty.opaque(p,b)){
+            throw "PGO1007 ownership unavailable for "+Ty.name(t);
+        }
+    }
+    function modes(f:Func,count:int):int[] {
+        let modes=arrayFill(count,0);
+        for(i in 0..f.slots.length){if(f.slots[i]<count){modes[f.slots[i]]=f.modes[i];}}
+        return modes;
+    }
+    function start(p:Program,c:C,f:Func,a:Frame):void {
+        this.supported(p,f.result);
+        c.types=f.locals;c.next=f.locals.length;
+        c.modes=this.modes(f,c.next);
+        for(i in 0..c.next){
+            let t=f.locals[i];let mode=c.modes[i];
+            this.supported(p,t);
+            if(mode!=0 && !Places.heap(t)){throw "PGO1006 cannot borrow scalar";}
+            if(i<f.params && Places.heap(t)){a.locals[i]=Places.at(i,i,mode);}
+        }
+    }
+    function duplicate(k:int):bool {return k==0 || k==5 || k==6;}
+    function vector(c:C,a:Frame,q:Op):void {
+        let el=q.x-1000;let k=q.y;
+        if(this.duplicate(k) && Places.heap(el)){Context.fail(c,1004);}
+        let modes=arrayFill(q.arity,0);
+        if(k!=0){modes[0]=k==6?1:2;}
+        Places.arguments(c,a,modes);
+        if(k==0 || k==6){a.stack.push(-1);}
+        if(k==2 || k==4){a.stack.push(Places.value(el));}
+    }
+    function aggregate(p:Program,c:C,a:Frame,q:Op):void {
+        let k=q.tag;
+        if(k==5 || k==12){Places.arguments(c,a,arrayFill(q.arity,0));a.stack.push(-1);return;}
+        if(k==6){this.vector(c,a,q);return;}
+        if(k==7){Places.project(c,a,1);return;}
+        if(k==8){Places.pop(c,a);Places.project(c,a,q.x-1000);return;}
+        if(k==13){Places.project(c,a,p.records[Ty.ordinal(q.x)].types[q.y]);return;}
+        let modes=arrayFill(q.arity,0);modes[0]=2;
+        Places.arguments(c,a,modes);
+    }
+    function update(c:C,a:Frame,q:Op):void {
+        let index=q.y<0?Places.pop(c,a):0;
+        let target=Places.pop(c,a);
+        Places.check(c,a,target,1);
+        a.stack.push(target);
+        if(q.y<0){a.stack.push(index);}
+        a.stack.push(0);
+    }
+    function control(p:Program,c:C,f:Func,a:Frame,q:Op):void {
+        let k=q.tag;
+        if(k==17){
+            let callee=p.methods[q.x];
+            Places.arguments(c,a,this.modes(callee,callee.params));
+            if(callee.result!=3){a.stack.push(Places.value(callee.result));}
+            return;
+        }
+        if(k==21){
+            if(f.result!=3){Places.check(c,a,Places.pop(c,a),0);}
+            return;
+        }
+        if(k!=18 && k!=22){Places.pop(c,a);}
+    }
+    function scalar(k:int):bool {
+        if(k<=2 || k==10 || k==11 || k==15 || k==16){return true;}
+        return (k>=25 && k<=27) || k==30 || this.extended(k);
+    }
+    function extended(k:int):bool {return k==35 || k==36 || k==45;}
+    function simple(p:Program,c:C,a:Frame,q:Op):void {
+        let k=q.tag;
+        if(k==31 || k==32){
+            if(Places.heap(p.globals[q.x].ty)){throw "PGO1007 mutable aggregate state";}
+            if(k==32){Places.pop(c,a);}else{a.stack.push(0);}
+            return;
+        }
+        if(!this.scalar(k)){throw "PGO1007 unsupported instruction in ownership mode";}
+        for(i in 0..q.arity){if(Places.pop(c,a)!=0){Context.fail(c,1007);}}
+        a.stack.push(0);
+    }
+    function transfer(p:Program,c:C,f:Func,a:Frame,q:Op):void {
+        let k=q.tag;
+        if(k==46){this.update(c,a,q);return;}
+        if(k==3){Places.load(c,a,q.x);return;}
+        if(k==4){Places.store(c,a,q.x);return;}
+        if(bridgeU32Lt(k-5,10) && k!=10 && k!=11){this.aggregate(p,c,a,q);return;}
+        if(bridgeU32Lt(k-17,8)){this.control(p,c,f,a,q);return;}
+        this.simple(p,c,a,q);
+    }
+}
+export {Loans}

@@ -1,0 +1,29 @@
+component Frames {
+    // Both a pending stack value and an aliased array survive each call.
+    function sum(values:int[],left:int):int {
+        if(left==0){return 0;}
+        let current=values[0];
+        values[0]++;
+        return current+this.sum(values,left-1);
+    }
+    function add(a:int,b:int):int {return a+b;}
+    function accumulate(values:int[],count:int):int {
+        let result=0;
+        for(i in 0..count){result=this.add(result,values[i%2]);}
+        return result;
+    }
+    function fail():int {throw "stop";}
+    function middle(n:int):int {return n+this.fail();}
+    function main():int {
+        let values=[1,0];
+        let a=this.sum(values,6);
+        values[1]=0-a;
+        let b=this.accumulate(values,12);
+        try {return this.middle(a);}
+        catch(reason){
+            if(reason=="stop" && values[0]==7 && b== -84){return a*2;}
+            return 0;
+        }
+    }
+}
+export {Frames}

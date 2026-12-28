@@ -1,0 +1,8 @@
+import { Expression } from './Expression.pg';
+
+component EffectDeclaration {
+    @instance
+    state {
+        trigger: Expression;
+    }
+}

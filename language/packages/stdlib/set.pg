@@ -1,0 +1,36 @@
+component Set<T> {
+    @instance state { items:T[]=[]; }
+    function init():void {}
+    function add(item:T):bool {
+        if(this.contains(item)){return false;}
+        this.items.push(item);
+        return true;
+    }
+    function remove(item:T):bool {
+        let i=this.indexOf(item);
+        if(i<0){return false;}
+        this.items.remove(i);
+        return true;
+    }
+    function contains(item:T):bool {return this.indexOf(item)>=0;}
+    function size():int {return this.items.length;}
+    function getSize():int {return this.size();}
+    function isEmpty():bool {return this.items.length==0;}
+    function clear():void {this.items=[];}
+    function free():void {this.clear();}
+    function indexOf(item:T):int {
+        let i=0;
+        while(i<this.items.length){
+            if(this.items[i]==item){return i;}
+            i=i+1;
+        }
+        return -1;
+    }
+    function toArray():T[] {
+        let result:T[]=[];
+        let i=0;
+        while(i<this.items.length){result.push(this.items[i]);i=i+1;}
+        return result;
+    }
+}
+export {Set}

@@ -1,0 +1,23 @@
+import {SQLite} from "packages/db/sqlite";
+import {Streams} from "packages/streams";
+import {Clock} from "packages/clock";
+
+component LocalExample {
+    function main(path:string):int {
+        let t=Clock.now();
+        let file=Streams.open(path,"r",3);
+        let db=SQLite.open(":memory:");
+        try{
+            file.seek(4294967338);
+            if(file.read(1).length!=0 || file.tell()!=4294967338){return 1;}
+            file.seek(2);
+            let stmt=SQLite.prepare(db,"SELECT ?1");
+            try{
+                SQLite.bindInt(stmt,1,file.read(1)[0]);
+                if(!SQLite.step(stmt) || Clock.elapsed(t)<0 || file.size()!=5){return 2;}
+                return SQLite.columnInt(stmt,0);
+            }finally{SQLite.finalize(stmt);}
+        }finally{SQLite.close(db);file.close();}
+    }
+}
+export {LocalExample}

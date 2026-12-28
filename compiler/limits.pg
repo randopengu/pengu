@@ -1,0 +1,6 @@
+// The trusted system build combines compiler and native backend sources.
+// Both paths keep token offsets below the range used for synthetic symbols.
+component SourceBudget {
+    function units(system:bool):int {return system?900000:524288;}
+}
+export {SourceBudget}

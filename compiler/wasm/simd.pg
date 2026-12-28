@@ -1,0 +1,55 @@
+import {W, Bytes} from "./bytes.pg";
+
+// One dot product of 32 signed bytes and 32 packed binary32 values.
+// The inputs are ordinary growable int or long arrays. Validate both spans before
+// issuing an unaligned load. No host or access to raw pointers is exposed.
+component Simd {
+    function range(w:W,p:int,offset:int,unit:int,packed:bool):void {
+        Bytes.get(w,p);Bytes.sys(w,11);Bytes.set(w,p);
+        Bytes.get(w,offset);Bytes.val(w,0);w.out.push(72);
+        Bytes.get(w,offset);
+        Bytes.get(w,p);Bytes.transfer(w,1,false,0);
+        if(unit==1 || packed){
+            let width=packed?8:4;
+            Bytes.val(w,width/unit);w.out.push(108);
+        }
+        Bytes.val(w,32);w.out.push(107);w.out.push(74);
+        w.out.push(114);
+        Bytes.arg(w,4,64);
+        Bytes.val(w,1);Bytes.arg(w,36,2);w.out.push(0);w.out.push(11);
+        Bytes.get(w,p);Bytes.val(w,4);w.out.push(106);
+        Bytes.get(w,offset);
+        if(unit==4){Bytes.val(w,4);w.out.push(108);}
+        w.out.push(106);Bytes.set(w,p);
+    }
+    function vector(w:W,op:int):void {Bytes.arg(w,253,op);}
+    function load(w:W,ptr:int,op:int,offset:int):void {
+        Bytes.get(w,ptr);this.vector(w,op);
+        Bytes.u(w,0);Bytes.u(w,offset);
+    }
+    function lane(w:W,i:int):void {
+        Bytes.get(w,5);this.vector(w,31);w.out.push(i);
+    }
+    function dot(w:W,packed:bool):void {
+        w.out.push(1);w.out.push(2);w.out.push(123);
+        this.range(w,0,1,1,packed);
+        this.range(w,2,3,4,packed);
+        // Expand eight signed bytes at a time; accumulate four lanes in order.
+        for(let i=0;i<8;i=i+1){
+            if(i%2==0){
+                this.load(w,0,1,i*4);
+                Bytes.set(w,4);
+            }
+            Bytes.get(w,4);this.vector(w,167+i%2);
+            this.vector(w,250);
+            this.load(w,2,0,16*i);
+            this.vector(w,230);
+            if(i>0){this.vector(w,228);}
+        }
+        Bytes.set(w,5);
+        this.lane(w,0);this.lane(w,1);w.out.push(146);
+        this.lane(w,2);this.lane(w,3);w.out.push(146);
+        w.out.push(146);w.out.push(187);
+    }
+}
+export {Simd}

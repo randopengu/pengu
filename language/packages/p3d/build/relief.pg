@@ -1,0 +1,27 @@
+import {Fixed} from "../math/fixed.pg";
+
+// A tileable normal/height/roughness layer from the brightness of a diffuse
+// tile. Flat colors stay flat. Cross-tile differences wrap at the edges.
+component Relief {
+    function height(word:int):int {
+        return ((word&255)*3+((word>>8)&255)*6+((word>>16)&255))/10;
+    }
+    function pixel(d:int[],base:int,x:int,y:int,rough:int):int {
+        let row=base+y*256;
+        let col=base+x;
+        let n=this.height(d[row+x]);
+        let dx=this.height(d[row+((x-1)&255)])-this.height(d[row+((x+1)&255)]);
+        let dy=this.height(d[col+256*((y-1)&255)])-this.height(d[col+256*((y+1)&255)]);
+        let h=Fixed.clamp(n*2-42,0,255);
+        let r=Fixed.clamp(rough+(160-n)/5,52,230);
+        let u=Fixed.clamp(128+dx,0,255);let v=Fixed.clamp(128+dy,0,255);
+        return u|(v<<8)|(h<<16)|(r<<24);
+    }
+    function append(dest:int[],base:int,rough:int):void {
+        if(base<0 || base>dest.length-65536 || rough<0 || rough>255){throw "Invalid material tile";}
+        for(let y=0;y<256;y=y+1){
+            for(let x=0;x<256;x=x+1){dest.push(this.pixel(dest,base,x,y,rough));}
+        }
+    }
+}
+export {Relief}

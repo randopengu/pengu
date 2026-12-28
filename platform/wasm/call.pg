@@ -1,0 +1,134 @@
+import {Wamr} from "./api.pg";
+import {Wire} from "./binary.pg";
+import {Engine,Machine,Binding} from "./engine.pg";
+import {Memory,Pointer,Arena} from "../../native/sys/memory.pg";
+import {Utf} from "../../native/sys/utf8.pg";
+import {Heap} from "../../native/sys/heap.pg";
+import {Parse} from "../../native/sys/parse.pg";
+import {IO} from "../../native/sys/io.pg";
+
+struct Results { n:int,data:long }
+struct Imports { env:Binding[],math:Binding[] }
+
+component Link {
+    function matches(kind:int,code:int):bool {
+        let types="iIfF";let k=kind&255;
+        return k<4 && types[k]==code;
+    }
+    function signature(fn:long,sig:string):bool {
+        if(fn==0){return false;}
+        let n=Wamr.wasm_func_type_get_param_count(fn);
+        let k=Wamr.wasm_func_type_get_result_count(fn);
+        if(k>1 || sig.length!=n+k+2 || sig[n+1]!=41){return false;}
+        for(i in 0..n){
+            if(!this.matches(Wamr.wasm_func_type_get_param_valkind(fn,i),sig[i+1])){return false;}
+        }
+        return k==0 || this.matches(Wamr.wasm_func_type_get_result_valkind(fn,0),sig[n+2]);
+    }
+    function accepts(available:Binding[],name:string,fn:long):bool {
+        for(item of available){if(item.name==name){return this.signature(fn,item.signature);}}
+        return false;
+    }
+    function known(symbols:Imports,mod:string,name:string,fn:long):bool {
+        if(mod=="env"){return this.accepts(symbols.env,name,fn);}
+        if(mod=="pengu.math.v1"){return this.accepts(symbols.math,name,fn);}
+        return false;
+    }
+    function verify(module:long,symbols:Imports):void {
+        let count=Wamr.wasm_runtime_get_import_count(module);
+        // wasm_import_t has two LP64 name pointers, a kind, a linked flag
+        // and a type pointer. Check exact spelling and every result. WAMR
+        // accepts additional results on some otherwise matching imports.
+        let p=Arena.alloc(32);
+        for(i in 0..count){
+            Wamr.wasm_runtime_get_import_type(module,i,p);
+            if(Memory.get32(p+16)!=0){continue;}
+            let mark=Arena.mark();
+            let mod=Utf.stringOf(Memory.get64(p));let name=Utf.stringOf(Memory.get64(p+8));
+            if(Memory.get8(p+20)==0 || !this.known(symbols,mod,name,Memory.get64(p+24))){
+                throw "native ABI import mismatch: "+mod+"."+name;
+            }
+            Arena.release(mark);
+        }
+    }
+}
+
+component Call {
+    function lookup(m:Machine,name:string):long {
+        let mark=Arena.mark();
+        let fn=Wamr.wasm_runtime_lookup_function(m.instance,Utf.cstr(Wire.escapeExport(name)?"@"+name:name));
+        Arena.release(mark);
+        return fn;
+    }
+    function words(p:long,n:int):bool {
+        for(i in 0..n){if(Memory.get8(p+i)!=0){return false;}}
+        return true;
+    }
+    function typed(m:Machine,fn:long,params:int,results:int):bool {
+        if(fn==0 || Wamr.wasm_func_get_param_count(fn,m.instance)!=params){return false;}
+        if(Wamr.wasm_func_get_result_count(fn,m.instance)!=results){return false;}
+        let mark=Arena.mark();let p=Arena.alloc(params+results+1);
+        Wamr.wasm_func_get_param_types(fn,m.instance,p);
+        Wamr.wasm_func_get_result_types(fn,m.instance,p+params);
+        let ok=this.words(p,params+results);
+        Arena.release(mark);return ok;
+    }
+    function require(m:Machine,name:string,params:int,results:int,message:string):long {
+        let fn=this.lookup(m,name);
+        if(!this.typed(m,fn,params,results)){throw message+name;}
+        return fn;
+    }
+    function perform(m:Machine,fn:long,name:string,n:int,args:long,k:int,out:long):void {
+        let ok=Wamr.wasm_runtime_call_wasm_a(m.env,fn,k,out,n,args);
+        Engine.check(m,ok,name);
+    }
+    function lifecycle(m:Machine,name:string,required:bool):void {
+        let fn=this.lookup(m,name);
+        if(!this.typed(m,fn,0,0)){
+            if(required){throw "missing or incorrectly typed lifecycle export "+name;}
+            return;
+        }
+        this.perform(m,fn,name,0,0,0,0);
+    }
+    function word(m:Machine,fn:long,name:string,n:int,x:int,k:int):int {
+        let v=Arena.alloc(32);
+        Memory.put64(v,0);Memory.put64(v+8,x);
+        this.perform(m,fn,name,n,v,k,v+16);
+        if(k==0){return 0;}
+        return Memory.get32(v+24);
+    }
+    function validate(m:Machine,fn:long,count:int):int {
+        let n=Wamr.wasm_func_get_param_count(fn,m.instance);
+        let k=Wamr.wasm_func_get_result_count(fn,m.instance);
+        let p=Arena.alloc(n+k+1);
+        Wamr.wasm_func_get_param_types(fn,m.instance,p);
+        if(n!=count || !this.words(p,n)){
+            throw "--invoke supports i32 arguments only; signature mismatch";
+        }
+        Wamr.wasm_func_get_result_types(fn,m.instance,p);
+        for(i in 0..k){if(Memory.get8(p+i)>3){throw "unsupported export result type";}}
+        return k;
+    }
+    function invoke(m:Machine,name:string,values:int[]):Results {
+        let fn=this.lookup(m,name);
+        if(fn==0){throw "missing export "+name;}
+        let n=values.length;
+        let k=this.validate(m,fn,n);
+        let args=Arena.alloc(n*16+8);let out=Arena.alloc(k*16+8);
+        for(i in 0..n){Memory.put64(args+16*i,0);Memory.put64(args+16*i+8,values[i]);}
+        this.perform(m,fn,name,n,args,k,out);
+        let r:Results={n:k,data:out};return r;
+    }
+    function value(p:long):string {
+        let kind=Memory.get8(p);
+        if(kind==0){return ""+Memory.get32(p+8);}
+        if(kind==1){return Pointer.getString(Heap.digits(Memory.get64(p+8)));}
+        if(kind==2){return Parse.display32(Memory.get32(p+8));}
+        if(kind==3){return Parse.display(Pointer.real(Memory.get64(p+8)));}
+        throw "unsupported return type";
+    }
+    function print(r:Results):void {
+        for(i in 0..r.n){IO.out(this.value(r.data+16*i));}
+    }
+}
+export {Call,Results,Link,Imports}

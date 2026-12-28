@@ -1,0 +1,54 @@
+import {Service,Json} from "packages/node";
+import {Guest} from "packages/node/instance.pg";
+import {Assert} from "./assert.pg";
+
+// A module and its current instance live on a dedicated host worker.
+// Reopen the module for fresh memory or call functions on the existing instance.
+component Wasm {
+    function service():int {return Guest.service();}
+    function load(id:int,path:string):int {
+        return Guest.load(id,path);
+    }
+    function exportsOf(id:int):string[] {
+        let names:string[]=[];
+        for(entry of Json.values(Service.call(id,"exports",Json.array()))){
+            if(Json.str(entry,"kind")=="function"){names.push(Json.str(entry,"name"));}
+        }
+        return names;
+    }
+    function options(file:string,workers:int,bindings:int):int {return Guest.options(file,workers,bindings);}
+    function start(id:int,file:string="",workers:int=-1):void {Guest.start(id,file,workers);}
+    function standalone(path:string):int {
+        let id=this.service();
+        Assert.equal(Json.count(this.load(id,path)),0,path+" imports");
+        this.start(id);return id;
+    }
+    function input(name:string,words:int[]):int {return Guest.input(name,words);}
+    function call(id:int,name:string,words:int[]):int {
+        return Guest.invoke(id,name,words);
+    }
+    function zero(id:int,name:string):int {return this.call(id,name,[]);}
+    function integer(id:int,name:string,words:int[]):int {
+        return Json.number(this.call(id,name,words));
+    }
+    function expect(id:int,name:string,words:int[],value:int):void {
+        Assert.equal(this.integer(id,name,words),value,name);
+    }
+    function rejects(id:int,name:string,words:int[],kind:string):void {
+        let reply=Service.send(id,"call",this.input(name,words));
+        Assert.isTrue(Json.get(reply,"error")!=0,"expected rejection: "+name);
+        Assert.equal(Json.str(reply,"kind"),kind,name);
+    }
+    function read(id:int,kind:string,at:int,count:int):int {
+        return Guest.read(id,kind,at,count);
+    }
+    function write(id:int,kind:string,at:int,data:int):void {
+        Guest.write(id,kind,at,data);
+    }
+    function length(id:int,ptr:int):int {return Json.ints(this.read(id,"i32",ptr,1))[0];}
+    function array(id:int,ptr:int):int[] {
+        return Json.ints(this.read(id,"i32",ptr+4,this.length(id,ptr)));
+    }
+    function close(id:int):void {Guest.close(id);}
+}
+export {Wasm}

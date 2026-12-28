@@ -1,0 +1,94 @@
+import {Arena,Memory,Allocator} from "../../native/sys/memory.pg";
+import {IO} from "../../native/sys/io.pg";
+import {Assets,Resources} from "./resources.pg";
+import {SDL} from "./sdl.pg";
+
+// PCM clips borrow immutable little-endian asset bytes. The SDL device is
+// closed and joined before the asset region can be retired.
+struct Sound {
+    device:int,voices:int,gain:int,next:int,clips:long[],left:int[]
+}
+component Pointer {
+    host function sound(p:long):Sound;
+    host function address(s:Sound):long;
+}
+component Address {host function pengu_mix():long;}
+component Audio {
+    function create():Sound {
+        let s:Sound={device:0,voices:0,gain:0,next:0,clips:arrayFill(128,0),left:arrayFill(128,0)};
+        return s;
+    }
+    // This callback runs on the audio thread without allocation or I/O.
+    function mix(s:Sound,out:long,n:int):void {
+        for(i in 0..n){
+            let sum:long=0;
+            for(j in 0..s.voices){
+                if(s.left[j]==0){continue;}
+                let sample=(Memory.get16(s.clips[j])<<16)>>16;
+                sum+=sample;
+                s.clips[j]+=2;s.left[j]--;
+            }
+            let value=sum*s.gain/1000;
+            if(value< -32768){value= -32768;}
+            if(value>32767){value=32767;}
+            Memory.put16(out+2*i,bridgeNarrow(value));
+        }
+    }
+    function close(s:Sound):void {
+        if(s.device!=0){
+            SDL.SDL_CloseAudioDevice(s.device);
+            SDL.SDL_QuitSubSystem(16);
+            s.device=0;
+        }
+    }
+    function device(rate:int,s:Sound):int {
+        // SDL_AudioSpec, mono AUDIO_S16LSB, 512 samples per callback.
+        let spec=Arena.alloc(32);
+        Allocator.memset(spec,0,32);
+        Memory.put32(spec,rate);Memory.put16(spec+4,32784);
+        Memory.put8(spec+6,1);Memory.put16(spec+8,512);
+        Memory.put64(spec+16,Address.pengu_mix());
+        Memory.put64(spec+24,Pointer.address(s));
+        SDL.check(SDL.SDL_InitSubSystem(16));
+        let device=SDL.SDL_OpenAudioDevice(0,0,spec,0,0);
+        if(device==0){
+            let error=SDL.error();
+            SDL.SDL_QuitSubSystem(16);throw error;
+        }
+        return device;
+    }
+    function open(s:Sound,rate:int,voices:int,gain:int):int {
+        try{
+            if(!bridgeU32Lt(rate-8000,184001) || !bridgeU32Lt(voices-1,128) || !bridgeU32Lt(gain,4001)){
+                throw "invalid audio configuration";
+            }
+            let device=this.device(rate,s);
+            this.close(s);
+            s.voices=voices;s.gain=gain;s.device=device;s.next=0;
+            for(i in 0..voices){s.left[i]=0;}
+            SDL.SDL_PauseAudioDevice(device,0);
+        }catch(e){IO.err("Audio unavailable: "+e);}
+        return s.device==0?0:1;
+    }
+    function play(s:Sound,r:Assets,offset:int,count:int):void {
+        if(s.device==0){throw "audio not open";}
+        if(count<1 || count>1000000){throw "invalid PCM length";}
+        let clip=Resources.slice(r,offset,count*2);
+        SDL.SDL_LockAudioDevice(s.device);
+        let i=s.next;
+        s.clips[i]=clip;s.left[i]=count;s.next=(i+1)%s.voices;
+        SDL.SDL_UnlockAudioDevice(s.device);
+    }
+    function silence(s:Sound):void {
+        if(s.device==0){return;}
+        SDL.SDL_LockAudioDevice(s.device);
+        for(i in 0..s.voices){s.left[i]=0;}
+        SDL.SDL_UnlockAudioDevice(s.device);
+    }
+}
+component Export {
+    function pengu_mix(data:long,out:long,bytes:int):void {
+        Audio.mix(Pointer.sound(data),out,bytes/2);
+    }
+}
+export {Sound,Audio}

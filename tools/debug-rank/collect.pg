@@ -1,0 +1,40 @@
+import {System,Process,Fs,Json} from "packages/node";
+import {Programs,Pair} from "./native/programs.pg";
+
+component Collect {
+    function run(cli:string,file:string,source:string,n:int,expected:int):int {
+        Fs.write(file,source);
+        let p=Process.run(cli,["debug",file,"Sample.main","--args","["+n+"]","--json"]);
+        System.require(p.status==expected && p.stdout.startsWith("{"),p.stderr+p.stdout+"\n"+source);
+        let r=Json.parse(p.stdout);
+        System.require(Json.str(r,"schema")=="pengu-debug-v1","Unexpected debug schema");
+        return r;
+    }
+    function generate(cli:string,file:string,dir:string,group:string,i:int):void {
+        let pair=Programs.build(group,i);
+        let ok=this.run(cli,file,pair.healthy,pair.arg,0);
+        let fail=this.run(cli,file,pair.failing,pair.arg,1);
+        System.require(Json.num(ok,"status")==0 && Json.num(fail,"status")!=0,"Expected a passing control and one failure");
+        let record=Json.object();
+        Json.set(record,"group",group);Json.setInt(record,"variant",i);
+        Json.setInt(record,"line",pair.line);Json.put(record,"report",fail);
+        Fs.create(dir+"/"+group+"-"+i+".json",Json.dump(record));
+    }
+    function main():void {
+        let args=Process.args();
+        System.require(args.length>=2,"collect.pg <new directory> <train|test> [count] [path to CLI]");
+        let dir=args[0];let kind=args[1];
+        System.require(kind=="train" || kind=="test","choose train or test");
+        let groups=kind=="train"?Programs.train():Programs.test();
+        let count=args.length>2?Json.number(Json.parse(args[2])):18;
+        System.require(count>0 && count<=36,"select 1 to 36 variants");
+        let cli=args.length>3?args[3]:System.sdk()+"/bin/pengu";
+        let file=Fs.temp("")+"/sample.pg";
+        Fs.mkdir(dir,true);
+        for(group of groups){
+            for(i in 0..count){this.generate(cli,file,dir,group,i);}
+            System.print(group+"  "+count+" pairs\n");
+        }
+    }
+}
+export {Collect}

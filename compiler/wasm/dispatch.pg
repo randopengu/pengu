@@ -1,0 +1,77 @@
+import {Signature, Closure} from "../model.pg";
+import {W, Bytes} from "./bytes.pg";
+import {Flow} from "./flow.pg";
+
+// A closure holds a target index followed by the typed capture slots.
+// One statically typed dispatcher per signature checks the target before
+// unpacking the environment. No JavaScript trampoline or shared scratch.
+component Dispatch {
+    function make(w:W,id:int):void {
+        let caps=w.c.ext.closures[id].captures;
+        Bytes.val(w,(caps.length+1)*8);
+        Bytes.sys(w,8);
+        Bytes.arg(w,34,w.local);
+        Bytes.val(w,id);
+        Bytes.transfer(w,1,true,0);
+        let i=caps.length;
+        while(i>0){
+            let ty=caps[i-1];
+            let tmp=Bytes.temp(w,ty);
+            Bytes.set(w,tmp);
+            Bytes.get(w,w.local);Bytes.get(w,tmp);
+            Bytes.transfer(w,ty,true,i*8);
+            i=i-1;
+        }
+        Bytes.get(w,w.local);
+    }
+    function invoke(w:W,ty:int,handler:int):void {
+        Bytes.arg(w,16,w.dispatch+ty-40000);
+        Flow.check(w,handler>=0);
+    }
+    function types(w:W):void {
+        let i=0;
+        while(i<w.c.ext.signatures.length){
+            let s=w.c.ext.signatures[i];
+            w.out.push(96);
+            Bytes.u(w,s.params.length+1);w.out.push(127);
+            let j=0;
+            while(j<s.params.length){w.out.push(Bytes.kind(s.params[j]));j=j+1;}
+            if(s.res==3){w.out.push(0);}
+            else{w.out.push(1);w.out.push(Bytes.kind(s.res));}
+            i=i+1;
+        }
+    }
+    function arm(w:W,id:int,entry:Closure,s:Signature):void {
+        Bytes.get(w,0);Bytes.transfer(w,1,false,0);
+        Bytes.val(w,id);w.out.push(70);Bytes.arg(w,4,64);
+        let i=0;
+        while(i<entry.captures.length){
+            Bytes.get(w,0);
+            Bytes.transfer(w,entry.captures[i],false,(i+1)*8);
+            i=i+1;
+        }
+        i=0;
+        while(i<s.params.length){Bytes.get(w,i+1);i=i+1;}
+        Bytes.call(w,entry.target);
+        w.out.push(15);w.out.push(11);
+    }
+    function bodies(w:W):void {
+        let i=0;
+        while(i<w.c.ext.signatures.length){
+            let at=Bytes.begin(w);
+            w.out.push(0);
+            Bytes.get(w,0);w.out.push(69);
+            Bytes.arg(w,4,64);w.out.push(0);w.out.push(11);
+            let j=0;
+            while(j<w.c.ext.closures.length){
+                let target=w.c.ext.closures[j];
+                if(target.ty==40000+i){this.arm(w,j,target,w.c.ext.signatures[i]);}
+                j=j+1;
+            }
+            w.out.push(0);w.out.push(11);
+            Bytes.close(w,at);
+            i=i+1;
+        }
+    }
+}
+export {Dispatch}

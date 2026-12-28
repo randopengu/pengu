@@ -1,0 +1,94 @@
+import {IO,Buffer} from "../../../native/sys/io.pg";
+import {Read} from "../../../native/sys/read.pg";
+import {Utf,Bytes} from "../../../native/sys/utf8.pg";
+import {JSON,Json} from "../../../native/sys/json.pg";
+import {Build} from "./fixture.pg";
+import {Check} from "./assert.pg";
+
+component CliTests {
+    function program():Buffer {
+        let f=Build.begin();
+        Build.env(f,"__console_log_int","i","");
+        Build.env(f,"__pengu_native_async_spawn","ii","i");
+        Build.env(f,"__pengu_native_async_await","i","i");
+        Build.fn(f,"main","","",[65,42,16,0]);
+        Build.fn(f,"arbitrary_mapper","i","i",[32,0,32,0,108]);
+        Build.fn(f,"future","i","i",[65,0,32,0,16,1,16,2]);
+        Build.fn(f,"divide","i","i",[65,228,0,32,0,109]);
+        Build.fn(f,"afterLimit","","i",[65,204,8,64,0,26,65,42,16,0,65,8]);
+        Build.fn(f,"spin","","i",[3,64,12,0,11,65,0]);
+        // i32 42, i64 -42, binary32 0.1, binary64 -3.5.
+        Build.fn(f,"mixed","","iIfF",[65,42,66,86,67,205,204,204,61,68,0,0,0,0,0,0,12,192]);
+        return Build.mapped(f);
+    }
+    function bad():Buffer {
+        let f=Build.begin();Build.env(f,"pretendToWork","","i");
+        Build.fn(f,"main","","",[]);return Build.normal(f);
+    }
+    function read(dir:string,name:string):string {
+        let b=IO.load(dir+"/"+name,65536);
+        return Utf.decode(b.data,b.n);
+    }
+    function parse(s:string):Json {
+        // JSON frames may contain supplementary Unicode characters.
+        let data=Utf.cstr(s);
+        let b:Buffer={data:data,n:bridgeNarrow(Bytes.strlen(data))};
+        return JSON.parse(Read.fromBuffer(b));
+    }
+    function stats(dir:string,file:string,prefix:string):Json {
+        let s=this.read(dir,file);
+        Check.ok(StringUtils.startsWith(s,prefix),file);
+        return this.parse(StringUtils.substring(s,prefix.length,s.length));
+    }
+    function ui(dir:string):void {
+        let lines=StringUtils.split(this.read(dir,"ui.out"),"\n");
+        Check.equal(lines.length,5,"frame count");
+        for(i in 0..4){
+            let f=this.parse(lines[i]);
+            Check.ok(JSON.key(f,"protocol")=="pengu.ui.v1","UI protocol");
+            Check.equal(JSON.intKey(f,"seq"),i,"sequence");
+            let nodes=JSON.at(f,"nodes").items;
+            Check.equal(nodes.length,4,"native UI nodes");
+            if(i==1 || i==2){Check.ok(JSON.key(nodes[1],"value")=="kept 🐧","Unicode input");}
+            if(i==3){Check.ok(JSON.key(nodes[2],"text")=="Guestreplacement","event result");}
+        }
+        let stats=this.stats(dir,"ui.err","PENGU_UI_STATS ");
+        Check.equal(JSON.intKey(stats,"frames"),4,"UI statistics");
+        Check.equal(JSON.intKey(stats,"last_managed_strings"),2,"UI roots");
+        Check.contains(this.read(dir,"request.err"),"invalid native UI request");
+        Check.contains(this.read(dir,"eof.err"),"incomplete native UI request");
+    }
+    function legacy(dir:string):void {
+        Check.contains(this.read(dir,"legacy.out"),"OK (component Test)");
+        let trace=this.read(dir,"legacy.err");
+        Check.contains(trace,"[pengu] 1\n[pengu] 2\n");
+        Check.ok(StringUtils.endsWith(trace,"[pengu] 3\n[pengu] 4\n[pengu] 5\n"),"lifecycle and timer order");
+        let view=this.parse(this.read(dir,"tree.json"));
+        let lines=JSON.at(view,"lines").items;
+        Check.equal(lines.length,3,"SwiftUI lines");
+        Check.ok(JSON.key(lines[0],"font")=="largeTitle","heading");
+        Check.ok(JSON.key(lines[0],"text")=="Hello, Pengu!","getter text");
+        Check.ok(JSON.key(lines[1],"text")=="Count 42","getter scalar");
+        Check.ok(JSON.key(lines[2],"text")=="\n","line break");
+    }
+    function check(dir:string,darwin:bool):void {
+        Check.ok(this.read(dir,"default.out")=="42\n","default lifecycle entry");
+        Check.ok(this.read(dir,"mixed.out")=="42\n-42\n0.1\n-3.5\n","typed results");
+        Check.ok(this.read(dir,"parallel.out")=="9\n4\n64\n0\n49\n","isolated map order");
+        Check.ok(this.read(dir,"future.out")=="49\n","future result");
+        let stats=this.stats(dir,"future.err","PENGU_SCHEDULER ");
+        Check.equal(JSON.intKey(stats,"asyncSubmitted"),1,"submitted jobs");
+        Check.equal(JSON.intKey(stats,"asyncThreadCount"),1,"observed worker count");
+        Check.equal(JSON.intKey(stats,"asyncJoined"),1,"joined jobs");
+        Check.ok(this.read(dir,"trap.out")=="","partial results on trap");
+        Check.contains(this.read(dir,"trap.err"),"parallel input 1");
+        Check.contains(this.read(dir,"fuel.err"),"fuel");
+        Check.contains(this.read(dir,"growth.err"),"memory grow exceeds limit");
+        Check.ok(this.read(dir,"growth.out")=="","side effect after memory limit trap");
+        Check.contains(this.read(dir,"import.err"),"pretendToWork");
+        this.ui(dir);
+        if(darwin){this.legacy(dir);}
+        IO.out("Standalone executable transcripts passed");
+    }
+}
+export {CliTests}

@@ -1,0 +1,12 @@
+// Math package index
+// This file serves as entry point for math package
+// Individual components and constants are exported from math.cg
+
+// Import Math component
+import { Math } from './math';
+
+// Export Math component
+export { Math };
+
+// Convenience constants (access via Math component methods)
+// Math.PI(), Math.E(), Math.MAX_INT(), Math.MIN_INT()

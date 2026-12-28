@@ -1,0 +1,104 @@
+import layout "./frame.pgl";
+import { Assets } from "./assets.pg";
+import {Fixed} from "packages/p3d/math/fixed.pg";
+import {PerspectiveCamera} from "packages/p3d/cameras/perspective-camera.pg";
+import {WebGLRenderer} from "packages/p3d/renderers/webgl-renderer.pg";
+import {Portrait} from "./portrait.pg";
+import {Particles} from "./particles.pg";
+import {Lighting} from "./lighting.pg";
+import { Media } from "pengu:media";
+
+component Renderer {
+    function resize(app:Application):void {
+        let w:int=Media.screenWidth();
+        let h:int=Media.screenHeight();
+        app.viewport.width=Fixed.max(16,PerspectiveCamera.fitWidth(w,h,16,9));
+        app.viewport.height=app.viewport.width*9/16;
+        app.viewport.x=(w-app.viewport.width)/2;
+        app.viewport.y=(h-app.viewport.height)/2;
+    }
+    function screen(app:Application):void {
+        Media.viewport(app.viewport.x,app.viewport.y,app.viewport.width,app.viewport.height);
+    }
+    function loading(app:Application):void {
+        this.resize(app);
+        this.screen(app);
+        Media.clearColor(12,35,61);
+        Media.clear(1);
+        Media.blend(1);
+        Media.uniformInt(app.shader.mode,3);
+        Media.vector(app.shader.a,331,286,255,630);
+        Media.vector(app.shader.b,121,0,0,0);
+        Assets.draw(app,140);
+        Media.present();
+    }
+    function batch(app:Application,lo:int,hi:int,kind:int):void {
+        Media.uniformInt(app.shader.mode,kind);
+        let i:int=0;
+        let count:int=app.commands.index(app.drawEnd);
+        while(i<count){
+            let id:int=app.commands[i].mesh;
+            if(id>=lo && id<hi){
+                Media.vector(app.shader.a,app.commands[i].x,app.commands[i].y,
+                    app.commands[i].z,app.commands[i].yaw);
+                Media.vector(app.shader.b,app.commands[i].pitch,app.commands[i].roll,
+                    app.commands[i].scale,app.commands[i].effect);
+                Assets.draw(app,id);
+            }
+            i=i+1;
+        }
+    }
+    function setEffects(app:Application,location:int):void {
+        let fade:int=560;
+        if(app.mode==1){fade=35;}
+        if(app.mode==2){fade=0;}
+        Media.vectorReal(location,Media.ratio(app.camera.muzzle,3),Media.ratio(app.player.hurt,21),
+            Media.ratio(app.pickupFlash,18),Media.ratio(fade,1000));
+    }
+    function view(app:Application):void {
+        let pi:int=Media.ratio(314159265,100000000);
+        Media.vectorReal(app.shader.eye,Media.ratio(app.player.x,1),Media.ratio(app.camera.eyeY,1),
+            Media.ratio(app.player.z,1),Media.ratio(app.clock,60));
+        Media.vectorReal(app.shader.view,Media.multiply(Media.ratio(app.player.yaw,2048),pi),
+            Media.multiply(Media.ratio(app.player.pitch,2048),pi),Media.ratio(16,9),Media.ratio(143,100));
+        if(app.lightOffset==0){Media.vector(app.shader.light,0,0,0,0);return;}
+        let i:int=app.shots.index(app.lightOffset);
+        let light:int=1;
+        if(app.shots[i].kind==3){light=-1;}
+        Media.vector(app.shader.light,app.shots[i].x,app.shots[i].y,app.shots[i].z,light);
+    }
+    function paint(app:Application):void {
+        this.resize(app);
+        let unit:int=Fixed.clamp(app.viewport.width/16,1,120);
+        WebGLRenderer.beginPass(2,unit*16,unit*9,0);
+        this.setEffects(app,app.shader.fx);
+        this.view(app);
+        Lighting.upload(app);
+        Media.uniformInt(app.shader.mode,4);
+        Assets.draw(app,0);
+        Media.depthTest(1);
+        Media.uniformInt(app.shader.mode,0);
+        Assets.draw(app,1);
+        Assets.draw(app,2);
+        this.batch(app,3,60,1);
+        Media.depthMask(0);
+        Media.blend(1);
+        this.batch(app,60,64,6);
+        Media.blend(2);
+        this.batch(app,64,90,5);
+        Particles.paint(app);
+        Media.depthMask(1);
+        Media.blend(0);
+        Media.clear(2);
+        this.batch(app,90,128,2);
+        WebGLRenderer.presentPass(app.viewport.x,app.viewport.y,app.viewport.width,app.viewport.height,1);
+        if(app.intro>0){Portrait.paint(app);return;}
+        this.setEffects(app,app.shader.finish);
+        Lighting.env(app,app.shader.post);
+        Media.triangles(0,3);
+        Media.useProgram(0);
+        Media.blend(1);
+        this.batch(app,128,384,3);
+    }
+}
+export {Renderer}

@@ -1,0 +1,117 @@
+import {Flow,Inputs} from "./flow.pg";
+import {Run} from "../vm/state.pg";
+import {Line,Lines} from "../sys/lines.pg";
+import {Func,Op} from "../image/model.pg";
+import {IO} from "../sys/io.pg";
+import {Read} from "../sys/read.pg";
+import {JSON,Json} from "../sys/json.pg";
+
+struct Frame {
+    id:int,serial:int,base:int,pc:int,line:int,statement:int,
+    values:Inputs[],initialized:bool[],version:int[],reads:int[],inputs:int[],loaded:int
+}
+struct Change {
+    id:int,serial:int,depth:int,pc:int,line:int,slot:int,step:int,
+    origins:Inputs,parameter:bool,known:bool,before:long,after:long,inputs:int[],loaded:int
+}
+struct Session {
+    operand:Inputs,blank:Inputs,stack:Frame[],history:Change[],writes:int,steps:int,calls:int,depth:int,
+    files:string[],breaks:bool[][],counts:int[][],input:Lines,
+    mode:int,target:int,watchFrame:int,watchSlot:int,changed:bool,
+    left:long,right:long,limit:int,sources:Json,hotId:int,hotPc:int,visits:int
+}
+component Pointer {
+    host function address(s:Session):long;
+    host function session(p:long):Session;
+}
+component Trace {
+    function bounds(q:Op):bool {
+        if(q.tag==6){return q.y>=2 && q.y<=4;}
+        return q.tag==8 || q.tag==9 || (q.tag==46 && q.y<0);
+    }
+    function get(r:Run):Session {return Pointer.session(r.debug);}
+    function filename(name:string):string {
+        for(i in 1..name.length){
+            if(name[i-1]==58 && name[i]==58){return StringUtils.substring(name,0,i-1);}
+        }
+        return name;
+    }
+    function map(r:Run,s:Session,f:Func):void {
+        let n=f.code.length;
+        let points=arrayFill(n,0);
+        for(let i=0;i<f.lines.length;i=i+2){
+            let pc=f.lines[i];
+            if(pc<n){points[pc]=f.lines[i+1];}
+        }
+        if(points[0]==0){points[0]=f.line;}
+        r.points.push(points);
+        s.files.push(this.filename(f.name));
+        s.breaks.push(arrayFill(n,false));s.counts.push(arrayFill(n,0));
+    }
+    function open(r:Run,interactive:bool,path:string):void {
+        let sources=JSON.parse(Read.fromBuffer(IO.load(path+".sources",4194304)));
+        let s:Session={operand:Flow.empty(),blank:Flow.empty(),stack:[],history:[],writes:0,steps:0,calls:0,depth:0,
+            files:[],breaks:[],counts:[],input:Line.open(0),mode:interactive?1:-1,target:0,
+            watchFrame:0,watchSlot:0,changed:false,left:0,right:0,limit:0,sources:sources,
+            hotId:0,hotPc:0,visits:0};
+        for(i in 0..r.maxDepth){
+            let f:Frame={values:[],id:0,serial:0,base:i*512,pc:0,line:0,statement:0,
+                initialized:arrayFill(256,false),version:arrayFill(256,0),reads:arrayFill(256,0),
+                inputs:arrayFill(32,0),loaded:0};
+            s.stack.push(f);
+        }
+        for(i in 0..32){
+            let c:Change={origins:Flow.empty(),id:0,serial:0,depth:0,pc:0,line:0,slot:0,step:0,parameter:false,known:false,
+                before:0,after:0,inputs:arrayFill(32,0),loaded:0};
+            s.history.push(c);
+        }
+        for(f of r.p.methods){this.map(r,s,f);}
+        r.debug=Pointer.address(s);
+    }
+    function load(f:Frame,slot:int):void {
+        if(f.version[slot]==0 || f.reads[slot]==f.statement){return;}
+        f.reads[slot]=f.statement;
+        f.inputs[f.loaded%32]=f.version[slot];f.loaded++;
+    }
+    function store(r:Run,s:Session,f:Frame,slot:int,value:long,param:bool,inputs:Inputs):void {
+        let known=f.initialized[slot];
+        f.initialized[slot]=true;f.reads[slot]=0;
+        if(r.p.methods[f.id].bindings[slot]==""){return;}
+        let c=s.history[s.writes%32];
+        f.version[slot]=++s.writes;
+        c.id=f.id;c.serial=f.serial;c.depth=s.depth;c.pc=f.pc;c.line=f.line;
+        c.slot=slot;c.step=s.steps;c.parameter=param;c.known=known;
+        c.before=r.cells[f.base+slot];c.after=value;
+        Flow.copy(c.origins,inputs);
+        c.loaded=f.loaded;
+        let first=f.loaded>32?f.loaded-32:0;
+        for(i in first..f.loaded){c.inputs[i-first]=f.inputs[i%32];}
+        if(s.watchFrame==f.serial && s.watchSlot==slot && (!known || c.before!=value)){s.changed=true;}
+    }
+    function origin(r:Run,s:Session,slot:int):Inputs {
+        if(s.depth==0){return s.blank;}
+        let caller=s.stack[s.depth-1];let q=r.p.methods[caller.id].code[caller.pc];
+        if(!Flow.direct(q) || slot>=q.arity){return s.blank;}
+        return Flow.slot(caller.values,q.sp-q.arity+slot);
+    }
+    function returned(r:Run,s:Session,value:Inputs):void {
+        if(s.depth==0){return;}
+        let caller=s.stack[s.depth-1];let q=r.p.methods[caller.id].code[caller.pc];
+        if(Flow.direct(q)){Flow.copy(Flow.slot(caller.values,q.sp-q.arity),value);}
+    }
+    function enter(r:Run,id:int,base:int):void {
+        let s=this.get(r);s.depth=base/512;
+        let f=s.stack[s.depth];let m=r.p.methods[id];
+        f.serial=++s.calls;f.id=id;f.pc=0;f.line=m.line;f.statement=0;f.loaded=0;
+        for(i in 0..m.locals.length){f.initialized[i]=false;f.version[i]=0;f.reads[i]=0;}
+        for(v of f.values){Flow.clear(v);}
+        for(i in 0..m.params){this.store(r,s,f,i,r.cells[base+i],true,this.origin(r,s,i));}
+        this.returned(r,s,s.blank);
+    }
+    function read(s:Session,c:Change,version:int):bool {
+        if(c.depth>s.depth){return false;}
+        let f=s.stack[c.depth];
+        return f.serial==c.serial && f.version[c.slot]==version && f.reads[c.slot]!=0 && f.reads[c.slot]==f.statement;
+    }
+}
+export {Trace,Frame,Change,Session}

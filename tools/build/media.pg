@@ -1,0 +1,33 @@
+import {Build} from "packages/build";
+import {System,Fs} from "packages/node";
+import {NativeBuild} from "./system.pg";
+
+component MediaBuild {
+    function api():string[] {return ["mediaApi=platform/media/media.pg"];}
+    function libs():string[] {
+        let name=System.os();
+        System.require(name=="darwin" || name=="linux","Pengu media requires macOS or Linux");
+        let flags=Build.read("sdl2-config",["--libs"]).split(" ").filter(s=>s!="");
+        if(name=="darwin"){return flags.concat(["-framework","OpenGL"]);}
+        return flags.concat(["-lGL"]);
+    }
+    function addon(out:string):void {
+        let flags=["-fPIC"];let libs=this.libs();
+        if(System.os()=="darwin"){
+            flags.push("-bundle");libs=libs.concat(["-Wl,-undefined,dynamic_lookup","-lz"]);
+        }else{
+            let zlib=Build.read(NativeBuild.cc(),["-print-file-name=libz.a"]);
+            System.require(Fs.file(zlib),"Install the zlib development package.");
+            flags.push("-shared");
+            libs=libs.concat(["-Wl,--exclude-libs,libz.a",zlib]);
+        }
+        NativeBuild.compile("platform/media/node.pg",out,false,flags,libs,this.api());
+    }
+    function install(dir:string):void {
+        let stage=Build.stage(dir);
+        NativeBuild.compile("platform/media/main.pg",stage+"/pengu-window",true,Build.none(),this.libs().concat(["-lz"]),this.api());
+        this.addon(stage+"/pengu-media.node");
+        for(name of ["pengu-window","pengu-media.node"]){Build.publish(stage+"/"+name,dir+"/"+name);}
+    }
+}
+export {MediaBuild}

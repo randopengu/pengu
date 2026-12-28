@@ -1,0 +1,8 @@
+import { LedgerPolicy } from "./ledger-policy.pg";
+import { Pricing } from "./pricing.pg";
+component DepotLedger extends LedgerPolicy {
+    function tierCost(units:int,reserve:bool):long {
+        return Pricing.tierCost(units,reserve);
+    }
+}
+export { DepotLedger };

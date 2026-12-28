@@ -1,0 +1,160 @@
+// Math utilities - mathematical operations and constants
+// Native WASM implementation where possible, JS fallback for complex operations
+
+component Math {
+    function abs(x: int): int {
+        if (x < 0) {
+            return -x;
+        }
+        return x;
+    }
+    
+    function absDecimal(x: decimal): decimal {
+        if (x < 0) {
+            return -x;
+        }
+        return x;
+    }
+    
+    function min(a: int, b: int): int {
+        if (a < b) {
+            return a;
+        }
+        return b;
+    }
+    
+    function minDecimal(a: decimal, b: decimal): decimal {
+        if (a < b) {
+            return a;
+        }
+        return b;
+    }
+    
+    function max(a: int, b: int): int {
+        if (a > b) {
+            return a;
+        }
+        return b;
+    }
+    
+    function maxDecimal(a: decimal, b: decimal): decimal {
+        if (a > b) {
+            return a;
+        }
+        return b;
+    }
+    
+    function clamp(value: int, min: int, max: int): int {
+        if (value < min) {
+            return min;
+        }
+        if (value > max) {
+            return max;
+        }
+        return value;
+    }
+    
+    function clampDecimal(value: decimal, min: decimal, max: decimal): decimal {
+        if (value < min) {
+            return min;
+        }
+        if (value > max) {
+            return max;
+        }
+        return value;
+    }
+    
+    function lerp(a: decimal, b: decimal, t: decimal): decimal {
+        // Linear interpolation: a + (b - a) * t
+        return a + (b - a) * t;
+    }
+    
+    function sign(value: int): int {
+        if (value > 0) {
+            return 1;
+        }
+        if (value < 0) {
+            return -1;
+        }
+        return 0;
+    }
+    
+    function signDecimal(value: decimal): int {
+        if (value > 0) {
+            return 1;
+        }
+        if (value < 0) {
+            return -1;
+        }
+        return 0;
+    }
+    
+    // Note: The following functions require JS Math API or WASM instructions
+    // They are provided as placeholders that will call JS Math functions
+    
+    function floor(x: decimal): decimal {
+        // Calls JS Math.floor via WASM import
+        return __std_math_floor(x);
+    }
+    
+    function ceil(x: decimal): decimal {
+        // Calls JS Math.ceil via WASM import
+        return __std_math_ceil(x);
+    }
+    
+    function round(x: decimal): decimal {
+        // Calls JS Math.round via WASM import
+        return __std_math_round(x);
+    }
+    
+    function sqrt(x: decimal): decimal {
+        // Calls JS Math.sqrt via WASM import
+        return __std_math_sqrt(x);
+    }
+    
+    function pow(base: decimal, exponent: decimal): decimal {
+        // Calls JS Math.pow via WASM import
+        return __std_math_pow(base, exponent);
+    }
+    
+    function sin(x: decimal): decimal {
+        // Calls JS Math.sin via WASM import
+        return __std_math_sin(x);
+    }
+    
+    function cos(x: decimal): decimal {
+        // Calls JS Math.cos via WASM import
+        return __std_math_cos(x);
+    }
+    
+    function tan(x: decimal): decimal {
+        // Calls JS Math.tan via WASM import
+        return __std_math_tan(x);
+    }
+    
+    function random(): decimal {
+        // Calls JS Math.random via WASM import
+        return __std_math_random();
+    }
+    
+    function randomInt(min: int, max: int): int {
+        let randomValue: decimal = __std_math_random();
+        let range: int = max - min + 1;
+        let scaled: decimal = randomValue * range;
+        let f: decimal = this.floor(scaled);
+        return min + f;
+    }
+    relation PI(): decimal {
+        return 3.141592653589793;
+    }
+    relation E(): decimal {
+        return 2.718281828459045;
+    }
+    relation MAX_INT(): int {
+        return 2147483647;
+    }
+    relation MIN_INT(): int {
+        return 0 - 2147483647 - 1;
+    }
+}
+

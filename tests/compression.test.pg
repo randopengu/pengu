@@ -1,0 +1,31 @@
+import {Assert,TestRunner} from "packages/test";
+import {CompressionExample} from "./programs/services/compression.pg";
+import {Compression} from "packages/compression";
+
+component CompressionTests {
+    function main():void {
+        let suite=TestRunner.suite("Compression");
+        TestRunner.test(suite,"example",()=>{Assert.equal(CompressionExample.main(),42);});
+        TestRunner.test(suite,"system gzip fixture and empty inputs",()=>{
+            let gzip=[31,139,8,0,0,0,0,0,0,3,11,72,205,75,47,5,0,30,161,83,186,5,0,0,0];
+            Assert.array(Compression.gunzip(gzip,5),[80,101,110,103,117]);
+            Assert.equal(Compression.gunzip(Compression.gzip([])).length,0);
+            Assert.equal(Compression.inflateRaw(Compression.deflateRaw([])).length,0);
+            gzip[17]=0;
+            Assert.throws(()=>{Compression.gunzip(gzip);});
+        });
+        TestRunner.test(suite,"strict output bounds and invalid data",()=>{
+            let bytes=arrayFill(4096,255);
+            let small=Compression.deflate(bytes);
+            Assert.array(Compression.inflate(small,4096),bytes);
+            Assert.throws(()=>{Compression.inflate(small,4095);},"limit");
+            Assert.throws(()=>{Compression.gzip(bytes,1);},"limit");
+            Assert.throws(()=>{Compression.gzip([256]);},"byte");
+            Assert.throws(()=>{Compression.inflate(small.slice(0,-1));});
+            Assert.throws(()=>{Compression.inflate(small.concat(1));});
+            Assert.throws(()=>{Compression.deflate([],10,10);},"level");
+        });
+        TestRunner.finish(suite);
+    }
+}
+export {CompressionTests}

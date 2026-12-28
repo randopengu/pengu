@@ -1,0 +1,34 @@
+import {Utf} from "../sys/utf8.pg";
+import {Parse} from "../sys/parse.pg";
+import {Check} from "./check.pg";
+component FormatTests {
+    function check(value:string,expected:string):void {
+        Check.text(value,expected,"floating-point representation");
+    }
+    function zero():void {
+        let s=StringUtils.fromUnits([65,0,66,55357,56871]);
+        Check.ok(Utf.valid(s,true) && !Utf.valid(s),"NUL belongs to length-delimited strings");
+        let bytes=Utf.encode(s);
+        Check.number(bytes.n,7,"encoded length includes data after NUL");
+        Check.text(Utf.decode(bytes.data,bytes.n),s,"UTF-8 round trip");
+        let rejected=false;
+        try{Utf.cstr(s);}catch(e){rejected=StringUtils.contains(e,"embedded NUL");}
+        Check.ok(rejected,"C strings must reject embedded NUL");
+    }
+    function run():void {
+        this.zero();
+        this.check(Parse.display32(1107296256),"32");
+        this.check(Parse.display32(-2147483648),"-0");
+        this.check(Parse.display32(1036831949),"0.1");
+        this.check(Parse.display32(2139095040),"inf");
+        this.check(Parse.display32(-8388608),"-inf");
+        this.check(Parse.display32(2143289344),"NaN");
+        this.check(Parse.display32(1),"0.000000000000000000000000000000000000000000001");
+        this.check(Parse.shortest(32.0),"32.0");
+        this.check(Parse.shortest(-560.0),"-560.0");
+        this.check(Parse.shortest(0.00001),"0.00001");
+        this.check(Parse.shortest(0.000001),"1e-6");
+        this.check(Parse.shortest(10000000000000000.0),"1e+16");
+    }
+}
+export {FormatTests}

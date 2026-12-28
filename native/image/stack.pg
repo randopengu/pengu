@@ -1,0 +1,96 @@
+import {Program,Func,Op,Ty} from "./model.pg";
+struct Stack { values:int[],n:int,locals:long[],reads:int }
+component Check {
+    function fresh():Stack {
+        let a:Stack={values:arrayFill(256,0),n:0,locals:arrayFill(4,0),reads:0};
+        return a;
+    }
+    function set(a:Stack,i:int):void {
+        let one:long=1;
+        a.locals[i>>6]=a.locals[i>>6]|(one<<(i&63));
+    }
+    function ready(a:Stack,i:int):bool {return ((a.locals[i>>6]>>(i&63))&1)!=0;}
+    function peek(a:Stack,offset:int):int {
+        if(a.n<=offset){throw "missing stack operand";}
+        return a.values[a.n-1-offset];
+    }
+    function pop(a:Stack,t:int):void {
+        if(a.n==0 || (t!=0 && a.values[a.n-1]!=t)){throw "expected stack operand "+Ty.name(t);}
+        a.reads++;a.n--;
+    }
+    function push(a:Stack,t:int):void {
+        if(a.n>=256 || t==3){throw "invalid stack depth/type";}
+        a.values[a.n++]=t;
+    }
+    function params(a:Stack,types:int[],n:int):void {
+        for(let i=n;i>0;i--){this.pop(a,types[i-1]);}
+    }
+    function text(a:Stack,id:int):void {
+        if(!bridgeU32Lt(id,18)){throw "invalid PGW1 string operation";}
+        if(id==4){this.pop(a,1);}
+        if(id==5){this.pop(a,1);this.pop(a,1);}
+        if(id==6 || id==7){this.pop(a,4);this.pop(a,4);}
+        if(this.twoText(id)){this.pop(a,4);}
+        this.pop(a,this.textArg(id));
+        this.push(a,this.textResult(id));
+    }
+    function textArg(id:int):int {
+        if(id==17){return 1001;}
+        if(id==9){return 1004;}
+        if(id==10){return 1;}
+        if(id==11){return 5;}
+        return 4;
+    }
+    function textResult(id:int):int {
+        if(id==8){return 1004;}
+        if(id==3 || id==4 || id==16){return 1;}
+        if(id==1 || id==2 || (id>=12 && id<16)){return 2;}
+        return 4;
+    }
+    function twoText(id:int):bool {return id<=2 || id==8 || id==9 || (id>=13 && id<=16);}
+    function arithmetic(k:int):bool {return k==43 || k==45 || k==42 || k==47;}
+    function integral(k:int):bool {return k==37 || k==38 || k==124 || k==94 || k==15420 || k==15934;}
+    function compare(k:int):bool {return k==60 || k==62 || k==15421 || k==15933;}
+    function binary(p:Program,k:int,t:int):int {
+        if(k==15677 || k==8509){
+            if(!Ty.scalar(t) && !Ty.opaque(p,t)){throw "invalid equality operand";}
+            return 2;
+        }
+        if(!Ty.number(t)){throw "invalid binary type/operator";}
+        if(this.compare(k)){return 2;}
+        if(this.arithmetic(k)){return t;}
+        return this.bitwise(k,t);
+    }
+    function bitwise(k:int,t:int):int {
+        if((t==1 || t==5) && this.integral(k)){return t;}
+        if(t==1 && k==65536){return t;}
+        throw "invalid binary type/operator";
+    }
+    function calc(p:Program,a:Stack,q:Op):void {
+        let t=q.y;let k=q.x;
+        this.pop(a,t);
+        if(q.tag==15){this.pop(a,t);this.push(a,this.binary(p,k,t));return;}
+        if(k==33 && t==2){this.push(a,t);return;}
+        if((k==43 || k==45) && Ty.number(t)){this.push(a,t);return;}
+        throw "invalid unary type/operator";
+    }
+    function cast(a:Stack,src:int,dst:int):void {
+        this.pop(a,src);
+        if(src==1 && (dst==5 || dst==6 || dst==8)){this.push(a,dst);return;}
+        if((src==8 && dst==6) || (src==6 && dst==8)){this.push(a,dst);return;}
+        throw "invalid numeric conversion";
+    }
+    function constant(p:Program,a:Stack,q:Op):void {
+        let t=q.x;
+        if(!Ty.scalar(t) || !Ty.known(p,t)){throw "invalid scalar constant";}
+        if((t==1 || t==8) && q.bits!=bridgeZeroExtend(bridgeNarrow(q.bits))){throw "invalid scalar constant";}
+        if(t==2 && (q.bits<0 || q.bits>1)){throw "invalid boolean constant";}
+        this.ordinal(p,t,q.bits);
+        this.push(a,t);
+    }
+    function ordinal(p:Program,t:int,v:long):void {
+        if(t==7 && v!=0){throw "invalid null constant";}
+        if(Ty.enumeration(t) && (v<0 || v>=p.enums[Ty.ordinal(t)].names.length)){throw "invalid enum constant";}
+    }
+}
+export {Stack,Check}

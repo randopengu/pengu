@@ -1,0 +1,52 @@
+import {Memory,Allocator,Arena,Pointer} from "../sys/memory.pg";
+import {Utf} from "../sys/utf8.pg";
+import {Heap} from "../sys/heap.pg";
+struct Payload {p:long,n:int}
+component SqlWire {
+    function stringOf(data:Payload):long {
+        let units=Heap.make(data.n);
+        Allocator.memcpy(Heap.data(units),data.p,data.n*8);
+        let text=Pointer.getString(units);
+        if(!Utf.valid(text)){throw "Invalid UTF-16 or embedded zero";}
+        return Utf.cstr(text);
+    }
+    function bits(data:Payload):long {
+        if(data.n!=2){throw "Expected a 64-bit payload";}
+        return bridgeI64Bits(Memory.get32(data.p),Memory.get32(data.p+8));
+    }
+    function put(data:Payload,bits:long):int {
+        if(data.n!=2){throw "Expected a 64-bit buffer";}
+        Memory.put64(data.p,bridgeZeroExtend(bridgeNarrow(bits>>32)));
+        Memory.put64(data.p+8,bridgeZeroExtend(bridgeNarrow(bits)));
+        return 0;
+    }
+    function words(data:Payload,p:long,n:int):int {
+        if(data.n!=0){
+            if(n!=data.n){throw "Invalid text buffer size";}
+            Allocator.memcpy(data.p,p,n*8);
+        }
+        return n;
+    }
+    function text(data:Payload,s:string):int {
+        if(!Utf.valid(s)){
+            throw "Expected Pengu text, use CAST(value AS BLOB) for bytes";
+        }
+        return this.words(data,Heap.data(Pointer.stringAddress(s)),s.length);
+    }
+    function bytes(data:Payload):long {
+        let p=Arena.alloc(data.n);
+        for(i in 0..data.n){
+            let b=Memory.get64(data.p+i*8);
+            if(b<0 || b>255){throw "Invalid blob byte";}
+            Memory.put8(p+i,bridgeNarrow(b));
+        }
+        return p;
+    }
+    function blob(data:Payload,p:long,n:int):int {
+        if(data.n==0){return n;}
+        if(data.n!=n){throw "Invalid blob buffer size";}
+        for(i in 0..n){Memory.put64(data.p+8*i,Memory.get8(p+i));}
+        return n;
+    }
+}
+export {SqlWire,Payload}

@@ -1,0 +1,111 @@
+import {Access} from "./access.pg";
+import {C, Context, Symbol} from "./context.pg";
+import {Symbols} from "./symbols.pg";
+import {Copies} from "./copies.pg";
+import {Family, Entry} from "./family.pg";
+
+component Inheritance {
+    function ancestor(c:C,items:Entry[],i:int,key:int):int {
+        let j=i-1;
+        while(j>=0){
+            let e=items[j];
+            if(e.key==key && e.layer!=items[i].layer){
+                if(e.required || e.access==227){Context.fail(c,364);}
+                if(e.alias!=0){return e.alias;}
+                return key;
+            }
+            j=j-1;
+        }
+        Context.fail(c,364);
+        return -1;
+    }
+    function parentCall(c:C,items:Entry[],i:int,at:int):int {
+        let key=286;
+        let next=at+1;
+        if(c.tok[next]==46){key=c.tok[next+1];next=next+2;}
+        if(key==286 && (c.tok[next]!=40 || at!=items[i].body+1)){Context.failAt(c,364,c.at[at]);}
+        Copies.push(c,214,at);
+        Copies.push(c,46,at);
+        Copies.push(c,this.ancestor(c,items,i,key),at);
+        return next;
+    }
+    function implicit(c:C,items:Entry[],i:int):void {
+        let at=items[i].body;
+        if(c.tok[at+1]==298){return;}
+        let j=i-1;
+        while(j>=0 && items[j].key!=286){j=j-1;}
+        if(j<0){return;}
+        Copies.push(c,214,at);Copies.push(c,46,at);
+        Copies.push(c,items[j].alias,at);
+        Copies.push(c,40,at);Copies.push(c,41,at);Copies.push(c,59,at);
+    }
+    function abstractLayer(c:C,id:int):void {
+        let items:Entry[]=[];
+        let path:int[]=[];
+        Family.gather(c,items,path,id);
+    }
+    function method(c:C,items:Entry[],i:int):void {
+        let e=items[i];
+        c.pos=e.start;
+        if(e.required){
+            if(e.alias==0){Context.fail(c,365);}
+            return;
+        }
+        Access.validate(c,items,i);
+        let at=e.start;
+        if(e.access!=0 || e.alias!=0){Copies.push(c,227,at);}
+        if(e.access!=0){at=at+1;}
+        if(e.alias!=0){
+            Copies.push(c,201,at);
+            Copies.push(c,e.alias,e.nameAt);
+            Copies.span(c,e.nameAt+1,e.body);
+            if(e.key==286){Copies.push(c,58,e.body);Copies.push(c,212,e.body);}
+        }else{Copies.span(c,at,e.body);}
+        this.body(c,items,i);
+    }
+    function body(c:C,items:Entry[],i:int):void {
+        let e=items[i];
+        let at=e.body;
+        if(e.key==286){
+            Copies.push(c,123,at);this.implicit(c,items,i);at=at+1;
+        }
+        while(at<e.end){
+            if(c.tok[at]==298){at=this.parentCall(c,items,i,at);}
+            else{Copies.push(c,c.tok[at],at);at=at+1;}
+        }
+    }
+    function specialize(c:C,id:int):int {
+        let members:Entry[]=[];
+        let path:int[]=[];
+        Family.gather(c,members,path,id);
+        let start=c.count;
+        let s=c.symbols[id];
+        Copies.push(c,123,s.start);
+        let i=0;
+        while(i<members.length){
+            this.method(c,members,i);
+            i=i+1;
+        }
+        Copies.push(c,125,s.start);
+        c.unit=s.unit;
+        c.pos=start;
+        s.target=Symbols.componentType(c,s.name);
+        return start;
+    }
+    function all(c:C):void {
+        let starts:int[]=arrayFill(c.symbols.length,-1);
+        let i=0;
+        while(i<c.symbols.length){
+            let s=c.symbols[i];
+            if(s.category==8 || s.category==9){this.abstractLayer(c,i);}
+            if(s.category==1 && c.tok[s.start]!=123){starts[i]=this.specialize(c,i);}
+            i=i+1;
+        }
+        i=0;
+        while(i<starts.length){
+            if(starts[i]>=0){c.symbols[i].start=starts[i];}
+            i=i+1;
+        }
+    }
+}
+export {Inheritance}

@@ -1,0 +1,102 @@
+import {C, Context} from "./context.pg";
+import {Names} from "./names.pg";
+import {Write} from "./write.pg";
+import {Expr} from "./expr.pg";
+import {Types} from "./types.pg";
+import {Symbols} from "./symbols.pg";
+import {Operators} from "./operators.pg";
+
+// Render expressions use the usual type checker and instruction stream.
+component UI {
+    function dom(c:C,name:string):void {
+        let i=0;
+        while(i<c.methods.length){
+            let f=c.methods[i];
+            if(f.unit==c.systemUnit-1 && Names.isKey(c,f.name,name)){
+                Operators.call(c,i);
+                return;
+            }
+            i=i+1;
+        }
+        Context.fail(c,330);
+    }
+    function label(c:C,key:int):void {
+        Write.op(c,10);Write.name(c,key);
+    }
+    function event(c:C):void {
+        this.label(c,Context.name(c));
+        Context.need(c,61);Context.need(c,123);
+        Context.need(c,214);Context.need(c,46);
+        let name=Context.name(c);
+        let method=c.methods[Types.target(c,214,name)];
+        if(method.hidden || method.params.length!=0){Context.fail(c,331);}
+        Context.need(c,125);
+        Write.op(c,10);
+        let at=c.used;
+        Write.word(c,0);Write.ident(c,c.owner);Write.word(c,95);Write.ident(c,name);
+        c.code[at]=c.used-at-1;
+        this.dom(c,"listen");
+    }
+    function expr(c:C):void {
+        Context.need(c,123);
+        let ty=Expr.read(c,0);
+        if(ty==1 || ty==5){Operators.convert(c,ty,4);}
+        else{Types.need(c,4,ty);}
+        Context.need(c,125);
+    }
+    function property(c:C):void {
+        let key=Context.name(c);
+        if(Names.isKey(c,key,"on") && Context.eat(c,58)){this.event(c);return;}
+        this.label(c,key);
+        Context.need(c,61);
+        if(Context.peek(c)==2){Write.op(c,10);Write.quoted(c);}
+        else{this.expr(c);}
+        this.dom(c,"attribute");
+    }
+    function raw(c:C):void {
+        let start=c.at[c.pos];
+        while(Context.peek(c)!=60 && Context.peek(c)!=123){Context.take(c);}
+        let end=c.at[c.pos];
+        while(end>start && c.src[end-1]<=32){end=end-1;}
+        Write.op(c,10);
+        Write.word(c,end-start);
+        Write.data(c,c.src,start,end);
+    }
+    function content(c:C,depth:int):void {
+        while(Context.peek(c)!=60 || c.tok[c.pos+1]!=47){
+            if(Context.peek(c)==60){this.element(c,depth+1);}
+            else{
+                if(Context.peek(c)==123){this.expr(c);}
+                else{this.raw(c);}
+                this.dom(c,"text");
+            }
+        }
+        Context.take(c);Context.take(c);
+    }
+    function element(c:C,depth:int):void {
+        if(depth>32){Context.fail(c,332);}
+        Context.need(c,60);
+        let key=Context.name(c);
+        if(Symbols.find(c,c.unit,key)>=0){
+            Context.need(c,47);Context.need(c,62);
+            Operators.call(c,Types.target(c,key,260));
+            return;
+        }
+        this.label(c,key);this.dom(c,"openElement");
+        while(Context.peek(c)!=47 && Context.peek(c)!=62){this.property(c);}
+        if(!Context.eat(c,47)){
+            Context.need(c,62);
+            this.content(c,depth);
+            Context.need(c,key);
+        }
+        Context.need(c,62);
+        this.dom(c,"closeElement");
+    }
+    function renderTree(c:C):void {
+        Context.need(c,123);
+        this.element(c,1);
+        Context.need(c,125);
+        Write.op(c,21);
+    }
+}
+export {UI}

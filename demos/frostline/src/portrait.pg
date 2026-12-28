@@ -1,0 +1,34 @@
+import layout "./frame.pgl";
+import {Media} from "pengu:media";
+import {Assets} from "./assets.pg";
+
+component Portrait {
+    function paint(app:Application):void {
+        Media.useProgram(2);
+        Media.vector(app.shader.time,app.intro-2,app.viewport.width,app.viewport.height,app.clock);
+        for(let i=0;i<app.guides.length;i=i+1){
+            Media.vector(app.guides[i].wind,app.guides[i].x,app.guides[i].y,app.guides[i].a,app.guides[i].b);
+        }
+        Media.uniformInt(app.shader.pass,0);
+        Media.triangles(0,3);
+        Media.clear(2);
+        Media.depthTest(1);
+        Media.uniformInt(app.shader.pass,1);
+        Assets.draw(app,43);
+        Media.blend(1);
+        for(let layer=2;layer<=8;layer++){
+            Media.uniformInt(app.shader.pass,layer);
+            Assets.draw(app,44);
+        }
+        Media.depthMask(0);
+        Media.uniformInt(app.shader.pass,9);
+        Media.triangles(0,6*1770);
+        Media.uniformInt(app.shader.pass,10);
+        Media.triangles(0,6*78);
+        Media.depthMask(1);
+        Media.depthTest(0);
+        Media.useProgram(0);
+        Media.blend(1);
+    }
+}
+export {Portrait}

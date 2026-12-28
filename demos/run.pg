@@ -1,0 +1,63 @@
+import {Launch} from "../platform/node/launch.pg";
+import {Process,Json,Path,Fs,System,IO} from "packages/node";
+import {GameArgs,GameOptions} from "./native/options.pg";
+
+component Launcher {
+    function help():void {Launch.limit("Usage: pengu demo qwen-chat MODEL [QUESTION] | pengu demo frostline --browser");}
+    function open(file:string):void {
+        System.require(Fs.file(file) && Fs.size(file)>0,"Build Frostline first. See demos/frostline/README.md.");
+        let os=System.os();
+        let viewer=os=="win32"?"explorer.exe":os=="darwin"?"open":"xdg-open";
+        if(os=="linux" && System.env("DISPLAY")=="" && System.env("WAYLAND_DISPLAY")==""){
+            System.fail("No desktop session. Open this file in a WebGL2 browser: "+file);
+        }
+        System.exit(System.inherit(viewer,[file]));
+    }
+    function chat(args:string[]):int {
+        if(args.length>0 && args[0]=="--native"){
+            let file=System.sdk()+"/demos/qwen-chat/dist/qwen-chat";
+            System.require(Fs.executable(file),"Build with pengu make qwen-chat first.");
+            args.shift();System.exit(System.inherit(file,args));
+        }
+        if(args.length>0 && args[0]=="--node"){args.shift();}
+        return Launch.command("demos/qwen-chat/chat.pg",args);
+    }
+    function node(base:string,o:GameOptions):int {
+        let argv=[base+"/media.json"];
+        if(o.headless){
+            argv.push("--headless");
+            if(o.format!=""){argv.push(o.format);}
+        }
+        if(o.trace!=""){
+            System.require(Fs.file(o.trace) && Fs.size(o.trace)>0,"Check replay and capture paths.");
+            Fs.mkdir(o.folder,false);
+            argv=argv.concat(["--replay",Path.absolute(o.trace),"--captures",Path.absolute(o.folder)]);
+        }
+        return Launch.media(argv);
+    }
+    function game(args:string[]):int {
+        let base=System.sdk()+"/demos/frostline/dist";
+        let o=GameArgs.parse(args.slice(0,args.length),"--browser");
+        if(o.mode=="--browser"){this.open(base+"/Frostline.html");return 0;}
+        if(o.mode=="--help" || o.mode=="-h"){IO.print(GameArgs.usage());return 0;}
+        if(o.mode=="--node"){return this.node(base,o);}
+        let launcher=System.sdk()+"/demos/dist/pengu-play";
+        System.require(Fs.executable(launcher),"For native playback, build pengu make frostline first.");
+        System.exit(System.inherit(launcher,[System.sdk(),Process.node(),"frostline"].concat(args)));
+        return 0;
+    }
+    function route(args:string[]):int {
+        if(args.length==0){this.help();}
+        let name=args.shift();
+        if(name=="qwen-chat"){return this.chat(args);}
+        if(name=="frostline"){return this.game(args);}
+        this.help();return 0;
+    }
+    function request():string {
+        try{
+            let result=this.route(Process.args());
+            return result==0?"null":Json.dump(result);
+        }catch(why){Launch.limit(why);return "null";}
+    }
+}
+export {Launcher}

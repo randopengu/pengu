@@ -1,0 +1,72 @@
+import {StringUtils} from "packages/stdlib/strings.pg";
+
+// Flat string rows cross the Wasm boundary. A fresh arena handles each sample.
+// Fields: key / value. Events: sequence / page ms / event / entry.
+// Activity: page ms / source / key / value. Newest first.
+component Panel {
+    function title(index:int,kind:string,name:string):string {
+        return "#"+(index+1)+"   "+name+"   ·   "+kind;
+    }
+    function match(key:string,value:string,query:string):bool {
+        if(query==""){return true;}
+        let q=StringUtils.toLowerCase(query.trim());
+        return StringUtils.toLowerCase(key).includes(q) || StringUtils.toLowerCase(value).includes(q);
+    }
+    function find(rows:string[],key:string,offset:int,width:int):int {
+        for(let i=offset;i<rows.length;i+=width){
+            if(rows[i]==key){return i;}
+        }
+        return -1;
+    }
+    function fields(rows:string[],prev:string[],query:string):string[] {
+        let out:string[]=[];
+        for(let i=0;i<rows.length;i+=2){
+            let key=rows[i];
+            let value=rows[i+1];
+            if(!this.match(key,value,query)){continue;}
+            let pos=this.find(prev,key,0,2);
+            out.push(key);
+            out.push(value);
+            out.push(pos<0 || prev[pos+1]==value?"":prev[pos+1]);
+        }
+        return out;
+    }
+    function events(out:string[],recent:string[],last:string):void {
+        for(let i=0;i<recent.length;i+=4){
+            if(recent[i]==last){return;}
+            out.push(recent[i+1]);
+            out.push("event");
+            out.push(recent[i+2]+" #"+recent[i]);
+            out.push(recent[i+3]);
+        }
+        if(last!=""){out.push("");out.push("gap");out.push("Event buffer");out.push("Earlier entries unavailable");}
+    }
+    function changes(out:string[],now:string[],prev:string[],time:string):void {
+        for(let i=0;i<now.length;i+=2){
+            let key=now[i];
+            let pos=this.find(prev,key,0,2);
+            if(pos<0 || now[i+1]==prev[pos+1]){continue;}
+            out.push(time);
+            out.push("state");
+            out.push(key);
+            out.push(prev[pos+1]+" → "+now[i+1]);
+        }
+    }
+    function activity(now:string[],prev:string[],recent:string[],last:string,history:string[],time:string):string[] {
+        let out:string[]=[];
+        this.events(out,recent,last);
+        this.changes(out,now,prev,time);
+        for(let i=0;i<history.length && out.length<256;i++){out.push(history[i]);}
+        if(out.length>256){out.resize(256,"");}
+        return out;
+    }
+    function visible(history:string[],query:string):string[] {
+        let out:string[]=[];
+        for(let i=0;i<history.length;i+=4){
+            if(!this.match(history[i+2],history[i+3],query)){continue;}
+            for(let j=0;j<4;j++){out.push(history[i+j]);}
+        }
+        return out;
+    }
+}
+export {Panel}

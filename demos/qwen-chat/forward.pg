@@ -1,0 +1,26 @@
+import {IO} from "./io.pg";
+import {Scalar} from "./scalar.pg";
+import {Work} from "./workspace.pg";
+import {ProfileIO} from "./profile.pg";
+import {Project} from "./project.pg";
+import {Delta} from "./delta.pg";
+import {Attention} from "./attention.pg";
+
+component Forward {
+    function step(w:Work,token:int,project:bool):int {
+        IO.check(w.pos<w.limit,"Context is full");
+        w.valid=false;
+        Project.embed(w,token);
+        for(let l=0;l<w.p.layers;l=l+1){
+            let base=2+14*l;
+            Scalar.normalize(w.norm,w.x,0,w.p.width,w.params[base],w.p.legacy);
+            if(ProfileIO.attention(l)){Attention.apply(w,base,l);}
+            else{Delta.apply(w,base,l);}
+            Project.ffn(w,base);
+        }
+        w.pos=w.pos+1;
+        if(project){return Project.predict(w);}
+        return -1;
+    }
+}
+export {Forward}

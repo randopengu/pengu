@@ -1,0 +1,48 @@
+import {Assert,TestRunner} from "packages/test";
+import {StreamsExample} from "./programs/services/streams.pg";
+import {Streams} from "packages/streams";
+import {Fs,IO} from "packages/node";
+
+component StreamsTests {
+    function main():void {
+        let suite=TestRunner.suite("Streams");
+        TestRunner.test(suite,"example",()=>{Assert.equal(StreamsExample.main(),42);});
+        TestRunner.test(suite,"read-ahead, partial EOF, reposition and flush",()=>{
+            let path=Fs.temp("")+"/file";
+            let f=Streams.open(path,"w+",4);
+            f.write([1,2,3,4,5,6]);
+            Assert.isTrue(f.tell()==6);f.flush();
+            Assert.array(IO.bytes(path),[1,2,3,4,5,6]);
+            f.seek(1);Assert.array(f.read(2),[2,3]);
+            f.write([255]);f.seek(2);
+            Assert.array(f.read(7),[3,255,5,6]);Assert.isTrue(f.eof());
+            f.seek(0);Assert.isFalse(f.eof());Assert.array(f.read(1),[1]);
+            f.close();f.close();Assert.throws(()=>{f.read(1);},"closed");
+        });
+        TestRunner.test(suite,"sparse high position on read",()=>{
+            let path=Fs.temp("")+"/large";
+            Fs.binary(path,[99]);
+            let f=Streams.open(path);
+            f.seek(4294967338);Assert.isTrue(f.tell()==4294967338);
+            Assert.equal(f.read(1).length,0);f.seek(0);Assert.array(f.read(1),[99]);
+            Assert.throws(()=>{f.write([8]);},"writable");
+            Assert.throws(()=>{f.seek(-1);},"offset");f.close();
+            Assert.throws(()=>{Streams.open(path,"wx");});
+            Assert.throws(()=>{Streams.open(path,"z");},"mode");
+            Assert.throws(()=>{Streams.open(path+"missing");});
+        });
+        TestRunner.test(suite,"short reads preserve the rest of the supplied buffer",()=>{
+            let file=Fs.temp("")+"/tail";
+            let f=Streams.open(file,"wx+",3);
+            let block=[0,0,7,8];
+            f.write([255,128]);f.seek(0);
+            Assert.equal(f.readInto(block),2);
+            Assert.array(block,[255,128,7,8]);
+            Assert.equal(f.readInto(block),0);
+            Assert.array(block,[255,128,7,8]);
+            f.close();
+        });
+        TestRunner.finish(suite);
+    }
+}
+export {StreamsTests}

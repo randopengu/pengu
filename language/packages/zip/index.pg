@@ -1,0 +1,24 @@
+import {ZipDirectory,ZipEntry} from "./reader.pg";
+import {Compression} from "packages/compression";
+
+component Zip {
+    function list(bytes:int[]):ZipEntry[] {return ZipDirectory.list(bytes);}
+    function read(bytes:int[],name:string,limit:int=8388608):int[] {
+        if(limit<0 || limit>16777216){throw "ZIP invalid output limit";}
+        for(item of this.list(bytes)){
+            if(item.path!=name){continue;}
+            return this.extract(bytes,item,limit);
+        }
+        throw "ZIP entry not found";
+    }
+    private function extract(bytes:int[],item:ZipEntry,limit:int):int[] {
+        if(item.directory){throw "ZIP selected a directory";}
+        if(item.size>limit){throw "ZIP output limit exceeded";}
+        let data=bytes.slice(item.offset,item.offset+item.compressed);
+        if(item.method==8){data=Compression.inflateRaw(data,item.size>0?item.size:1);}
+        if(data.length!=item.size){throw "ZIP invalid extracted size";}
+        if(ZipDirectory.crc32(data)!=item.crc){throw "ZIP CRC mismatch";}
+        return data;
+    }
+}
+export {Zip,ZipEntry}

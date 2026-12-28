@@ -1,0 +1,50 @@
+import {Json,Path,Fs,System,IO} from "packages/node";
+import {Sources} from "./files.pg";
+import {Predicate} from "./config.pg";
+import {Oracle} from "./oracle.pg";
+import {Search} from "./trial.pg";
+
+component Artifact {
+    function publish(out:string,s:Search):void {
+        let data=Json.object();Json.set(data,"format","pengu.reproducer/1");
+        Json.set(data,"entry",s.entry);Json.put(data,"config",Predicate.encode(s.cfg));
+        Json.put(data,"signature",s.wanted);Json.put(data,"args",s.args);
+        Json.setInt(data,"attempts",s.attempts);Json.put(data,"limit_reached",Json.flag(s.limited));
+        Json.put(data,"before",s.before);Json.put(data,"after",Sources.measure(s.files,s.args));
+        Json.put(data,"modules",Sources.hashes(s.files));
+        if(s.generation!=0){Json.put(data,"generation",s.generation);}
+        Fs.mkdir(out,true);
+        Sources.write(s.files,out+"/src");
+        Fs.createLines(out+"/case.json",[Json.pretty(data)]);
+        Json.set(data,"output",out);IO.print(Json.dump(data));
+    }
+    function verified(root:string,hashes:int):int {
+        let files=Json.object();
+        for(name of Json.keys(hashes)){
+            let src=Sources.read(root,name);
+            System.require(Sources.digest(src)==Json.str(hashes,name),"reproducer source was modified");
+            Json.set(files,name,src);
+        }
+        return files;
+    }
+    function replay(path:string):void {
+        let file=Fs.directory(path)?path+"/case.json":path;
+        System.require(Fs.size(file)<=8388608,"oversized case manifest");
+        let data=Json.parse(Fs.utf8(file));
+        let entry=Json.str(data,"entry");let modules=Json.get(data,"modules");
+        System.require(Json.str(data,"format")=="pengu.reproducer/1" && Json.get(modules,entry)!=0,"invalid reproducer");
+        let config=Predicate.decode(Json.get(data,"config"));
+        let files=this.verified(Path.real(Path.parent(file)+"/src"),modules);
+        // Extra files beside the declared sources must never affect replay.
+        let clean=Path.real(Fs.temp(""));
+        Sources.write(files,clean);
+        let actual=Oracle.observe(clean+"/"+entry,clean,config,Json.get(data,"args"));
+        let expected=Json.get(data,"signature");
+        let ok=actual!=0 && Oracle.same(actual,expected);
+        let result=Json.object();Json.put(result,"reproduced",Json.flag(ok));
+        Json.put(result,"actual",actual==0?Json.parse("null"):actual);Json.put(result,"expected",expected);
+        IO.print(Json.dump(result));
+        if(!ok){System.exit(2);}
+    }
+}
+export {Artifact}

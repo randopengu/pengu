@@ -1,0 +1,51 @@
+// Internal device protocol. Only the first three words are control fields.
+// A negative reply is an error, distinct from DONE, empty text and NULL.
+component SqlitePort {
+    host(500) function request(frame:int[]):int;
+
+    function check(status:int):int {
+        if(status>=0){return status;}
+        let n=this.request([0,0,0]);
+        if(n<=0 || n>2147483644){throw "SQLite operation failed";}
+        let data:int[]=arrayFill(n+3,0);
+        if(this.request(data)!=n){throw "SQLite error transfer failed";}
+        throw StringUtils.fromUnits(data.slice(3));
+    }
+    function call(op:int,id:int,key:int=0):int {
+        return this.check(this.request([op,id,key]));
+    }
+    function text(op:int,id:int,key:int,s:string):int {
+        let frame:int[]=arrayFill(s.length+3,0);
+        frame[0]=op;
+        frame[1]=id;
+        frame[2]=key;
+        for(i in 0..s.length){frame[i+3]=s[i];}
+        return this.check(this.request(frame));
+    }
+    function blob(id:int,key:int,bytes:int[]):void {
+        let frame:int[]=arrayFill(bytes.length+3,0);
+        frame[0]=11;
+        frame[1]=id;
+        frame[2]=key;
+        for(i in 0..bytes.length){frame[i+3]=bytes[i];}
+        this.check(this.request(frame));
+    }
+    function number(op:int,id:int,key:int,hi:int,lo:int):void {
+        this.check(this.request([op,id,key,hi,lo]));
+    }
+    function read(op:int,id:int,key:int):int[] {
+        let n=this.call(op,id,key);
+        let frame:int[]=arrayFill(n+3,0);
+        frame[0]=op;
+        frame[1]=id;
+        frame[2]=key;
+        if(n>0 && this.check(this.request(frame))!=n){throw "SQLite column changed during read";}
+        return frame.slice(3);
+    }
+    function pair(op:int,id:int,key:int):int[] {
+        let bits:int[]=[op,id,key,0,0];
+        this.check(this.request(bits));
+        return bits;
+    }
+}
+export {SqlitePort}

@@ -1,0 +1,20 @@
+import {Run,State} from "./state.pg";
+import {Snapshot,Persistent} from "./persist.pg";
+import {Wire} from "./wire.pg";
+import {Text} from "./text.pg";
+import {VM} from "./execute.pg";
+
+component Start {
+    function load(r:Run,image:Snapshot):void {
+        State.reset(r,10000000);
+        r.effects=false;
+        Wire.loadGlobals(r);
+        for(id of r.p.lifecycle){
+            VM.call(r,id,0);
+            if(r.status!=0){throw "component lifecycle "+r.p.methods[id].name+": "+Text.failure(r);}
+        }
+        Persistent.compact(r,image);
+        r.effects=true;
+    }
+}
+export {Start}

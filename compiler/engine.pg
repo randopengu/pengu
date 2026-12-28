@@ -1,0 +1,93 @@
+import {C, Context} from "./context.pg";
+import {Imports} from "./imports.pg";
+import {Lexer} from "./lexer.pg";
+import {Symbols} from "./symbols.pg";
+import {Headers} from "./headers.pg";
+import {Emit} from "./emit.pg";
+import {Wasm} from "./wasm/module.pg";
+import {Schema} from "./schema.pg";
+import {Specialize} from "./specialize.pg";
+import {Inheritance} from "./inheritance.pg";
+import {Tokens} from "./tokens.pg";
+import {Memo} from "./memo.pg";
+component Compiler {
+    function tokenize(src:int[]):int[] {return Tokens.index(src);}
+    function incremental(src:int[],ends:int[],paths:int[][],links:int[][],
+                         streams:int[][],previous:int[][],strict:bool):int[] {
+        let c=Context.create(src,ends,paths,links);
+        c.strict=strict;
+        try {
+            Tokens.restore(c,streams);
+            this.declarations(c);
+            Memo.plan(c,previous);
+            Emit.program(c);
+            return Memo.packet(c);
+        }catch(e){return Context.problem(c);}
+    }
+    function schema(src:int[]):int[] {return Schema.read(src);}
+    function web(src:int[],ends:int[],paths:int[][],links:int[][],systemUnit:int,profile:int):int[] {
+        let c=Context.create(src,ends,paths,links);
+        c.web=true;
+        c.systemUnit=systemUnit;
+        c.strict=profile>=10;
+        c.profile=profile%10;
+        return this.build(c);
+    }
+    function compile(src:int[],ends:int[],paths:int[][],links:int[][]):int[] {
+        let c=Context.create(src,ends,paths,links);
+        return this.build(c);
+    }
+    function compileOwned(src:int[],ends:int[],paths:int[][],links:int[][]):int[] {
+        let c=Context.create(src,ends,paths,links);
+        c.strict=true;
+        return this.build(c);
+    }
+    // Separate statement metadata from the verified image. The first word
+    // gives the image size, followed by the image and a PC/line table per method.
+    function compileProfile(src:int[],ends:int[],paths:int[][],links:int[][],owned:bool):int[] {
+        return this.mapped(src,ends,paths,links,owned,0);
+    }
+    function compileDebug(src:int[],ends:int[],paths:int[][],links:int[][],owned:bool):int[] {
+        return this.mapped(src,ends,paths,links,owned,1);
+    }
+    function mapped(src:int[],ends:int[],paths:int[][],links:int[][],owned:bool,mode:int):int[] {
+        let c=Context.create(src,ends,paths,links);
+        c.strict=owned;
+        c.profileMap.push(mode);
+        let image=this.build(c);
+        if(image[0]==-1){return image;}
+        let packet=[image.length];
+        let i=0;
+        while(i<image.length){packet.push(image[i]);i=i+1;}
+        i=1;
+        while(i<c.profileMap.length){packet.push(c.profileMap[i]);i=i+1;}
+        return packet;
+    }
+    function build(c:C):int[] {
+        try {
+            this.register(c);
+            Emit.program(c);
+            if(c.web){return Wasm.module(c);}
+            return Context.done(c);
+        }catch(e){return Context.problem(c);}
+    }
+    function listPaths(src:int[]):int[] {return Imports.listPaths(src);}
+    function register(c:C):void {
+        Lexer.scan(c);
+        this.declarations(c);
+    }
+    function declarations(c:C):void {
+        Symbols.all(c);
+        Inheritance.all(c);
+        Specialize.all(c);
+        Headers.build(c);
+    }
+    function inspect(src:int[],ends:int[],paths:int[][],links:int[][]):int[] {
+        let c=Context.create(src,ends,paths,links);
+        try {
+            this.register(c);
+            return [c.count,c.symbols.length,c.shapes.length,c.methods.length];
+        }catch(e){return Context.problem(c);}
+    }
+}
+export {Compiler}

@@ -1,0 +1,94 @@
+import {Memory,Arena} from "../../native/sys/memory.pg";
+import {Wamr} from "./api.pg";
+import {Engine,Binding} from "./engine.pg";
+import {State,Store} from "./store.pg";
+import {Blocks} from "./heap.pg";
+import {Linear} from "./memory.pg";
+import {Kernel} from "./parallel_kernel.pg";
+import {Workers} from "./workers.pg";
+import {Tasks,Scheduler} from "./async_tasks.pg";
+
+component Address {host function parallelImport():long;}
+component MapABI {
+    function bind(list:Binding[]):void {
+        let fn=Address.parallelImport();
+        Engine.bind(list,"__pengu_native_parallel_map_reduce","(iiii)i",fn,0);
+        Engine.bind(list,"__pengu_native_worker_map","(iii)i",fn,1);
+        Engine.bind(list,"__pengu_native_map_into","(iiii)",fn,2);
+        Engine.bind(list,"__pengu_native_async_spawn","(ii)i",fn,3);
+        Engine.bind(list,"__pengu_native_async_await","(i)i",fn,4);
+    }
+    function validate(s:Store,index:int):Scheduler {
+        if(s.meta.ui){throw "parallel map/reduce is not supported in UI mode";}
+        if(index<0 || index>=s.meta.mappers.length){throw "invalid parallel mapper index";}
+        if(s.extra==0){throw "nested parallel map/reduce is not supported";}
+        return Tasks.get(s);
+    }
+    function count(s:Store,ptr:int,owned:bool):int {
+        if(ptr==0){return 0;}
+        if(ptr<0 || ptr%4!=0){throw "invalid parallel array pointer";}
+        let n=Memory.get32(Linear.range(s,ptr,4));
+        if(n<0 || n>4096){throw "parallel array length must be between 0 and 4096";}
+        if(owned){
+            let size=Blocks.size(s.heap,ptr);
+            if(size==0){throw "parallel array is not a live allocation";}
+            if(size<4+n*4){throw "parallel array exceeds allocation";}
+        }
+        if(ptr+4+n*4>Linear.size(s)){throw "parallel array exceeds linear memory";}
+        return n;
+    }
+    function complete(s:Store,op:long,target:int,values:int[]):int {
+        if(op==0){
+            let sum=target;
+            for(v of values){sum+=v;}
+            return sum;
+        }
+        if(op==1){return values.length==0?0:Linear.array(s,values);}
+        let ptr=Linear.range(s,target,4);
+        if(Memory.get32(ptr)!=values.length){throw "worker output length mismatch";}
+        let data=Linear.range(s,target+4,values.length*4);
+        for(i in 0..values.length){Memory.put32(data+4*i,values[i]);}
+        return 0;
+    }
+    function arguments(op:long,target:int,workers:int):void {
+        if(op==0 && (workers<2 || workers>16)){throw "parallel worker count must be between 2 and 16";}
+        if(workers<1 || workers>16){throw "worker pool count must be between 1 and 16";}
+        if(op==2 && (target<=0 || target%4!=0)){throw "invalid map destination";}
+    }
+    function map(s:Store,op:long,index:int,ptr:int,target:int,workers:int):int {
+        this.arguments(op,target,workers);
+        let t=this.validate(s,index);
+        let n=this.count(s,ptr,op==1);
+        if(n==0){return this.complete(s,op,target,[]);}
+        let fuel=Tasks.budget(s,n,false);
+        let kernel=Kernel.get(t.program,index);
+        let mark=Arena.mark();
+        let inputs:int[]=[];
+        let data=Linear.range(s,ptr+4,n*4);
+        for(i in 0..n){inputs.push(Memory.get32(data+4*i));}
+        let jobs=Workers.ranges(t.program,s.meta.mappers[index],kernel,inputs,workers,fuel);
+        let values=Workers.dispatch(jobs);
+        t.batches++;t.threads+=jobs.length;
+        let result=this.complete(s,op,target,values);
+        Arena.release(mark);
+        return result;
+    }
+    function run(s:Store,op:long,args:long):int {
+        let index=Memory.get32(args);
+        if(op==4){return Tasks.wait(s,index);}
+        let value=Memory.get32(args+8);
+        if(op==3){return Tasks.submit(s,index,value);}
+        let target=Memory.get32(args+16);
+        let workers=op==1?target:Memory.get32(args+24);
+        return this.map(s,op,index,value,target,workers);
+    }
+}
+component Export {
+    function parallelImport(env:long,args:long):void {
+        try{
+            let op=Wamr.wasm_runtime_get_function_attachment(env);
+            Memory.put32(args,MapABI.run(State.get(env),op,args));
+        }catch(e){Engine.fail(env,e);}
+    }
+}
+export {MapABI}

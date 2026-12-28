@@ -1,0 +1,107 @@
+document Panel {
+    style {
+        :root {
+          color-scheme: light dark;
+          --bg: light-dark(#fff,#202124);
+          --line: light-dark(#dbe1e8,#44494f);
+          --bar: light-dark(#f2f5fa,#2a2d31);
+          --muted: light-dark(#586474,#b1bdc9);
+          --state: light-dark(#1756a1,#91bcff);
+          --event: light-dark(#006c60,#64e4ce);
+          font: 12px/1.45 system-ui,sans-serif;
+          color: light-dark(#222833,#edf0f4);
+          background: var(--bg);
+        }
+        * { box-sizing: border-box; }
+        [hidden] { display: none !important; }
+        body { margin: 0; display: flex; flex-direction: column; height: 100vh; }
+        header {
+          display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+          background: var(--bar); padding: 6px 10px; border-bottom: 1px solid var(--line);
+        }
+        strong { display: flex; align-items: center; gap: 6px; margin-right: 5px; font-weight: 600; }
+        strong::before { content: ''; width: 7px; height: 7px; background: var(--muted); border-radius: 50%; }
+        strong[data-status="Live"]::before { background: var(--event); }
+        strong[data-status="Paused"]::before { background: #dc9229; }
+        button,select,input {
+          height: 26px; border: 1px solid var(--line); background-color: var(--bg);
+          color: inherit; font: inherit; padding: 2px 8px; border-radius: 4px;
+        }
+        button,select { cursor: pointer; }
+        select { min-width: 120px; max-width: min(100%,340px); flex: 1 1 160px; }
+        input { min-width: 100px; flex: 1 1 150px; max-width: 340px; margin-right: auto; }
+        button:hover,select:hover { border-color: var(--state); }
+        button:focus-visible,select:focus-visible,input:focus-visible { outline: 2px solid var(--state); }
+        aside { padding: 5px 10px; color: var(--muted); border-bottom: 1px solid var(--line); }
+        #empty { margin: auto; text-align: center; max-width: 480px; padding: 16px; }
+        h1 { font-size: 16px; font-weight: 600; margin: 0; }
+        p { margin: 12px; color: var(--muted); }
+        main { display: grid; grid-template-columns: 2fr 3fr; min-height: 0; flex: 1; }
+        main section { overflow: auto; }
+        section + section { border-left: 1px solid var(--line); }
+        h2 { font-size: 12px; margin: 0; padding: 6px 10px; font-weight: 600; }
+        h2 b { font-weight: inherit; }
+        h2 span { color: var(--muted); font-weight: 400; padding-left: 3px; }
+        table { width: 100%; table-layout: fixed; border-spacing: 0; text-align: left; }
+        th,td { padding: 4px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+        th { position: sticky; top: 0; background: var(--bar); color: var(--muted); font-weight: 500; }
+        td { font: 12px/1.5 ui-monospace,monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+        section + section th:first-child { width: 88px; }
+        section + section th:nth-child(2) { width: 29%; }
+        td:first-child { color: var(--muted); }
+        tr[data-source="event"] td:nth-child(2) { color: var(--event); font-weight: 600; }
+        tr[data-source="state"] td:nth-child(2),#fields td + td { color: var(--state); }
+        tr[data-source="gap"] td { font-style: italic; }
+        tr:hover td { background: var(--bar); }
+        @media (max-width: 630px) {
+          main { grid-template-columns: 1fr; grid-template-rows: 1fr 1fr; }
+          section + section { border-top: 1px solid var(--line); border-left: 0; }
+          select { max-width: calc(100% - 100px); }
+          input { flex-basis: 100px; }
+        }
+    }
+    render {
+        <html lang="en">
+            <head>
+                <meta charset="utf-8"/>
+                <meta name="viewport" content="width=device-width, initial-scale=1"/>
+                <title>Pengu Dev Tools</title>
+                <link rel="stylesheet" href="panel.css"/>
+                <script type="module" src="panel.mjs"></script>
+            </head>
+            <body>
+                <header>
+                    <strong id="status" role="status">Connecting</strong>
+                    <select id="root" aria-label="Pengu root" disabled={true}></select>
+                    <input id="query" type="search" aria-label="Filter fields and activity" placeholder="Filter fields and activity" maxlength="80"/>
+                    <button id="pause" type="button">Pause</button>
+                    <button id="refresh" type="button" title="Read one snapshot">Refresh</button>
+                    <button id="clear" type="button" title="Clear local history">Clear</button>
+                </header>
+                <aside id="notice" hidden={true}></aside>
+                <section id="empty">
+                    <h1 id="reason">Connecting to the inspected tab…</h1>
+                    <p id="hint"></p>
+                </section>
+                <main id="inspection" hidden={true}>
+                    <section>
+                        <h2><b id="heading">State</b> <span id="count"></span></h2>
+                        <table aria-label="Current state">
+                            <thead><tr><th>Field</th><th>Value</th></tr></thead>
+                            <tbody id="fields"></tbody>
+                        </table>
+                        <p id="noFields">No matching fields</p>
+                    </section>
+                    <section>
+                        <h2>Activity <span id="size"></span></h2>
+                        <table aria-label="Activity, newest first">
+                            <thead><tr><th>Page ms</th><th>Source</th><th>Change or handler</th></tr></thead>
+                            <tbody id="activity"></tbody>
+                        </table>
+                        <p id="noActivity">Waiting for events and changes…</p>
+                    </section>
+                </main>
+            </body>
+        </html>
+    }
+}

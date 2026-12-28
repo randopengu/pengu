@@ -1,0 +1,53 @@
+import {Program,Model} from "../image/model.pg";
+import {Graph} from "../image/graph.pg";
+import {Load} from "../image/load.pg";
+import {Engine,EngineAPI} from "../jit/llvm.pg";
+import {JIT} from "../jit/compile.pg";
+import {Run,State} from "./state.pg";
+import {Start} from "./start.pg";
+import {Snapshot,Persistent} from "./persist.pg";
+import {Text} from "./text.pg";
+
+struct Entry { program:Program, image:Snapshot, engine:Engine, functions:int }
+struct Exit { value:int, allocated:long, logs:string[] }
+component Executable {
+    function validate(p:Program,id:int):void {
+        let f=p.methods[id];
+        if(f.params!=0 || f.result!=1 || f.visibility==0){
+            throw "native program entry must be a public zero-argument function returning int";
+        }
+        for(method of p.methods){if(method.derived){throw "one-shot programs cannot use relation state";}}
+        for(i of Graph.reachable(p,id)){
+            if(p.methods[i].kernel || p.methods[i].tasks){throw "one-shot programs cannot use task state";}
+        }
+    }
+    function prepare(p:Program,name:string):Entry {
+        let id=Model.resolve(p,name);
+        this.validate(p,id);
+        let image=Persistent.snapshot(p);
+        let r=State.create(p,2);
+        try{Start.load(r,image);}
+        finally{State.destroy(r);}
+        let e=JIT.compile(p,id,33554432);
+        let entry:Entry={program:p,image:image,engine:e,functions:e.functions};
+        return entry;
+    }
+    function compile(path:string,name:string):Entry {return this.prepare(Load.file(path),name);}
+    function embedded(address:long,name:string):Entry {return this.prepare(Load.embedded(address),name);}
+    // The embedding host holds the Entry until every invocation has joined.
+    // A worker receives its own arena and a private copy of the initial state.
+    function run(e:Entry,mib:int,fuel:long,callback:long,context:long):Exit {
+        if(mib<2 || mib>1024 || fuel<=0){throw "invalid native program limits";}
+        let r=State.create(e.program,mib);
+        try {
+            State.reset(r,fuel);Persistent.restore(r,e.image);
+            r.effects=true;r.service=callback;r.request.context=context;
+            let v=JIT.run(e.engine,r,0);
+            if(r.status!=0){throw Text.failure(r);}
+            let out:Exit={value:bridgeNarrow(v),allocated:8*r.used,logs:r.logs};
+            return out;
+        }finally{State.destroy(r);}
+    }
+    function close(e:Entry):void {EngineAPI.close(e.engine);}
+}
+export {Executable,Entry,Exit}

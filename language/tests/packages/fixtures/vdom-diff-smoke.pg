@@ -1,0 +1,12 @@
+// Smoke: packages/vdom/vdom-diff.pg (VDOMDiff + HashMap/Set generics)
+import { VDOMDiff } from '../../../packages/vdom/vdom-diff.pg';
+
+component VdomDiffSmoke {
+    function main(): void {
+        const differ: VDOMDiff = VDOMDiff();
+        // Compile-only: diff() not invoked (WASM export wiring is Phase 1 #57).
+        if (differ != null) {
+            log("vdom diff ok");
+        }
+    }
+}

@@ -1,0 +1,40 @@
+import {Assert,TestRunner} from "packages/test";
+import {DiffExample} from "./programs/packages/diff.pg";
+import {Diff} from "packages/diff";
+
+component DiffTests {
+    function main():void {
+        let suite=TestRunner.suite("Diff");
+        TestRunner.test(suite,"example",()=>{Assert.equal(DiffExample.main(),42);});
+        TestRunner.test(suite,"empty files, CRLF and multiple hunks",()=>{
+            for(s of ["a","a\n","\n","🐧\r\n"]){
+                Assert.equal(Diff.apply("",Diff.unified("",s)),s);
+                Assert.equal(Diff.apply(s,Diff.unified(s,"")),"");
+                Assert.equal(Diff.revert("",Diff.unified(s,"")),s);
+                Assert.equal(Diff.revert(s,Diff.unified("",s)),"");
+                Assert.equal(Diff.unified(s,s),"");
+            }
+            let gap="1\n2\n3\n4\n5\n6\n7\n8\n9\n";
+            let text=Diff.unified("x\n"+gap+"z","y\nn\n"+gap);
+            Assert.equal(text.split("@@ -").length,3);
+            Assert.equal(Diff.apply("x\n"+gap+"z",text),"y\nn\n"+gap);
+        });
+        TestRunner.test(suite,"external patch and rejection",()=>{
+            let patch="--- a\n+++ b\n@@ -2 +2 @@ section\n-d\n+e\n";
+            Assert.equal(Diff.apply("x\nd\n",patch),"x\ne\n");
+            Assert.throws(()=>{Diff.apply("x\nz\n",patch);},"context");
+            Assert.throws(()=>{Diff.apply("x\nd\n",patch.replace("+2 ","+2,2 "));},"count");
+            Assert.throws(()=>{Diff.apply("x\nd\n",patch.replace("+2 ","+4 "));},"position");
+        });
+        TestRunner.test(suite,"one patch in both directions",()=>{
+            let a="first\nsame\nsame\ntail";
+            let b="new\nsame\nsame\nsame\nlast\n";
+            let edit=Diff.unified(a,b);
+            Assert.equal(Diff.apply(a,edit),b);
+            Assert.equal(Diff.revert(b,edit),a);
+            Assert.throws(()=>{Diff.revert("different\n",edit);},"mismatch");
+        });
+        TestRunner.finish(suite);
+    }
+}
+export {DiffTests}

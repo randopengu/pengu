@@ -1,0 +1,51 @@
+import {Path,Fs,System} from "packages/node";
+import {Tools} from "../integration/common.pg";
+
+struct Module {file:string,label:string}
+
+component Resolve {
+    function unit(file:string,label:string=""):Module {
+        let unit:Module={file:Path.real(file),label:label};
+        return unit;
+    }
+    function validate(m:Module,root:string):void {
+        let ext=Path.extension(m.file);
+        let source=ext==".pg" || ext==".pgl" || ext==".pgx";
+        let allowed=m.label!="" || Path.inside(root,m.file);
+        System.require(source && allowed && Fs.file(m.file),"module outside source root or invalid .pg file: "+m.file);
+    }
+    function library(origin:string,name:string):Module {
+        let base=Path.real(Tools.file("language/packages"));
+        let path=Path.parent(origin)+"/"+name;
+        if(StringUtils.startsWith(name,"packages/")){
+            let part=StringUtils.substring(name,9,name.length);
+            for(piece of StringUtils.split(part,"/")){
+                System.require(piece!="" && piece!="." && piece!="..","invalid package name");
+            }
+            path=base+"/"+part;
+        }
+        let ext=Path.extension(path);
+        if(ext==".cg"){path=Path.stem(path)+".pg";}
+        if(ext==""){path+=Fs.directory(path)?"/index.pg":".pg";}
+        path=Path.real(path);
+        System.require(Path.inside(base,path) && Path.extension(path)==".pg","invalid package dependency");
+        return this.unit(path,"packages/"+Path.relative(base,path));
+    }
+    function dependency(origin:Module,name:string):Module {
+        if(name=="pengu:media"){return this.unit(Tools.file("platform/media/media.pg"),name);}
+        let pkg=StringUtils.startsWith(name,"packages/");
+        let relative=StringUtils.startsWith(name,"./") || StringUtils.startsWith(name,"../");
+        System.require(pkg || relative,"expected an explicit relative import in "+origin.file);
+        if(pkg || StringUtils.startsWith(origin.label,"packages/")){return this.library(origin.file,name);}
+        let file=Path.parent(origin.file)+"/"+name;
+        if(origin.label!=""){return this.runtime(file);}
+        if(Path.extension(origin.file)==".pgx" && Path.extension(file)==""){file+=".pgx";}
+        return this.unit(file);
+    }
+    function runtime(file:string):Module {
+        let path=Path.real(file);
+        System.require(Path.inside(Tools.file("compiler/runtime"),path),"invalid runtime module");
+        return this.unit(path,"pengu:runtime/"+Path.name(path));
+    }
+}
+export {Resolve,Module}

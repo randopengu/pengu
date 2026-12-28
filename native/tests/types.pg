@@ -1,0 +1,61 @@
+import {Model,Program,Closure,Signature} from "../image/model.pg";
+import {Verify} from "../image/verify.pg";
+import {Graph} from "../image/graph.pg";
+import {Arena} from "../sys/memory.pg";
+import {Check,Fixture} from "./check.pg";
+
+component TypeTests {
+    function closure():Program {
+        let p=Model.program();
+        let sig:Signature={types:[1],result:1};p.signatures.push(sig);
+        let c:Closure={ty:40000,target:0,captures:[1]};p.closures.push(c);
+        let f=Fixture.add(p,"sum",[Fixture.local(0),Fixture.local(1),Fixture.binary(43),Fixture.ret()],1,false);
+        f.params=2;f.locals=[1,1];
+        Fixture.add(p,"main",[Fixture.intValue(20),Fixture.op(40,0),Fixture.intValue(22),Fixture.op(41,40000,-1),Fixture.ret()]);
+        return p;
+    }
+    function closures():void {
+        let p=this.closure();
+        Verify.program(p);Check.tiers(p,"main","42");
+        let ids=Graph.reachable(p,1);
+        Check.number(ids.length,2,"indirect graph");
+        Check.number(ids[1],0,"closure dependency");
+        let c=p.closures[0];
+        c.ty=40001;Check.reject(p,"unknown signature");c.ty=40000;
+        c.captures=[5];Check.reject(p,"target capture signature");c.captures=[1];
+        let f=p.methods[1];let code=f.code;
+        code[1].x=99;Check.reject(p,"unknown closure target");code[1].x=0;
+        code[0]=Fixture.cell(2,1);Check.reject(p,"capture type");code[0]=Fixture.intValue(20);
+        code[2]=Fixture.cell(2,1);Check.reject(p,"invocation argument");code[2]=Fixture.intValue(22);
+        f.code=[Fixture.cell(40000,0),code[2],code[3],code[4]];Check.reject(p,"forged callable");
+        f.code=[code[0],code[1],code[4]];f.result=40000;Check.reject(p,"opaque public callable");
+        f.code=code;f.result=1;
+        let g=Fixture.variable("actions",41000,0);g.value=Model.initial(2);p.globals.push(g);
+        Check.reject(p,"persistent callable array","persist");
+        let record=Model.fields("Action");record.names=["call"];record.types=[40000];p.records.push(record);
+        g.ty=100;Check.reject(p,"persistent callable field","persist");
+    }
+    function variant():Program {
+        let p=Fixture.single([Fixture.intValue(42),Fixture.op(37,30000,0),Fixture.op(39,30000,0),Fixture.ret()]);
+        p.sums.push([1,7,4]);
+        return p;
+    }
+    function variants():void {
+        let p=this.variant();let f=p.methods[0];let code=f.code;
+        Verify.program(p);Check.tiers(p,"main","42");
+        code[0]=Fixture.cell(2,1);Check.reject(p,"union payload type");code[0]=Fixture.intValue(42);
+        code[1].y=3;Check.reject(p,"union member index");code[1].y=0;
+        f.code=[Fixture.cell(30000,0),code[2],code[3]];Check.reject(p,"forged union");f.code=code;
+        p.sums[0].push(1);Check.reject(p,"duplicate member");p.sums[0].pop();
+        code[0]=Fixture.cell(7,1);code[1].y=1;Check.reject(p,"invalid null encoding");
+        code[0]=Fixture.cell(7,0);Verify.program(p);
+        let r=Model.fields("Recursive");r.names=["next"];r.types=[30000];p.records.push(r);
+        p.sums[0].push(100);Check.reject(p,"recursive union");p.sums[0].pop();
+        let sig:Signature={types:[],result:1};p.signatures.push(sig);p.sums[0].push(40000);
+        p.globals.push(Fixture.variable("v",30000,0));Check.reject(p,"union with callable state","persist");
+    }
+    function run():void {
+        let m=Arena.mark();this.closures();Arena.release(m);this.variants();
+    }
+}
+export {TypeTests}

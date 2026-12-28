@@ -1,0 +1,36 @@
+import {Session,Verify} from "./session.pg";
+import {Guest} from "packages/node/instance.pg";
+import {Assert} from "packages/test";
+import {Process,Json,IO} from "packages/node";
+
+component LoaderTest {
+    function roundTrip(id:int,bytes:int[]):void {
+        let tokens=Session.call(id,"encode",[Guest.put(id,bytes)]);
+        let actual=Session.call(id,"decode",[tokens]);
+        Assert.array(Guest.array(id,actual),bytes);
+    }
+    function inspect(path:string):void {
+        let id=Session.open(path);
+        let width=Session.call(id,"initModel",[]);
+        let q="What is 2+2? Answer with a number.";
+        let tokens=Guest.array(id,Session.prompt(id,q,"console"));
+        let direct=Guest.array(id,Session.prompt(id,q,"direct"));
+        Assert.array(direct,tokens.concat([248068,271,248069,271]));
+        this.roundTrip(id,IO.utf8(q));
+        this.roundTrip(id,IO.utf8("Привет 🐧! Καλημέρα. 你好"));
+        let all:int[]=[];for(i in 0..256){all.push(i);}
+        this.roundTrip(id,all);
+        Verify.expectError(id,"decode",[Guest.put(id,[248320])],"outside vocabulary");
+        Verify.expectError(id,"prompt",[Guest.allocate(id,0),0],"Empty prompt");
+        let result=Json.object();
+        Json.setInt(result,"width",width);
+        Json.put(result,"tokens",Json.words(tokens));Json.setInt(result,"bytes",Guest.memory(id));
+        IO.print(Json.dump(result));
+        Guest.close(id);
+    }
+    function main():void {
+        let args=Process.args();Assert.isTrue(args.length>0,"Supply a Qwen3.5 model");
+        for(path of args){this.inspect(path);}
+    }
+}
+export {LoaderTest}

@@ -1,0 +1,87 @@
+import {Program,Ty} from "../image/model.pg";
+import {Run,State} from "./state.pg";
+import {Arrays} from "./arrays.pg";
+import {Arena,Memory,Allocator} from "../sys/memory.pg";
+
+struct Snapshot { data:long[],roots:long[],used:int }
+struct Copy { r:Run,to:Snapshot,seen:long }
+component Persistent {
+    function snapshot(p:Program):Snapshot {
+        let count=0;
+        for(g of p.globals){if(!Ty.scalar(g.ty)){count=262144;break;}}
+        let image:Snapshot={data:arrayFill(count,0),roots:arrayFill(p.globals.length,0),used:0};
+        return image;
+    }
+    function restore(r:Run,image:Snapshot):void {
+        if(image.used>r.data.length){throw "insufficient heap for initial state";}
+        r.used=image.used;
+        Allocator.memcpy(r.dataPtr,State.address(image.data),8*image.used);
+        Allocator.memcpy(r.globalPtr,State.address(image.roots),8*image.roots.length);
+    }
+    function reserve(c:Copy,n:int):int {
+        if(n<0 || n>262144-c.to.used){throw "persistent heap limit";}
+        let h=c.to.used;
+        c.to.used+=n;return h;
+    }
+    function start(c:Copy,h:int,n:int):int {
+        let r=c.r;
+        if(r.data[h]>=0){
+            let j=this.reserve(c,n+1);
+            c.to.data[j]=n;
+            return j+1;
+        }
+        let cap=bridgeNarrow(r.data[Arrays.base(r,h)-1]);
+        let at=this.reserve(c,cap+5);
+        c.to.data[at]=bridgeI64Bits(-2147483648,at+1);
+        c.to.data[at+1]=2;c.to.data[at+2]=n;c.to.data[at+3]=at+4;
+        c.to.data[at+4]=cap;
+        return at+5;
+    }
+    function vector(c:Copy,t:int,n:int,src:int,dst:int):void {
+        if(Ty.scalar(t)){
+            Allocator.memcpy(State.address(c.to.data)+dst*8,c.r.dataPtr+8*src,n*8);
+            return;
+        }
+        for(i in 0..n){c.to.data[dst+i]=this.copy(c,t,c.r.data[src+i]);}
+    }
+    function aggregate(c:Copy,t:int,n:int,src:int,dst:int):void {
+        if(Ty.vector(t)){this.vector(c,t-1000,n,src,dst);return;}
+        if(t==4){this.vector(c,1,n,src,dst);return;}
+        if(Ty.sum(t)){
+            let tag=c.r.data[src];
+            let ty=c.r.p.sums[Ty.ordinal(t)][bridgeNarrow(tag)];
+            c.to.data[dst]=tag;
+            c.to.data[dst+1]=this.copy(c,ty,c.r.data[src+1]);
+            return;
+        }
+        let fields=c.r.p.records[Ty.ordinal(t)].types;
+        if(fields.length!=n){throw "invalid persistent record extent";}
+        for(i in 0..n){c.to.data[dst+i]=this.copy(c,fields[i],c.r.data[src+i]);}
+    }
+    function copy(c:Copy,t:int,v:long):long {
+        if(Ty.scalar(t)){return v;}
+        if(!Arrays.valid(c.r,v)){throw "invalid persistent reference";}
+        let h=bridgeNarrow(v);
+        let old=Memory.get32(c.seen+4*h);
+        if(old!=0){return old-1;}
+        let at=c.to.used;let n=Arrays.size(c.r,v);
+        let dst=this.start(c,h,n);
+        Memory.put32(c.seen+4*h,at+1);
+        this.aggregate(c,t,n,Arrays.base(c.r,v),dst);
+        return at;
+    }
+    function compact(r:Run,to:Snapshot):void {
+        let mark=Arena.mark();
+        to.used=0;
+        if(to.data.length==0){
+            Allocator.memcpy(State.address(to.roots),r.globalPtr,8*r.vars.length);
+            return;
+        }
+        let table=Arena.alloc(4*r.used);
+        Allocator.memset(table,0,4*r.used);
+        let c:Copy={r:r,to:to,seen:table};
+        for(i in 0..r.vars.length){to.roots[i]=this.copy(c,r.p.globals[i].ty,r.vars[i]);}
+        Arena.release(mark);
+    }
+}
+export {Snapshot,Persistent}

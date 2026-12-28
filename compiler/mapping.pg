@@ -1,0 +1,66 @@
+import {C, Context, Method} from "./context.pg";
+import {Layouts} from "./layouts.pg";
+import {Types} from "./types.pg";
+import {Functions} from "./functions.pg";
+import {Callable} from "./callable.pg";
+import {Lambda} from "./lambda.pg";
+import {Tasks} from "./tasks.pg";
+import {Write} from "./write.pg";
+
+component Mapping {
+    function width(c:C,min:int):int {
+        let n=Layouts.number(c);
+        if(n<min || n>16){Context.fail(c,383);}
+        return n;
+    }
+    function annotation(c:C):void {
+        Context.need(c,293);
+        Context.name(c);
+        Context.need(c,91);
+        c.ext.workers=this.width(c,1);
+        Context.need(c,93);
+    }
+    function mapper(c:C):int {
+        if(!Lambda.starts(c)){
+            let key=Context.take(c);
+            if(Context.eat(c,46)){return Types.target(c,key,Context.name(c));}
+            return Types.target(c,0,key);
+        }
+        let f=Lambda.header(c,Callable.intern(c,[1],1));
+        c.pos=Lambda.end(c,f);
+        c.methods.push(f);
+        return c.methods.length-1;
+    }
+    function write(c:C,id:int,n:int,sum:bool):int {
+        if(id<0 || id>=c.methods.length || c.methods[id].tasks || c.methods[id].types.length!=1){Context.fail(c,380);}
+        Tasks.kernel(c,id);
+        c.ext.parallel=c.ext.parallel|(sum?2:1);
+        Write.two(c,44,id,n);
+        Write.word(c,sum?1:0);
+        if(sum){return 1;}
+        return 1001;
+    }
+    function map(c:C,ty:int):int {
+        Types.need(c,1001,ty);
+        Context.need(c,40);
+        let id=this.mapper(c);
+        let n=c.methods[c.current].pool;
+        if(Context.eat(c,44)){n=this.width(c,1);}
+        Context.need(c,41);
+        if(n<1){Context.fail(c,383);}
+        return this.write(c,id,n,false);
+    }
+    function start(c:C):int {
+        Context.need(c,40);
+        let id=this.mapper(c);
+        Context.need(c,44);
+        return id;
+    }
+    function reduce(c:C,id:int):int {
+        Context.need(c,44);
+        let n=this.width(c,2);
+        Context.need(c,41);
+        return this.write(c,id,n,true);
+    }
+}
+export {Mapping}

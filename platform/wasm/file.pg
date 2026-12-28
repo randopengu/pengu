@@ -1,0 +1,40 @@
+import {Pthread} from "../../native/sys/thread.pg";
+import {Arena,Memory} from "../../native/sys/memory.pg";
+import {Utf} from "../../native/sys/utf8.pg";
+import {IO,Buffer} from "../../native/sys/io.pg";
+
+component CName {
+    host function c_open(path:long,flags:int):int;
+    host function c_close(fd:int):int;
+    host function c_fstat(fd:int,info:long):int;
+    host function c_signal(sig:int,handler:long):long;
+}
+component Files {
+    function ignoreBrokenPipe():void {CName.c_signal(13,1);}
+    function read(path:string):Buffer {
+        // Nonblocking open prevents a FIFO supplied as a module from
+        // waiting for a writer. Verify the same descriptor that is read.
+        let os=Arena.alloc(2048);
+        if(Pthread.uname(os)!=0){throw "cannot determine host platform";}
+        let darwin=Memory.get8(os)==68;
+        let fd=CName.c_open(Utf.cstr(path),darwin?4:2048);
+        if(fd<0){throw "cannot open "+path;}
+        try{
+            this.regular(fd,darwin,os);
+            let b=IO.read(fd,8388608);
+            if(b.n>8388608){throw "module grew beyond 8 MiB";}
+            return b;
+        }finally{CName.c_close(fd);}
+    }
+    function regular(fd:int,darwin:bool,os:long):void {
+        let stat=Arena.alloc(512);
+        if(CName.c_fstat(fd,stat)!=0){throw "cannot stat module";}
+        // LP64 Darwin and Linux (x86_64 or asm-generic / arm64).
+        let mode=darwin?4:(Memory.get8(os+260)==120?24:16);
+        let size=Memory.get64(stat+(darwin?96:48));
+        if((Memory.get16(stat+mode)&61440)!=32768 || size<0 || size>8388608){
+            throw "module must be a regular file at most 8 MiB";
+        }
+    }
+}
+export {Files,CName}

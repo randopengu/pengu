@@ -1,0 +1,36 @@
+import {Highlight} from "./highlight.pg";
+
+// Called in a fresh arena for each edit and each compile request.
+component Editor {
+    function render(source:string):string {return Highlight.editor(source);}
+    function lines(source:string):string {
+        let result=["1"];
+        for(ch of source){if(ch==10){result.push(""+(result.length+1));}}
+        return result.join("\n");
+    }
+    function location(source:string,at:int):string {
+        if(at<0 || at>source.length){return "";}
+        let line=1;let start=0;
+        for(i in 0..at){if(source[i]==10){line++;start=i+1;}}
+        return "main.pg · line "+line+" · column "+(at-start+1);
+    }
+    function match(seed:int[],fresh:int[]):void {
+        let error="The new compiler differs from the installed image. Keeping the original.";
+        if(seed.length!=fresh.length){throw error;}
+        for(i in 0..fresh.length){if(seed[i]!=fresh[i]){throw error;}}
+    }
+    function entry(names:string[],arity:int[]):string {
+        let error="Use one exported function named main with no arguments.";
+        let name="";
+        for(i in 0..names.length){
+            if(names[i].endsWith("_main")){
+                if(name!="" || arity[i]!=0){throw error;}
+                name=names[i];
+            }
+        }
+        if(name==""){throw error;}
+        return name;
+    }
+    function outputLimit():int {return 4096;}
+}
+export {Editor}

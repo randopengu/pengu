@@ -1,0 +1,87 @@
+import {C, Context} from "./context.pg";
+import {Copies} from "./copies.pg";
+import {Write} from "./write.pg";
+
+// Reuse is decided on exact UTF-16 source, never on positions or timestamps.
+// Each row records a source body and its corresponding emitted PGW words.
+component Memo {
+    function equal(a:int[],i:int,j:int,b:int[],k:int,m:int):bool {
+        if(j-i!=m-k || i<0 || k<0 || j>a.length || m>b.length){return false;}
+        let n=0;
+        while(n<j-i){
+            if(a[i+n]!=b[k+n]){return false;}
+            n=n+1;
+        }
+        return true;
+    }
+    function simple(c:C):bool {
+        let e=c.ext;
+        if(c.strict || c.layouts.length!=0 || c.templates.length!=0){return false;}
+        if(e.signatures.length!=0 || e.sums.length!=0 || e.instances.length!=0){return false;}
+        if(e.generated!=0 || e.kernels.length!=0){return false;}
+        return true;
+    }
+    function ranges(c:C):bool {
+        let i=0;
+        let last=0;
+        while(i<c.methods.length){
+            let f=c.methods[i];
+            let start=c.at[f.start];
+            if(f.flavor!=0 || f.host!=0 || c.tok[f.start]!=123 || start<last){return false;}
+            last=c.at[Copies.close(c,f.start,123,125)]+1;
+            c.ext.ranges.push(start);c.ext.ranges.push(last);
+            c.ext.ranges.push(0);c.ext.ranges.push(0);
+            i=i+1;
+        }
+        return true;
+    }
+    function sameHeaders(c:C,src:int[],old:int[]):bool {
+        let ranges=c.ext.ranges;
+        if(ranges.length!=old.length){return false;}
+        let i=0;
+        let a=0;
+        let b=0;
+        while(i<old.length){
+            if(!this.equal(c.src,a,ranges[i],src,b,old[i])){return false;}
+            a=ranges[i+1];b=old[i+1];i=i+4;
+        }
+        return this.equal(c.src,a,c.src.length,src,b,src.length);
+    }
+    function plan(c:C,previous:int[][]):void {
+        if(!this.simple(c) || !this.ranges(c)){
+            c.ext.ranges.resize(0,0);
+            return;
+        }
+        if(previous.length==3 && this.sameHeaders(c,previous[0],previous[1])){
+            c.ext.previous=previous;
+        }
+    }
+    function copy(c:C,i:int):bool {
+        let ranges=c.ext.ranges;
+        if(ranges.length<=i+3){return false;}
+        ranges[i+2]=c.used;
+        let cache=c.ext.previous;
+        if(cache.length==0){return false;}
+        let old=cache[1];
+        if(!this.equal(c.src,ranges[i],ranges[i+1],cache[0],old[i],old[i+1])){return false;}
+        // Effect checks follow the entire new call graph, including reused bodies.
+        let f=c.methods[c.current];
+        f.ops=c.used+1;
+        f.size=cache[2][old[i+2]];
+        Write.data(c,cache[2],old[i+2],old[i+3]);
+        c.ext.reused=c.ext.reused+1;
+        return true;
+    }
+    function close(c:C,i:int):void {
+        if(c.ext.ranges.length>i+3){c.ext.ranges[i+3]=c.used;}
+    }
+    function packet(c:C):int[] {
+        let count=c.used;
+        if(this.simple(c)){Write.data(c,c.ext.ranges,0,c.ext.ranges.length);}
+        Write.word(c,c.ext.reused);
+        Write.word(c,c.methods.length);
+        Write.word(c,count);
+        return Context.done(c);
+    }
+}
+export {Memo}

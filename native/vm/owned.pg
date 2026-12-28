@@ -1,0 +1,179 @@
+import {Arena,Memory,Allocator} from "../sys/memory.pg";
+import {Utf} from "../sys/utf8.pg";
+import {Run,State} from "./state.pg";
+import {Arrays} from "./arrays.pg";
+import {Text} from "./text.pg";
+
+struct View { h:int,start:int,size:int,capacity:int }
+component OwnedUtf8 {
+    // The descriptor and payload live in the invocation arena. A private
+    // bitmap distinguishes real allocations from integers supplied by a
+    // guest. A handle never contains a native address.
+    function prepare(r:Run):void {
+        if(r.owners!=0){return;}
+        let n=(r.data.length+7)/8;
+        r.owners=Arena.alloc(n);Allocator.memset(r.owners,0,n);
+    }
+    function mark(r:Run,h:int,live:bool):void {
+        let p=r.owners+(h>>3);let b=Memory.get8(p);let bit=1<<(h&7);
+        Memory.put8(p,live?b|bit:b&(-1^bit));
+    }
+    function invalid(r:Run,code:int):void {
+        r.status=code;throw "invalid UTF-8 operation";
+    }
+    function view(r:Run,owner:long):View {
+        if(owner<0 || owner>r.used-4){this.invalid(r,5);}
+        let h=bridgeNarrow(owner);
+        if(r.owners==0 || (Memory.get8(r.owners+(h>>3))&(1<<(h&7)))==0){this.invalid(r,9);}
+        let size=r.data[h+1];let cap=r.data[h+2];let pos=r.data[h+3];
+        if(pos<h+4 || pos>r.used || size<0 || size>cap || cap>r.used-pos){this.invalid(r,5);}
+        let v:View={h:h,start:bridgeNarrow(pos),size:bridgeNarrow(size),capacity:bridgeNarrow(cap)};
+        return v;
+    }
+    function validate(p:long,n:int):void {
+        let i=0;
+        while(i<n){Utf.code(p+i,n-i);i+=Utf.length(Memory.get8(p+i));}
+    }
+    function bytes(r:Run,pos:int,n:int):long {
+        if(pos<0 || n<0 || n>r.used-pos){this.invalid(r,5);}
+        let p=Arena.alloc(n);
+        for(i in 0..n){
+            let b=r.data[pos+i];
+            if(b<0 || b>255){this.invalid(r,9);}
+            Memory.put8(p+i,bridgeNarrow(b));
+        }
+        this.validate(p,n);return p;
+    }
+    function write(r:Run,pos:int,p:long,n:int):void {
+        for(i in 0..n){r.data[pos+i]=Memory.get8(p+i);}
+    }
+    function create(r:Run,p:long,n:int,cap:int):long {
+        this.validate(p,n);
+        if(cap<n || cap>r.data.length-r.used-4){return State.fail(r,8);}
+        if(!State.spend(r,n+1)){return 0;}
+        let h=r.used;let pos=h+4;
+        r.used=pos+cap;
+        r.data[h]=bridgeI64Bits(1381323604,1398034945);
+        r.data[h+1]=n;r.data[h+2]=cap;r.data[h+3]=pos;
+        this.write(r,pos,p,n);
+        Arrays.fill(r,pos+n,cap-n,0);
+        this.mark(r,h,true);
+        return h;
+    }
+    function append(r:Run,v:View,p:long,n:int):long {
+        this.validate(p,n);
+        let total=v.size+n;
+        let pos=v.start;
+        if(total<=v.capacity){
+            if(!State.spend(r,n+1)){return 0;}
+        }else{
+            let cap=v.capacity*2;
+            if(cap<8){cap=8;}
+            if(cap<total){cap=total;}
+            if(cap>r.data.length-r.used){return State.fail(r,8);}
+            if(!State.spend(r,total+1)){return 0;}
+            pos=r.used;r.used+=cap;
+            Allocator.memcpy(r.dataPtr+8*pos,r.dataPtr+8*v.start,8*v.size);
+            Arrays.fill(r,pos+total,cap-total,0);
+            r.data[v.h+2]=cap;r.data[v.h+3]=pos;
+        }
+        this.write(r,pos+v.size,p,n);r.data[v.h+1]=total;
+        return 0;
+    }
+    function push(r:Run,v:View,ch:long):long {
+        if(ch<0 || ch>1114111 || (ch>=55296 && ch<=57343)){return State.fail(r,9);}
+        let p=Arena.alloc(4);
+        let size=Utf.emit(p,bridgeNarrow(ch));
+        return this.append(r,v,p,size);
+    }
+    function pop(r:Run,v:View):long {
+        if(!State.spend(r,1) || v.size==0){return 0;}
+        let p=this.bytes(r,v.start,v.size);
+        let n=v.size-1;
+        while(n>0 && (Memory.get8(p+n)&192)==128){n--;}
+        let scalar=Utf.code(p+n,v.size-n);
+        r.data[v.h+1]=n;
+        return bridgeI64Bits(1,scalar);
+    }
+    function truncate(r:Run,v:View,n:long):long {
+        if(n>=0 && n<v.size){
+            if((r.data[v.start+bridgeNarrow(n)]&192)==128){return State.fail(r,14);}
+            if(State.spend(r,1)){r.data[v.h+1]=n;}
+        }else{State.spend(r,1);}
+        return 0;
+    }
+    function remove(r:Run,v:View,index:long):long {
+        if(index<0 || index>=v.size){return State.fail(r,15);}
+        let i=bridgeNarrow(index);
+        if((r.data[v.start+i]&192)==128){return State.fail(r,14);}
+        let p=this.bytes(r,v.start,v.size);
+        let scalar=Utf.code(p+i,v.size-i);
+        let n=Utf.length(Memory.get8(p+i));
+        if(!State.spend(r,n+1)){return 0;}
+        let at=r.dataPtr+(v.start+i)*8;
+        Allocator.memmove(at,at+n*8,(v.size-n-i)*8);
+        r.data[v.h+1]=v.size-n;
+        return scalar;
+    }
+    function offset(r:Run,array:long,pos:long,n:int):int {
+        if(!Arrays.valid(r,array) || pos<0 || pos>Arrays.size(r,array)-n){this.invalid(r,5);}
+        return Arrays.base(r,array)+bridgeNarrow(pos);
+    }
+    function pair(r:Run,i:int):long {
+        return bridgeI64Bits(bridgeNarrow(r.data[i]),bridgeNarrow(r.data[i+1]));
+    }
+    function borrowed(r:Run,v:View,array:long,offset:long,write:bool):long {
+        let pos=this.offset(r,array,offset,3);
+        if(write){
+            r.data[pos]=v.start;r.data[pos+1]=0;r.data[pos+2]=v.size;return 0;
+        }
+        let at=r.data[pos];let size=this.pair(r,pos+1);
+        if(at<0 || at>r.used || size<0 || size>r.used-at){return State.fail(r,5);}
+        let n=bridgeNarrow(size);
+        let p=this.bytes(r,bridgeNarrow(at),n);
+        return this.append(r,v,p,n);
+    }
+    function text(r:Run,v:View,h:long):long {
+        let bytes=Utf.encode(Text.read(r,h));
+        return this.append(r,v,bytes.data,bytes.n);
+    }
+    function array(r:Run,op:int,a:long,b:long,c:long):long {
+        let owner=this.pair(r,this.offset(r,a,b,2));
+        let v=this.view(r,owner);
+        if(op==6){return this.text(r,v,c);}
+        if(op==7){return v.size;}
+        if(op==10){return v.size==0?1:0;}
+        if(op==11 || op==12){return this.borrowed(r,v,a,c,op==11);}
+        if(op==13){return v.capacity;}
+        return this.mutate(r,op,v,c);
+    }
+    function mutate(r:Run,op:int,v:View,c:long):long {
+        if(op==14){return this.truncate(r,v,0);}
+        if(op==15){return this.push(r,v,c);}
+        if(op==16){return this.pop(r,v);}
+        if(op==17){return this.truncate(r,v,c);}
+        return this.remove(r,v,c);
+    }
+    function action(r:Run,op:int,at:int):long {
+        let a=r.cells[at];let b=r.cells[at+1];
+        if(op==0 || op==5){
+            let bytes=Utf.encode(Text.read(r,a));
+            return this.create(r,bytes.data,bytes.n,bytes.n);
+        }
+        if(op==9){return this.create(r,0,0,0);}
+        if(op>=6 && op!=8){return this.array(r,op,a,b,r.cells[at+2]);}
+        let v=this.view(r,a);
+        if(op==1){return this.text(r,v,b);}
+        if(op==2){return v.size;}
+        if(op==3){return this.create(r,this.bytes(r,v.start,v.size),v.size,v.capacity);}
+        this.mark(r,v.h,false);r.data[v.h]=bridgeI64Bits(1381323604,1145389380);return 0;
+    }
+    function execute(r:Run,op:int,at:int):long {
+        this.prepare(r);
+        let mark=Arena.mark();
+        try{return this.action(r,op,at);}
+        catch(e){if(r.status==0){r.status=9;}return 0;}
+        finally{Arena.release(mark);}
+    }
+}
+export {View,OwnedUtf8}

@@ -1,0 +1,11 @@
+component Overflow {
+    function add(x:int, y:int):int
+        where input:x>=0, input:y>0, output:result>x {
+        return x+y;
+    }
+    function main(n:int):int
+        where input:n>0, output:result>0 {
+        if (n>3) { return this.add(n,1); }
+        return n;
+    }
+}

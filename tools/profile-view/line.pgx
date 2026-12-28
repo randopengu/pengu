@@ -1,0 +1,7 @@
+document SourceLine {
+    render {
+        <div class="stat" title={label} style={width}>
+            <span class="loc">{number}</span><code>{code}</code><span>{hits}</span><b>{time}</b>
+        </div>
+    }
+}

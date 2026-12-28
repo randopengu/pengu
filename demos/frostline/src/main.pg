@@ -1,0 +1,89 @@
+import layout "./frame.pgl";
+import {Events} from "./events.pg";
+import {Lighting} from "./lighting.pg";
+import { Display } from "./display.pg";
+import { Scene } from "./scene.pg";
+import { Outpost } from "./level.pg";
+import {Fixed} from "packages/p3d/math/fixed.pg";
+import { Space } from "./space.pg";
+import { Guns } from "./weapons.pg";
+import { Shots } from "./shots.pg";
+import { Robots } from "./robots.pg";
+import { Damage } from "./damage.pg";
+import { Supplies } from "./items.pg";
+// Both native tiers and both WebAssembly hosts call this component at 60 Hz.
+component Frostline {
+    function slots():int {return Frame.words;}
+    function begin(game:Frame):void {
+        let mute:int=game.muted;
+        let tracing:int=game.tracing;
+        let visuals=game.visuals;
+        if(game.mode==0){tracing=1;visuals=7;}
+        game.clear(game.commands.start);
+        game.tracing=tracing;game.visuals=visuals;
+        Outpost.load(game);
+        Robots.populate(game);
+        Supplies.load(game);
+        game.mode=2;game.muted=mute;game.player.z=-1350;game.player.grounded=1;game.camera.eyeY=158;
+        game.player.health=100;game.player.armor=45;game.gun.selected=1;game.gun.magazine=30;game.gun.reserve=120;game.gun.rockets=8;
+        Space.aim(game,0,0);
+        Events.note(game,5);
+        Events.sound(game,128);
+    }
+    function advance(game:Frame,b:int,dx:int,dy:int):void {
+        game.ticks=game.ticks+1;
+        Damage.decay(game);
+        Space.aim(game,dx,dy);
+        Space.drive(game,b);
+        Space.stride(game);
+        Guns.tick(game,b);
+        Robots.tick(game);
+        Shots.tick(game);
+        if(game.mode==2){Supplies.tick(game);}
+    }
+    function title(game:Frame):void {
+        game.player.z=-711;
+        game.player.x=114+Fixed.sine(game.clock*3)*103/1024;
+        game.player.yaw=(3808-Fixed.sine(game.clock*3)*103/1024)&4095;
+        game.player.pitch=95;
+        game.camera.eyeY=186+Fixed.sine(game.clock*7)*13/1024;
+        let i:int=0;
+        while(i<game.robots.length){
+            if(game.robots[i].kind==1){game.robots[i].age=game.robots[i].age+1;Robots.hover(game,i);}
+            i=i+1;
+        }
+    }
+    function controls(game:Frame,b:int):void {
+        Lighting.controls(game,b);
+        if(Events.pressed(game,b,2048)){game.muted=1-game.muted;}
+        if((b&32768)!=0 && game.mode==2){game.mode=3;return;}
+        if(Events.pressed(game,b,512)){
+            if(game.mode==2){game.mode=3;return;}
+            if(game.mode==3){game.mode=2;return;}
+        }
+        if(game.mode==2){return;}
+        if(game.mode==1){this.title(game);}
+        this.menu(game,b);
+    }
+    function menu(game:Frame,b:int):void {
+        if(game.mode==3 && Events.pressed(game,b,16384)){this.begin(game);return;}
+        if(game.mode>=4 && game.restartDelay<37){game.restartDelay=game.restartDelay+1;return;}
+        if(Events.pressed(game,b,256) || Events.pressed(game,b,16)){
+            if(game.mode==3){game.mode=2;}
+            else{this.begin(game);}
+        }
+    }
+    function frame(game:Frame,keys:int,dx:int,dy:int):Frame {
+        if(game.mode==0){this.begin(game);game.mode=1;}
+        game.drawEnd=game.commands.start;game.sounds=0;
+        if(game.mode!=3){game.clock=(game.clock+1)%614400;}
+        this.controls(game,keys);
+        if(game.mode==2){this.advance(game,keys,dx,dy);}
+        game.buttons=keys;
+        Scene.world(game);
+        Display.paint(game);
+        if(game.muted==1){game.sounds=0;}
+        return game;
+    }
+}
+export {Frostline}

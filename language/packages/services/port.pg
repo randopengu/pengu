@@ -1,0 +1,25 @@
+import {Service,System,Json} from "packages/node";
+
+// The operation deadline is enforced in the worker. Leave time for startup
+// and message transfer before the channel's emergency shutdown timer.
+component ServicePort {
+    @instance state {worker:int=0; moduleName:string=""; closed:bool=false;}
+    constructor(name:string){this.moduleName=name;}
+    function call(operation:string,args:int,ms:int=5000):int {
+        if(this.closed){throw "Service is closed";}
+        if(ms<=0 || ms>2147478647){throw "Invalid timeout";}
+        if(this.worker==0){
+            this.worker=Service.open(System.sdk()+"/platform/node/"+this.moduleName+".mjs");
+        }
+        Json.setInt(args,"ms",ms);
+        let reply=Service.send(this.worker,operation,args,ms+5000);
+        if(Json.get(reply,"code")!=0){throw Json.str(reply,"code")+": "+Json.str(reply,"error");}
+        return Service.value(reply);
+    }
+    function close():void {
+        if(this.closed){return;}
+        this.closed=true;
+        if(this.worker!=0){Service.close(this.worker);}
+    }
+}
+export {ServicePort}

@@ -1,0 +1,21 @@
+import {IO} from "packages/node";
+import {Trace} from "./trace.pg";
+
+component Inputs {
+    function number(s:string):int {return Trace.number(s);}
+    function read(file:string):int[] {return Trace.parse(IO.text(file));}
+    function variant(keys:int[]):void {Trace.variant(keys);}
+    function event(i:int):string {return Trace.event(i);}
+    function index(label:string):int {
+        for(i in 0..Trace.count()){if(Trace.event(i)==label){return i;}}
+        throw "Missing replay event";
+    }
+    function through(label:string):int[] {
+        return Trace.through(this.index(label));
+    }
+    function hold(keys:int[],n:int,b:int,dx:int=0,dy:int=0):void {
+        for(i in 0..n){keys.push(b);keys.push(dx);keys.push(dy);}
+    }
+    function start():int[] {return [0,0,0,256,0,0];}
+}
+export {Inputs}

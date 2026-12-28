@@ -1,0 +1,93 @@
+import {Json,JSON} from "../sys/json.pg";
+import {Utf} from "../sys/utf8.pg";
+import {Model,Op} from "./model.pg";
+import {Names,Operation} from "./operation.pg";
+import {Fields} from "./json_types.pg";
+
+component JsonOp {
+    function symbol(s:string):int {
+        if(s=="udiv"){return 65536;}
+        if(s.length==1 && s[0]<128){return s[0];}
+        if(s.length==2 && s[0]<128 && s[1]<128){return s[0]*256+s[1];}
+        throw "unknown operator "+s;
+    }
+    function text(j:Json):string {
+        Fields.check(j,["op","units"]);
+        let units:int[]=[];
+        for(v of JSON.check(JSON.at(j,"units"),7).items){
+            let u=Fields.natural(v);
+            if(u>65535){throw "invalid string literal";}
+            units.push(u);
+        }
+        let s=StringUtils.fromUnits(units);
+        if(!Utf.valid(s,true)){throw "invalid string literal";}
+        return s;
+    }
+    function kind(j:Json,n:Names,q:Op):void {
+        let name=JSON.key(j,"kind");
+        if(q.tag==11 || q.tag==47){
+            Fields.check(j,["op","kind"]);
+            q.x=Fields.lookup(q.tag==11?n.texts:n.owned,name);return;
+        }
+        Fields.check(j,["op","ty","kind"]);
+        let t=Fields.ty(j);
+        if(q.tag==6){q.x=t;q.y=Fields.lookup(n.arrays,name);return;}
+        q.x=this.symbol(name);q.y=t;
+    }
+    function typed(j:Json,q:Op):void {
+        let k=q.tag;
+        q.x=Fields.ty(j);
+        if(k==5){Fields.check(j,["op","ty","count"]);q.y=Fields.index(j,"count");return;}
+        if(k==13 || k==14){Fields.check(j,["op","ty","field"]);q.y=Fields.index(j,"field");return;}
+        if(k==46){Fields.check(j,["op","ty","field"]);q.y=Fields.nullable(j,"field");return;}
+        if(k==41){Fields.check(j,["op","ty","handler"]);q.y=Fields.nullable(j,"handler");return;}
+        if(bridgeU32Lt(k-37,3)){Fields.check(j,["op","ty","member"]);q.y=Fields.index(j,"member");return;}
+        Fields.check(j,["op","ty"]);
+    }
+    function call(j:Json,q:Op):void {
+        q.x=Fields.index(j,"function");
+        if(q.tag==17){Fields.check(j,["op","function"]);return;}
+        if(q.tag==28){Fields.check(j,["op","function","handler"]);q.y=Fields.index(j,"handler");return;}
+        if(q.tag==42){Fields.check(j,["op","function","slot"]);q.y=Fields.index(j,"slot");return;}
+        Fields.check(j,["op","function","workers","sum"]);
+        q.y=Fields.index(j,"workers");
+        q.z=bridgeNarrow(JSON.check(JSON.at(j,"sum"),2).value);
+    }
+    function intrinsic(j:Json,n:Names,q:Op):void {
+        Fields.check(j,["op","name"]);
+        let id=Fields.lookup(n.intrinsics,JSON.key(j,"name"));
+        if(id==36){q.tag=33;}
+        else if(id==37){q.tag=34;}
+        else{q.tag=35;q.x=id;}
+    }
+    function more(j:Json,n:Names,q:Op):void {
+        let k=q.tag;
+        if(k==18 || k==19){Fields.check(j,["op","to"]);q.x=Fields.index(j,"to");return;}
+        if(bridgeU32Lt(k-20,4)){Fields.check(j,["op"]);return;}
+        if(k==25){
+            Fields.check(j,["op","from","to"]);q.tag=45;
+            q.x=Fields.ty(j,"from");q.y=Fields.ty(j,"to");return;
+        }
+        if(k==29){Fields.check(j,["op","handler"]);q.x=Fields.nullable(j,"handler");return;}
+        if(k==33){this.intrinsic(j,n,q);return;}
+        if(k==40){Fields.check(j,["op","target"]);q.x=Fields.index(j,"target");return;}
+        this.typed(j,q);
+    }
+    function owner(k:int):bool {return k==17 || k==28 || k==42 || k==44;}
+    function hasKind(k:int):bool {return k==6 || k==11 || k==15 || k==16 || k==47;}
+    function parse(j:Json,n:Names):Op {
+        let k=Fields.lookup(n.ops,JSON.key(j,"op"));
+        if(k==0){throw "empty operation name";}
+        let q=Model.op(k);
+        if(k==1){
+            Fields.check(j,["op","ty","bits"]);
+            q.tag=30;q.x=Fields.ty(j);q.bits=Fields.bits(JSON.key(j,"bits"));
+        }else if(k==10){q.text=this.text(j);}
+        else if(Operation.slot(k)){Fields.check(j,["op","slot"]);q.x=Fields.index(j,"slot");}
+        else if(this.hasKind(k)){this.kind(j,n,q);}
+        else if(this.owner(k)){this.call(j,q);}
+        else{this.more(j,n,q);}
+        return q;
+    }
+}
+export {JsonOp}

@@ -1,0 +1,66 @@
+import {Json,IO,Fs,System,Path} from "packages/node";
+import {Build} from "../frontend/build.pg";
+import {Incremental} from "../frontend/incremental.pg";
+import {Prover} from "../proof/driver.pg";
+import {Tools,Args} from "./common.pg";
+
+struct Request {
+    root:string,cache:string,owned:bool,prove:bool,selected:string,dest:string
+}
+
+component Guard {
+    function options(command:string,file:string,args:string[]):Request {
+        let root=Args.take(args,"--root");
+        let cache=Args.take(args,"--cache-dir");
+        let owned=Args.flag(args,"--ownership");
+        let prove=Args.flag(args,"--prove") || command=="prove";
+        let selected="";let dest="";
+        if(command=="prove"){selected=Args.next(args);}
+        if(command=="run"){selected=Args.next(args,"main");}
+        if(command=="build"){dest=Args.output(args,Path.stem(file)+".pgi");}
+        let r:Request={root:root,cache:cache,owned:owned,prove:prove,selected:selected,dest:dest};
+        return r;
+    }
+    function compile(r:Request,file:string,path:string):int {
+        let compiler=Tools.compiler();
+        if(r.cache!=""){return Incremental.compile(compiler,file,path,r.root,r.owned,r.cache);}
+        return Build.compile(compiler,file,path,r.root,r.owned);
+    }
+    function report(image:int,dest:string,duration:long,hash:string):void {
+        let result=Json.parse("{\"ok\":true,\"frontend\":\"pengu\"}");
+        Json.put(result,"frontend_ns",Json.parse(""+duration));
+        Json.set(result,"image_sha256",hash);
+        Json.put(result,"ownership",Json.get(image,"ownership"));
+        Json.put(result,"output",dest==""?Json.parse("null"):Json.literal(dest));
+        Json.put(result,"entries",Tools.entries(image));
+        IO.print(Json.dump(result));
+    }
+    function proof(command:string,image:int,selected:string,args:string[],hash:string):void {
+        let report=Prover.prove(image,selected,args,hash);
+        if(command=="prove"){IO.print(Json.dump(report));}
+        else{System.error(Json.dump(report));System.error("\n");}
+        if(!Json.yes(report,"ok")){System.exit(2);}
+    }
+    // Keep the verified file in a private directory through proof, execution and publication.
+    function run(command:string,file:string,args:string[]):void {
+        let r=this.options(command,file,args);
+        let path=Fs.temp(r.dest==""?"":Path.parent(r.dest))+"/program.pgi";
+        let start=System.now();
+        let image=this.compile(r,file,path);
+        let duration=System.now()-start;
+        let hash=Fs.hash(path);
+        if(r.prove){this.proof(command,image,r.selected,args,hash);}
+        if(command=="run"){
+            Tools.forward("pengu-native",[path,r.selected].concat(args));return;
+        }
+        Args.done(args);
+        if(command=="ir"){IO.print(Json.dump(Json.get(image,"program")));return;}
+        if(command=="list"){IO.print(Json.dump(Tools.entries(image)));return;}
+        if(r.dest!=""){
+            System.require(Path.extension(r.dest)==".pgi","output must end with .pgi");
+            Tools.publish(path,r.dest);
+        }
+        if(command!="prove"){this.report(image,r.dest,duration,hash);}
+    }
+}
+export {Guard}

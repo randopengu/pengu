@@ -1,0 +1,73 @@
+import layout "./frame.pgl";
+import { Media } from "pengu:media";
+import { Assets } from "./assets.pg";
+import { Renderer } from "./renderer.pg";
+import { ControlsMap } from "./controls.pg";
+import {Fixed} from "packages/p3d/math/fixed.pg";
+import {Gust} from "./gust.pg";
+import { Frostline } from "./main.pg";
+
+component Client {
+    function prepare(app:Application):void {
+        Assets.decode(app);
+        Assets.shaders(app);
+        app.running=1;
+    }
+    function enter(app:Application):void {
+        Media.openWindow(1280,720,640,360,24);
+        this.prepare(app);
+        if(Media.isReplay()==0){
+            app.audioReady=Media.enableAudio(22050,32,900);
+            Renderer.loading(app);
+            app.previousTime=Media.clockMicros();
+            app.debt=1000000;
+        }
+    }
+    function step(app:Application,keys:int,dx:int,dy:int):void {
+        Gust.advance(app,keys);
+        Frostline.frame(app,keys,dx,dy);
+        if(app.mode!=1){app.intro=0;}
+        app.pendingAudio=app.pendingAudio|app.sounds;
+    }
+    function paint(app:Application):void {
+        Assets.audio(app,app.pendingAudio);
+        app.pendingAudio=0;
+        Renderer.paint(app);
+    }
+    function activateAudio(app:Application):void {
+        app.audioReady=Media.enableAudio(22050,32,900);
+    }
+    function replay(app:Application):void {
+        if(Media.readSample()==0){app.running=0;return;}
+        this.step(app,Media.sampleKey(),Media.sampleX(),Media.sampleY());
+        if(Media.sampleTagged()==0){return;}
+        this.paint(app);
+        Media.capture(app.viewport.x,app.viewport.y,app.viewport.width,app.viewport.height);
+        Media.report(app.mode,app.player.health,app.kills,app.modules);
+        Media.present();
+    }
+    function live(app:Application):void {
+        ControlsMap.poll(app);
+        if(app.running==0){return;}
+        let now:int=Media.clockMicros();
+        let elapsed:int=now-app.previousTime;
+        if(elapsed<0){elapsed=elapsed+1000000000;}
+        app.previousTime=now;
+        app.debt=Fixed.min(6000000,app.debt+Fixed.min(elapsed,100000)*60);
+        if(app.debt<1000000){Media.sleepMs(1);return;}
+        while(app.debt>=1000000){
+            ControlsMap.read(app);
+            this.step(app,app.input.keys,app.input.dx,app.input.dy);
+            ControlsMap.sync(app);
+            app.debt=app.debt-1000000;
+        }
+        this.paint(app);
+        Media.present();
+    }
+    function pump(app:Application):void {
+        if(Media.isReplay()!=0){this.replay(app);}
+        else{this.live(app);}
+        if(app.running==0){Media.closeWindow();}
+    }
+}
+export {Client}

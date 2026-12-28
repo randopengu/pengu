@@ -1,0 +1,17 @@
+import {JsonRpc} from "packages/jsonrpc";
+
+component JsonRpcExample {
+    function main():int {
+        let id="9007199254740993";
+        let req=JsonRpc.request(id,"open","{\"path\":\"a.pg\"}");
+        let notice=JsonRpc.notification("refresh");
+        let calls=JsonRpc.parseBatch(JsonRpc.batch([req,notice]));
+        if(calls[0].id!=id || calls[1].kind!="notification"){return 1;}
+        let response=JsonRpc.parse(JsonRpc.result(calls[0].id,"null"));
+        if(response.payload!="null"){return 2;}
+        let err=JsonRpc.parse(JsonRpc.error("\"job\"",-32602,"Invalid params","[1]"));
+        if(err.id!="\"job\"" || err.code!="-32602" || err.payload!="[1]"){return 3;}
+        return 42;
+    }
+}
+export {JsonRpcExample}

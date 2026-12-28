@@ -1,0 +1,115 @@
+import {Arena} from "../sys/memory.pg";
+import {Model} from "../image/model.pg";
+import {Check} from "./check.pg";
+import {Source} from "./source.pg";
+
+component CoreTests {
+    function imports():void {
+        let root="import {Rules} from \"./rules.pg\";component P {state{n:int=0;}constructor(){this.n=Rules.value();"+
+            "}function init():void{this.n=this.n+2;}function run():int{return this.n;}}";
+        let lib="export component Rules{state{n:int=0;}constructor(){this.n=40;}function value():int{"+
+            "return this.n;}}";
+        Check.tiers(Source.pair(root,lib,"rules.pg"),"run","42");
+        let links:int[][]=[[1],[]];
+        let hidden="import {hidden} from \"./lib.pg\";function main():int{return hidden();}";
+        Source.rejected(Source.bundle([hidden,"function hidden():int{return 42;}"],["main.pg","lib.pg"],links),hidden);
+        Source.invalid("export {missing};function main():int{return 42;}");
+    }
+    function unicode():void {
+        let p=Source.compile("struct Cargo{label:string,weight:long} enum Route{North,South} component P{"+
+            "function run(a:Cargo,r:Route):Cargo{a.label=a.label+\"🐧\";a.weight=a.weight+1;if(r==Route.South){"+
+            "a.weight=a.weight+1;}return a;}function matrix():int{let a:int[][]=[[1,2],[3,4]];a[1][0]=38;"+
+            "return a[1][0]+a[1][1];}function units(a:string):int{return a[1];}}");
+        Source.sequence(p,["run","matrix","units"],["{\"label\":\"Порт🐧\",\"weight\":\"3000000002\"}","42","55357"],
+            ["[{\"label\":\"Порт\",\"weight\":\"3000000000\"},\"South\"]","[]","[\"A🐧\"]"]);
+    }
+    function transactions():void {
+        Source.values("component P{state{n:int=0;}function fail():int{this.n=this.n+1;throw \"bad\";}function run():int{"+
+            "try{return 9+this.fail();}catch(e){if(e==\"bad\"){return 42;}}return 0;}function abort():int{"+
+            "return this.fail();}function now():int{return this.n;}}",
+            ["run","abort","now"],["42","!uncaught exception: bad","1"]);
+        let reactive=Source.compile("component P{state{a:int=1;b:int=2;other:int=0;}effects{on a change => {this.b=this.a*2;}}"+
+            "relation total():int{this.a+this.b}function run():int{return this.total+this.total;}"+
+            "function set(n:int):void{this.a=n;}function spare(n:int):void{this.other=n;}}");
+        Source.sequence(reactive,["run","spare","run","set","run"],["6","","6","","42"],
+            ["[]","[9]","[]","[7]","[]"]);
+    }
+    function diagnostics():void {
+        let types=["component P{function run():int{return \"bad\";}}",
+            "component P{function run(n:int):int{n=1;return n;}}",
+            "component P{function run():int{let n:int=1;}}",
+            "component P{function run():int{let a:int[]=[1];return a[false];}}",
+            "component P{function run():int{let a:int=0;return a.length;}}",
+            "component P{private function f():int{return 42;}}component Q{function run():int{return P.f();}}",
+            "component P{state{n:int=1;}static function f():int{return this.n;}}",
+            "component P{function run():int{break;return 1;}}",
+            "component P{function run():int{throw 7;}}",
+            "component P{function run():int{try{return 1;}finally{throw 7;}}}",
+            "component P{@instance state{n:int=1;}} component Q{function run():int{let p:P={n:42};return 1;}}",
+            "component P{async function run():string{return \"bad\";}}",
+            "component P{function run(x:void?):int{return 42;}}"];
+        for(s of types){Source.invalid(s);}
+        let invalid=["/*",
+            "component P{",
+            "component P{function f():int{return 1e+;}}",
+            "component P{function f():string{return \"\\uD800\";}}",
+            "component P{function f():int{return (1+2;}}"];
+        for(s of invalid){Source.invalid(s);}
+    }
+    function quality():void {
+        let body="function main():int{let n=0;";
+        for(i in 0..9){body+="if(n==1){n=2;}";}
+        Source.run(body+"return n;}","0");
+        Source.reject(body+"if(n==1){n=2;}return n;}",false,153);
+        Source.invalid("function main():int{let n=0;if(true){if(true){if(true){if(true){n=1;}}}}return n;}");
+        let lines=arrayFill(301,"n++;\n");
+        Source.invalid("function main():int{\nlet n=0;\n"+StringUtils.join(lines,"")+"return n;\n}");
+        let comments=StringUtils.join(arrayFill(400,"// source comment\n"),"");
+        Source.run(comments+"function main():int{return 42;}","42");
+    }
+    function workers():void {
+        let m=Arena.mark();
+        Check.boundaries(Source.compile("component P{@worker pool[3] function step(x:int):int{return x*2;}function run(k:int):int{"+
+            "let i:int=0;let total:int=0;while(i<k){let a:int[]=[1,2,3];let b=a.map(step);total=total+b[2];"+
+            "i=i+1;}return total;}}"),"run","[3]",220);
+        Arena.release(m);
+        Check.boundaries(Source.compile("component P{async function work(x:int):int{return x*2;}async function run():int{"+
+            "let a=this.work(10);let b=this.work(11);let y=await b;let x=await a;return x+y;}}"),"run","[]",80,false);
+    }
+    function instances():void {
+        Source.values("component Depot{@instance state{v:int[]=[1,2];initialized:int=0;}constructor(n:int){this.v[0]=n;"+
+            "this.initialized=this.initialized+1;}function init():void{this.initialized=this.initialized+1;}"+
+            "function add():void{this.v[0]=this.v[0]+1;}function count():int{"+
+            "return this.v[0]+this.initialized;}function self():Depot{return this;}"+
+            "static function base():int{return 10;}}component Probe{function run():int{let a=Depot(10);"+
+            "let b=Depot(27);let c=a.self();c.add();if(a==c&&a!=b){return a.count()+b.count();}return 0;}}",["run","run","run"],["42","42","42"]);
+        let m=Arena.mark();
+        Check.boundaries(Source.compile("component Depot{@instance state{n:int=0;}constructor(n:int){this.n=n;}function add(n:int):void{"+
+            "this.n=this.n+n;}function count():int{return this.n;}}component P{state{ds:Depot[]=[];}"+
+            "constructor(){this.ds=[Depot(10),Depot(20)];}function run(k:int):int{let i:int=0;while(i<k){"+
+            "this.ds[0].add(2);i=i+1;}return this.ds[0].count()+this.ds[1].count();}function now():int{"+
+            "return this.ds[0].count();}}"),"run","[4]",240,true,"now");
+        Arena.release(m);
+        let base="component A{@instance state{n:int=1;}private function hidden():int{return this.n;}"+
+            "function get():int{return this.hidden();}static function base():int{return 42;}}";
+        let bodies=["let a=A();return a.n;",
+            "let a=A();return a.hidden();",
+            "return A.get();",
+            "let a:A={n:42};return a.get();",
+            "let a=A();return a.base();",
+            "let a:A=1;return a.get();"];
+        for(body of bodies){Source.invalid(base+"component P{function run():int{"+body+"}}");}
+        let p=Source.compile(base+"component P{function leak():A{return A();}function run():int{return 42;}}");
+        Check.ok(!Model.exists(p.entries,"P.leak"),"non-wire entry exposed");
+    }
+    function run():void {
+        let m=Arena.mark();
+        this.unicode();Arena.release(m);
+        this.transactions();Arena.release(m);
+        this.diagnostics();this.quality();Arena.release(m);
+        this.workers();Arena.release(m);
+        this.instances();Arena.release(m);
+        this.imports();
+    }
+}
+export {CoreTests}

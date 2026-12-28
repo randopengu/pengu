@@ -1,0 +1,75 @@
+{
+  "prefix": "\nstruct Box { data:int[], n:int }\ncomponent Probe {\n    function eat(a:int[]):int {return a[0];}\n    function view(@borrow a:int[]):int {return a[0];}\n    function set(@borrowMut a:int[]):void {a[0]=42;}\n    function pair(@borrow a:int[],@borrow b:int[]):int {return a[0]+b[0];}\n    function conflict(@borrow a:int[],@borrowMut b:int[]):int {b[0]=1;return a[0];}\n    function two(a:int[],b:int[]):int {return a[0]+b[0];}\n    function main():int{\n        let a:int[]=[21];\n",
+  "valid": [
+    "a[0]+=20;a[0]++;return a[0];",
+    "let b=a.slice();b[0]++;return a[0]+b[0]-1;",
+    "let n=0;for(let x of a){n+=x;}return a[0]+n;",
+    "let @borrowMut r=a;r[0]++;r[0]+=20;return a[0];",
+    "let b:Box={data:a,n:1};b.n++;b.data[0]+=19;return b.data[0]+b.n;",
+    "let @borrow result=a;return result[0]*2;",
+    "let b=a;return b[0]*2;",
+    "let @borrow r=a;let x=r[0];a[0]=42;return a[0];",
+    "let @borrowMut r=a;r[0]=42;return a[0];",
+    "let @borrow r=a;let @borrow v=a;return this.pair(r,v);",
+    "return this.pair(a,a);",
+    "this.set(a);return this.eat(a);",
+    "let b=a;a=[42];return this.eat(a);",
+    "if(a[0]>0){let b=a;return b[0]*2;}return a[0];",
+    "let i:int=0;while(i<2){let @borrowMut b=a;b[0]=b[0]+1;i=i+1;}return a[0]+19;",
+    "let obj:Box={data:a,n:2};obj.data[0]=42;return obj.data[0];",
+    "let x:int[][]=[a];let row:int[]=x.pop();return row[0]*2;",
+    "let @borrowMut m=a;m.push(21);return a[0]+a[1];"
+  ],
+  "reject": {
+    "PGO1001": [
+      "let b=a;return a[0];",
+      "this.eat(a);return a[0];",
+      "if(a[0]>0){this.eat(a);}return a[0];",
+      "let i:int=0;while(i<2){this.eat(a);i=i+1;}return 1;",
+      "let b:Box={data:a,n:1};return a[0];"
+    ],
+    "PGO1002": [
+      "let @borrow b=a;b[0]++;return b[0];",
+      "let @borrow b=a;b[0]+=1;return b[0];",
+      "for(let x of a){a[0]++;}return a[0];",
+      "let @borrow b=a;b[0]=10;return b[0];",
+      "let @borrow result=a;result[0]=20;return result[0];",
+      "let @borrow b=a;a[0]=10;return b[0];",
+      "let @borrow b=a;this.set(a);return b[0];",
+      "let @borrowMut b=a;return a[0]+b[0];",
+      "let @borrowMut b=a;let @borrowMut c=a;return b[0]+c[0];",
+      "let @borrow b=a;a=[2];return b[0];",
+      "let @borrow b=a;b.push(2);return 0;",
+      "a[0]=this.eat(a);return 0;"
+    ],
+    "PGO1003": [
+      "let @borrow b=a;return this.eat(b);",
+      "let b:Box={data:a,n:2};let c=b.data;return c[0];",
+      "let @borrow v=a;let x:int[][]=[v];return 42;"
+    ],
+    "PGO1004": [
+      "let rows=[a];let aliases=rows.slice();return 0;",
+      "return this.two(a,a);",
+      "return this.conflict(a,a);",
+      "let b:int[][]=[a,a];return 0;",
+      "let x:int[][]=arrayFill(2,a);return 0;"
+    ],
+    "PGO1006": [
+      "let n:int=0;let @borrow b=n;return b;"
+    ]
+  },
+  "additional": [
+    [
+      "function f(@borrow v:int[]):int[]{return v;}",
+      "PGO1003"
+    ],
+    [
+      "function f(@borrow v:int[]):void{v[0]=2;}",
+      "PGO1002"
+    ],
+    [
+      "state{a:int[]=[2];}function f():int[]{return this.a;}",
+      "PGO1007"
+    ]
+  ]
+}

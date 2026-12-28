@@ -1,0 +1,70 @@
+import layout "./frame.pgl";
+import {Events} from "./events.pg";
+import {Bodies} from "./bodies.pg";
+import {Space} from "./space.pg";
+import {Fixed,Motion} from "packages/p3d/physics";
+import {Pads} from "./pads.pg";
+
+// The same solid surfaces, acceleration from gravity and launch impulses
+// apply to the three opponents. The y coordinate is at the waist.
+component Runner {
+    function slide(game:Frame,i:int,x:int,z:int):bool {
+        let y=game.robots[i].y;
+        if(z<6350 || !Space.clearance(game,x,y-91,z,34,182)){return false;}
+        if(!Bodies.canMove(game,i,x,y,z)){return false;}
+        game.robots[i].x=x;game.robots[i].z=z;
+        return true;
+    }
+    function height(game:Frame,i:int,step:int):int {
+        let prev=game.robots[i].y;
+        let next=prev+step;
+        let x=game.robots[i].x;
+        let z=game.robots[i].z;
+        for(let n=0;n<game.solids.index(game.solidEnd);n=n+1){
+            if(!Space.overlap(game,n,x,z,34)){continue;}
+            next=91+Motion.clipY(prev-91,182,next-91,game.solids[n].minY,game.solids[n].maxY);
+        }
+        if(!Bodies.canMove(game,i,x,next,z)){return prev;}
+        return next;
+    }
+    function fall(game:Frame,i:int,k:int):void {
+        let speed=Motion.fall(game.squad[k].vy,1,34);
+        let y=this.height(game,i,speed);
+        game.squad[k].grounded=0;
+        game.squad[k].vy=speed;
+        if(y!=game.robots[i].y+speed){
+            if(speed<0){game.squad[k].grounded=1;}
+            game.squad[k].vy=0;
+        }
+        game.robots[i].y=y;
+    }
+    function jump(game:Frame,i:int,k:int):void {
+        if(game.squad[k].grounded==0){return;}
+        let power=Pads.contact(game,game.robots[i].x,game.robots[i].y-91,game.robots[i].z);
+        if(power!=0){
+            game.squad[k].vy=36;
+            game.squad[k].boost=54;
+            game.squad[k].heading=power;
+            Events.sound(game,16384);
+            return;
+        }
+        if(game.squad[k].strafe==1 || game.robots[i].flash==6){
+            game.squad[k].vy=17;
+        }
+    }
+    function run(game:Frame,i:int,k:int,x:int,z:int):void {
+        this.jump(game,i,k);
+        let dz=z;
+        if(game.squad[k].boost>0){
+            dz=game.squad[k].heading;
+            game.squad[k].boost=game.squad[k].boost-1;
+        }
+        let moved=this.slide(game,i,game.robots[i].x+x,game.robots[i].z);
+        if(!this.slide(game,i,game.robots[i].x,game.robots[i].z+dz) || !moved){
+            game.squad[k].strafe=1;
+        }
+        this.fall(game,i,k);
+        game.squad[k].stride=(game.squad[k].stride+Fixed.divisor(x,0,dz)*19)&4095;
+    }
+}
+export {Runner}

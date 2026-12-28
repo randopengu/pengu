@@ -1,0 +1,13 @@
+import {Matrix4} from "../math/matrix4.pg";
+
+component Object3D {
+    function updateMatrixWorld(out:decimal[],x:decimal,y:decimal,z:decimal):void {
+        Matrix4.translation(out,x,y,z);
+    }
+    function pose(out:decimal[],x:decimal,y:decimal,z:decimal,angle:int,scale:decimal):void {
+        Matrix4.rotateY(out,angle);
+        for(let i=0;i<12;i=i+1){out[i]=out[i]*scale;}
+        out[12]=x;out[13]=y;out[14]=z;
+    }
+}
+export {Object3D}

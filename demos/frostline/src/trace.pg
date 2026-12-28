@@ -1,0 +1,30 @@
+import layout "./frame.pgl";
+import {Fixed,Raycast} from "packages/p3d/physics";
+
+component Trace {
+    function wall(game:Frame,x:int,y:int,z:int,dx:int,dy:int,dz:int,far:int):int {
+        let dist=far;
+        for(let i=0;i<game.solids.index(game.solidEnd);i=i+1){
+            dist=Raycast.box(x,y,z,dx,dy,dz,
+                game.solids[i].minX,game.solids[i].minY,game.solids[i].minZ,
+                game.solids[i].maxX,game.solids[i].maxY,game.solids[i].maxZ,dist);
+        }
+        return dist;
+    }
+    function visible(game:Frame,x:int,y:int,z:int):bool {
+        let dx=game.player.x-x;
+        let dy=game.camera.eyeY-y;
+        let dz=game.player.z-z;
+        let range=Fixed.divisor(dx,dy,dz);
+        let d=this.wall(game,x,y,z,dx*1024/range,dy*1024/range,dz*1024/range,range);
+        return d>=range-2;
+    }
+    function enemy(game:Frame,i:int,r:int,h:int,limit:int):int {
+        let x=game.robots[i].x;
+        let y=game.robots[i].y;
+        let z=game.robots[i].z;
+        return Raycast.box(game.player.x,game.camera.eyeY,game.player.z,
+            game.aim.x,game.aim.y,game.aim.z,x-r,y-h,z-r,x+r,y+h,z+r,limit);
+    }
+}
+export {Trace}

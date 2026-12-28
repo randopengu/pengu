@@ -1,0 +1,77 @@
+shader vertex Scene {
+input(0) aPosition:vec3;
+input(1) aNormal:vec3;
+input(2) aUV:vec3;
+input(3) aLight:vec3;
+uniform uEye:vec4,uView:vec4,uA:vec4,uB:vec4;
+uniform uMode:int;
+output vPos:vec3, vNorm:vec3, vUV:vec3, vLight:vec3;
+output vScreen:vec2;
+import "packages/p3d/shaders/flakes.pg";
+const ANG:f32 = 0.001533980788;
+function rot(turn:vec3):mat3 {
+    let c:vec3=cos(turn),s:vec3=sin(turn);
+    let yaw:mat3=mat3(c.x,0.,-s.x, 0.,1.,0., s.x,0.,c.x);
+    let pitch:mat3=mat3(1.,0.,0., 0.,c.y,-s.y, 0.,s.y,c.y);
+    let roll:mat3=mat3(c.z,s.z,0., -s.z,c.z,0., 0.,0.,1.);
+    return yaw*pitch*roll;
+}
+function main():void {
+    vUV=aUV;
+    vLight=aLight;
+    vNorm=aNormal;
+    vPos=aPosition;
+    vScreen=aPosition.xy;
+    let camera:mat3=rot(vec3(uView.xy,0.));
+    if (uMode==4) {
+        gpu.position=vec4(aPosition.xy,1.,1.);
+        vPos=camera*vec3(aPosition.x*uView.z, aPosition.y,uView.w);
+        return;
+    }
+    if(uMode==3) {
+        let p:vec2=uA.xy+aPosition.xy*vec2(uA.w,uB.x);
+        gpu.position=vec4(p/vec2(640.,-360.)+vec2(-1.,1.),0.,1.);
+        return;
+    }
+    if(uMode>=7){
+        let id:int=gpu.vertexId/6;
+        let corner:vec2=p3Corner(gpu.vertexId);
+        let radius:f32,alpha:f32;
+        let center:vec3;
+        if(uMode==7){
+            center=p3Snow(uEye.xyz,uEye.w,f32(id),69.,radius,alpha);
+            let outside:bool=center.z> -870. && (center.z<1980. || center.z>3000.) &&
+                (center.z<5530. || center.z>6300.);
+            if(!outside || center.y<7.)alpha=0.;
+            vLight=vec3(.69,.84,1.)*alpha;
+            vPos=center+camera*vec3(corner*vec2(radius,radius*1.38),0.);
+        }else{
+            let speed:vec3;
+            let seed:f32=f32(id)+uB.y;
+            center=p3Spark(uA.xyz,uA.w,seed,11.+uB.x*8.,speed,alpha);
+            let hot:f32=p3Random(seed+53.);
+            vLight=mix(vec3(1.7,.35,.035),vec3(1.44,1.06,.39),hot)*alpha;
+            if(uB.x>2. && hot>.51)vLight=vec3(.14,.79,1.28)*alpha;
+            let right:vec3=cross(speed,center-uEye.xyz);
+            vPos=center+normalize(right)*corner.x*(.75+hot)+speed*corner.y*.61;
+        }
+        vUV.xy=corner;
+    }else if(uMode!=0) {
+        let model:mat3=rot(vec3(uA.w,uB.xy)*ANG);
+        if (uMode==5) model=camera*model;
+        vPos=uA.xyz+model*aPosition*(uB.z/1024.);
+        vNorm=model*aNormal;
+    }
+    let viewPos:vec3=transpose(camera)*(vPos-uEye.xyz);
+    let nearZ:f32=3.5;
+    let sight:f32=uView.w;
+    if (uMode==2) {
+        viewPos=vPos;
+        nearZ=1.6;
+        sight=1.37;
+    }
+    let farZ:f32=27000.;
+    let depth:f32=((farZ+nearZ)*viewPos.z-2.*nearZ*farZ)/(farZ-nearZ);
+    gpu.position=vec4(viewPos.x*sight/uView.z,viewPos.y*sight,depth,viewPos.z);
+}
+}

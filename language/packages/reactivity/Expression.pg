@@ -1,0 +1,12 @@
+component Expression {
+    @instance
+    state {
+        kind: string;
+        object: Expression?;
+        property: Expression?;
+        left: Expression?;
+        right: Expression?;
+        arguments: Expression[];
+        name: string;
+    }
+}

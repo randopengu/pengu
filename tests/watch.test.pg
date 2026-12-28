@@ -1,0 +1,28 @@
+import {Assert,TestRunner} from "packages/test";
+import {WatchExample} from "./programs/services/watch.pg";
+import {FileWatch} from "packages/watch";
+import {Fs} from "packages/node";
+
+component WatchTests {
+    function main():void {
+        let suite=TestRunner.suite("Watch");
+        TestRunner.test(suite,"example",()=>{Assert.equal(WatchExample.main(),42);});
+        TestRunner.test(suite,"idle watch, edit and close",()=>{
+            let dir=Fs.temp("");
+            let path=dir+"/example.pg";
+            Fs.create(path,"first");
+            let watch=FileWatch();
+            try{
+                let id=watch.open(path);
+                Assert.equal(watch.next(id,30).kind,"timeout");
+                Fs.write(path,"second");
+                Assert.notEqual(watch.next(id,3000).kind,"timeout");
+                watch.close(id);
+                Assert.throws(()=>{watch.next(id,100);},"handle");
+                Assert.throws(()=>{watch.open(dir+"/missing");},"ENOENT");
+            }finally{watch.dispose();}
+        });
+        TestRunner.finish(suite);
+    }
+}
+export {WatchTests}

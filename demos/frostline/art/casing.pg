@@ -1,0 +1,81 @@
+import {MathLib} from "packages/node";
+import {Vec,v} from "packages/p3d/math/vector3.pg";
+import {Geometry} from "packages/p3d/build/mesh.pg";
+import {Geo} from "packages/p3d/build/geo.pg";
+import {Forms} from "packages/p3d/build/forms.pg";
+import {Materials} from "./material.pg";
+import {Station} from "./station.pg";
+
+// The render surfaces of one solid. Dimensions come only from Outpost.
+component Casing {
+    function freight(a:Vec,b:Vec):void {
+        let m=Materials.table();
+        Geo.box(a,b,m.CRATE,200,63,"FBLRTD",true);
+        for(let s=0;s<2;s=s+1){
+            let x=s==0?a.x+4:b.x-4;
+            for(let j=0;j<2;j=j+1){
+                let z=j==0?a.z+4:b.z-4;
+                Geo.rect(v(x,(a.y+b.y)/2,z),v(11,b.y-a.y+3,11),m.GUN,68);
+                Geo.rect(v(x,b.y-23,z),v(13,16,13),m.BRASS,53);
+            }
+        }
+        for(let k=0;k<2;k=k+1){
+            let y=k==0?a.y+8:b.y-8;
+            Geo.rect(v((a.x+b.x)/2,y,(a.z+b.z)/2),v(b.x-a.x+4,12,b.z-a.z+4),m.DARK,50);
+        }
+        for(let u=0;u<2;u=u+1){
+            Geo.rect(v(u==0?a.x+25:b.x-25,b.y+1,(a.z+b.z)/2),v(9,3,b.z-a.z),m.TRIM,43);
+        }
+    }
+    function tread(a:Vec,b:Vec):void {
+        let m=Materials.table();
+        Geo.box(a,b,m.DARK,120,0,"FLR");
+        Geo.box(a,b,m.TREAD,125,75,"T");
+        Geo.rect(v((a.x+b.x)/2,b.y-4,a.z-1),v(b.x-a.x,7,3),m.BRASS,42);
+        Geo.rect(v(a.x+19,b.y+1,a.z+12),v(19,3,23),m.LAMP);
+        Geo.rect(v(b.x-19,b.y+1,a.z+12),v(19,3,23),m.LAMP);
+    }
+    function wall(a:Vec,b:Vec,kind:int):void {
+        let m=Materials.table();
+        Geo.box(a,b,kind==2?m.WALL:m.GRATE,332,103);
+        Geo.box(v(a.x-2,b.y-58,a.z-2),v(b.x+2,b.y+4,b.z+2),m.DARK,125,180);
+        Geo.box(v(a.x-2,a.y,a.z-2),v(b.x+2,a.y+63,b.z+2),m.PLATE,135,155);
+    }
+    function bridge(a:Vec,b:Vec):void {
+        let m=Materials.table();
+        let x=(a.x+b.x)/2;
+        Geo.rect(v(x,b.y+1,(a.z+b.z)/2),v(b.x-a.x,2,b.z-a.z),m.GRATE,160,100);
+        for(let k=0;k<2;k=k+1){
+            let z=k==0?a.z-5:b.z+5;
+            Geo.rect(v(x,b.y-35,z),v(b.x-a.x,34,16),m.DARK);
+            for(let u=a.x+70;u<b.x;u=u+200){
+                Geo.rect(v(u,b.y-35,z),v(72,6,19),m.FIRE);
+            }
+        }
+        Geometry.light(v(x,a.y-68,a.z+140),v(1.15,0.40,0.10),462);
+    }
+    function platform(a:Vec,b:Vec,kind:int):void {
+        let m=Materials.table();
+        Geo.box(a,b,m.PLATE,224,69);
+        Geo.rect(v((a.x+b.x)/2,b.y-19,(a.z+b.z)/2),v(b.x-a.x+6,32,b.z-a.z+6),m.PAINT,130,148);
+        if(kind==9){this.bridge(a,b);}
+        if(kind==8){
+            let face=a.x<0?b.x+1:a.x-1;
+            for(let z=a.z+200;z<b.z;z=z+320){
+                Geo.rect(v(face,165,z),v(23,305,44),m.DARK);
+                Geo.rect(v(face,244,z),v(27,87,13),m.ICE);
+                Geometry.light(v(face+(a.x<0?82:-82),220,z),v(0.06,0.46,0.69),381);
+            }
+        }
+    }
+    function solid(a:Vec,b:Vec,kind:int):void {
+        if(kind==10){return;}
+        if(kind==6){Station.reactor();return;}
+        if(kind==4){this.freight(a,b);return;}
+        if(kind==7){this.tread(a,b);return;}
+        if(kind==1){let m=Materials.table();Geo.box(a,b,m.DECK,275,65,"T");return;}
+        if(kind==2 || kind==3){this.wall(a,b,kind);return;}
+        this.platform(a,b,kind);
+    }
+}
+export {Casing}

@@ -1,0 +1,15 @@
+component Names {
+    function input(output:int):int {return output;}
+    function output(effects:int):int where input:effects>0, output:result==effects {
+        return this.input(effects);
+    }
+    function effects(input:int):int effects() input(input>0) output(result==input) {
+        try {return this.output(input);}
+        catch(problem){return 0;}
+    }
+    function main():int effects() {
+        let input=41;
+        let output=input>0?this.effects(input):0;
+        return output+1;
+    }
+}

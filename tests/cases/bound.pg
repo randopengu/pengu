@@ -1,0 +1,57 @@
+component Base {
+    @instance state { start:int=0; samples:int[]=[1,2]; }
+    constructor(){this.start=10;}
+    function adjust(x:int):int {return this.start+x;}
+    function plus(x:int):void {this.samples[0]=this.samples[0]+x;}
+    function value():int {return this.start+this.samples[0];}
+}
+component Counter extends Base {
+    constructor(x:int){this.start=this.start+x;}
+    function adjust(x:int):int {return super.adjust(x)+100;}
+    function ref():(int)=>int {return super.adjust;}
+}
+component Leaf extends Counter {}
+component A {
+    state {n:int=0;}
+    constructor(){this.n=10;}
+    function count():int {return this.n;}
+}
+component B extends A {
+    constructor(){this.n=this.n+20;}
+    function count():int {return super.count()+2;}
+}
+component Probe {
+    function counters():int {
+        let a=Leaf(6);
+        let b=Leaf(8);
+        a.plus(6);
+        return a.value()+b.value();
+    }
+    function singleton():int {return A.count()+B.count();}
+    function bound():int {
+        let counter=Counter(10);
+        let f=counter.ref();
+        let increment=counter.plus;
+        increment(1);
+        return f(20)+counter.value()-20;
+    }
+    function shared():int {
+        let x:int?=1;
+        let set:(int?)=>void=(n)=>{x=n;};
+        let read:()=>int?=()=>x;
+        set(null);
+        set(42);
+        return read()??0;
+    }
+    function shadow():int {
+        let x:int=10;
+        let f:(int)=>int=(x)=>x+1;
+        let g:()=>int=()=>{let x:int=30;return x;};
+        return f(1)+g()+x;
+    }
+    function nullable():int {
+        let f:((int)=>int)?=(x:int)=>x+2;
+        if(f!=null){return f(40);}
+        return 0;
+    }
+}

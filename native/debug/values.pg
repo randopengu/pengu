@@ -1,0 +1,48 @@
+import {Run} from "../vm/state.pg";
+import {Arrays} from "../vm/arrays.pg";
+import {Text} from "../vm/text.pg";
+import {Parse} from "../sys/parse.pg";
+import {Pointer} from "../sys/memory.pg";
+import {Out} from "../sys/writer.pg";
+import {Utf} from "../sys/utf8.pg";
+import {Ty} from "../image/model.pg";
+import {Frame} from "./state.pg";
+
+component Values {
+    function scalar(t:int,v:long):string {
+        if(t==1){return StringUtils.intToString(bridgeNarrow(v));}
+        if(t==2){return Parse.boolText(v!=0);}
+        if(t==6){return Parse.display(Pointer.real(v));}
+        if(t==8){return Parse.display32(bridgeNarrow(v));}
+        if(t==7){return "null";}
+        return StringUtils.longToString(v);
+    }
+    function saved(t:int,v:long):string {
+        if(Ty.scalar(t)){return this.scalar(t,v);}
+        return Ty.name(t)+"@"+StringUtils.longToString(v);
+    }
+    function stringValue(r:Run,v:long):string {
+        let text=Text.view(r,v);
+        let w=Out.make(2048);
+        Out.text(w,text.length>128?Text.slice(text,0,128)+"...":text);
+        return Utf.decode(w.data,w.n);
+    }
+    function value(r:Run,t:int,v:long):string {
+        if(t==4){return this.stringValue(r,v);}
+        if(!Ty.vector(t)){return this.saved(t,v);}
+        let n=Arrays.size(r,v);
+        let result="length "+n;
+        if(!Ty.scalar(t-1000)){return result;}
+        result+=" [";
+        for(i in 0..n){
+            if(i==8){return result+", ...]";}
+            if(i!=0){result+=", ";}
+            result+=this.scalar(t-1000,r.data[Arrays.base(r,v)+i]);
+        }
+        return result+"]";
+    }
+    function local(r:Run,f:Frame,i:int):string {
+        return this.value(r,r.p.methods[f.id].locals[i],r.cells[f.base+i]);
+    }
+}
+export {Values}

@@ -1,0 +1,167 @@
+import {Arrays} from "../vm/arrays.pg";
+import {Runtime} from "../vm/runtime.pg";
+import {Run,State} from "../vm/state.pg";
+import {VM} from "../vm/execute.pg";
+import {Model} from "../image/model.pg";
+import {Verify} from "../image/verify.pg";
+import {JIT} from "../jit/compile.pg";
+import {Engine,EngineAPI} from "../jit/llvm.pg";
+import {Arena,Memory,Allocator} from "../sys/memory.pg";
+import {Source} from "./source.pg";
+import {Check,Fixture} from "./check.pg";
+
+component ArrayTests {
+    function fresh(r:Run,capacity:int):void {
+        r.used=0;
+        Memory.put64(State.descriptor(r.data),capacity);
+        State.reset(r,1000000);
+    }
+    function contents(r:Run,h:long,ref:long[]):void {
+        Check.ok(Arrays.valid(r,h),"lost array handle");
+        Check.number(Arrays.size(r,h),ref.length,"array length");
+        for(i in 0..ref.length){
+            Check.number(Arrays.get(r,h,i),ref[i],"array element");
+        }
+    }
+    function slice(r:Run):void {
+        this.fresh(r,64);
+        let h=Arrays.pack(r,1,2);
+        Arrays.method(r,1,h,3,0);
+        let before=r.used;
+        r.fuel=1;
+        Arrays.method(r,6,h,0,3);
+        Check.number(r.status,1,"slice admitted too little fuel");
+        Check.number(r.used,before,"failed slice allocated");
+        State.reset(r,2);
+        let tail=Arrays.method(r,6,h,4294967294,2147483647);
+        this.contents(r,tail,[2,3]);
+        Check.number(r.fuel,0,"slice cost");
+        Arrays.set(r,tail,0,42);
+        this.contents(r,h,[1,2,3]);
+        this.fresh(r,4);
+        let tiny=Arrays.pack(r,1,2);
+        Arrays.method(r,6,tiny,0,2);
+        Check.number(r.status,8,"slice memory admission");
+        Check.number(r.used,3,"slice partial commit");
+    }
+    function remove(r:Run,h:long,ref:long[],pop:bool,i:int):void {
+        let at=pop?ref.length-1:i;
+        let result=Arrays.method(r,pop?2:4,h,i,0);
+        if(!bridgeU32Lt(at,ref.length)){
+            Check.number(r.status,5,"remove bound");
+            r.status=0;
+        }else{
+            let expected=pop?ref.pop():ref.remove(at);
+            Check.number(result,expected,"removed value");
+        }
+    }
+    function mutate(r:Run,h:long,ref:long[],seed:long):void {
+        let v=seed&4294967295;
+        let n=bridgeNarrow(((seed>>32)&4294967295)%65);
+        let k=bridgeNarrow(((seed>>1)&9223372036854775807)%3*2+(seed&1));
+        let at=n%(ref.length+1);
+        if(k==0){Arrays.method(r,1,h,v,0);ref.push(v);}
+        else if(k==1 || k==3){this.remove(r,h,ref,k==1,at);}
+        else if(k==2){Arrays.method(r,3,h,at,v);ref.insert(at,v);}
+        else{Arrays.method(r,5,h,n,v);ref.resize(n,v);}
+    }
+    function mutations(r:Run):void {
+        this.fresh(r,4096);
+        let h=Arrays.repeat(r,0,11);
+        let ref:long[]=[];let seed:long=66;
+        for(i in 0..2000){
+            seed=seed*6364136223846793005+1;
+            this.mutate(r,h,ref,seed);
+            Check.number(r.status,0,"array mutation");
+            this.contents(r,h,ref);
+        }
+        Check.ok(r.data[bridgeNarrow(h)]<0,"expected forwarding handle");
+    }
+    function unchanged(r:Run,h:long,k:int,arg:long,status:int,fuel:int):void {
+        let before=r.used;let buf=Arena.alloc(8*before);
+        Allocator.memcpy(buf,r.dataPtr,8*before);
+        State.reset(r,fuel);
+        Arrays.method(r,k,h,arg,0);
+        Check.number(r.status,status,"failed mutation status");
+        Check.number(r.used,before,"failed mutation changed allocation");
+        Check.number(Allocator.memcmp(buf,r.dataPtr,8*before),0,"failed mutation changed contents");
+    }
+    function admission(r:Run):void {
+        this.fresh(r,11);
+        let h=Arrays.repeat(r,3,2);
+        this.unchanged(r,h,1,4,8,100);
+        this.unchanged(r,h,3,4294967295,5,100);
+        this.unchanged(r,h,5,4294967295,5,100);
+        this.unchanged(r,4294967295,0,0,5,100);
+        this.unchanged(r,h,4,0,1,1);
+        this.fresh(r,64);
+        let empty=Arrays.repeat(r,0,0);
+        this.unchanged(r,empty,1,1,1,0);
+        this.unchanged(r,empty,2,0,5,0);
+    }
+    function layout(r:Run,e:Engine,data:long[],index:int,status:int):void {
+        r.used=data.length;
+        for(i in 0..data.length){r.data[i]=data[i];}
+        for(tier in 0..2){
+            State.reset(r,100);
+            r.cells[0]=0;r.cells[1]=index;
+            let v=tier==0?VM.call(r,0,0):JIT.run(e,r,0);
+            Check.number(r.status,status,"descriptor validation");
+            if(status==0){Check.number(v,42,"indirect array element");}
+        }
+    }
+    function descriptors():void {
+        let p=Fixture.single([Fixture.local(0),Fixture.local(1),Fixture.op(8,1001),Fixture.ret()]);
+        let f=p.methods[0];f.params=2;f.locals=[1001,1];
+        Verify.program(p);
+        let r=State.create(p,2);
+        let e=JIT.compile(p,0,2097152);
+        try{
+            let forward=bridgeI64Bits(-2147483648,1);
+            this.layout(r,e,[forward+98],0,5);
+            this.layout(r,e,[forward,2,3,1],0,5);
+            this.layout(r,e,[forward,2,3,4,2,42,0],0,5);
+            this.layout(r,e,[forward,1,0],0,5);
+            this.layout(r,e,[forward,1,1,4,1,42],0,5);
+            this.layout(r,e,[forward,2,1,-1,2,42,99],0,5);
+            this.layout(r,e,[forward+4294967296,2,1,4,2,42,99],0,5);
+            this.layout(r,e,[forward,2,1,4,3,42,99],0,5);
+            this.layout(r,e,[forward,2,1,4,2,42,99],0,0);
+            this.layout(r,e,[forward,2,1,4,2,42,99],1,5);
+            this.layout(r,e,[2,42],0,5);
+        }finally{EngineAPI.close(e);State.destroy(r);}
+    }
+    function persistence():void {
+        let p=Source.compile("component P{state{a:int[]=[1];b:int[]=[];}constructor(){this.b=this.a;}"+
+            "function grow(x:int):int{this.a.push(x);return this.b.length;}"+
+            "function fail():int{this.b.push(99);return 1/0;}function tail():int{return this.a[this.a.length-1];}}");
+        for(tier in 0..2){
+            let s=Runtime.open(p,2,tier,0,2);
+            try{
+                let first=Check.value(s,"grow","2","[42]");
+                Check.number(s.committed.roots[0],s.committed.roots[1],"alias after compaction");
+                Check.number(Check.call(s,"fail").status,2,"failed array update");
+                Check.value(s,"tail","42");
+                let second=Check.value(s,"grow","3","[46]");
+                Check.ok(first.fuel<second.fuel,"array capacity survived commit");
+            }finally{Runtime.close(s);}
+        }
+    }
+    function typed():void {
+        let p=Fixture.single([Fixture.intValue(0),Fixture.op(6,1,2),Fixture.ret()]);
+        Check.reject(p,"scalar array operation");
+        let q=Source.compile("function main():int{let a=[1];a.push(2);return a.pop();}");
+        q.methods[0].derived=true;
+        Check.reject(q,"mutation in relation");
+        Source.run("function main():int{let a:int[]=[];for(i in 0..40){a.push(i);}return a[39];}","39");
+    }
+    function run():void {
+        let r=State.create(Model.program(),2);
+        try{this.slice(r);this.mutations(r);this.admission(r);}
+        finally{State.destroy(r);}
+        this.descriptors();
+        this.persistence();
+        this.typed();
+    }
+}
+export {ArrayTests}

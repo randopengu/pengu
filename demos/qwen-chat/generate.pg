@@ -1,0 +1,63 @@
+import {Guest} from "packages/node/instance.pg";
+import {System,IO,Json,MathLib} from "packages/node";
+import {Session} from "./session.pg";
+
+struct Answer {
+    input:int[],output:int[],text:string,ended:bool,position:int,
+    prefill:long,decode:long
+}
+
+component Generate {
+    function millis(ns:long):int {return bridgeNarrow((ns+500000)/1000000);}
+    function tokens(id:int,text:string,mode:int):int {
+        if(mode!=0){Session.action(id,"reset",[]);}
+        if(mode==0 && Session.call(id,"position",[])>0){
+            return Session.call(id,"continuation",[Guest.put(id,IO.utf8(text))]);
+        }
+        if(mode==1){return Session.prompt(id,text,"raw");}
+        return Session.prompt(id,text,mode==0?"direct":"console");
+    }
+    function printToken(id:int,next:int,elapsed:long):void {
+        let piece=IO.decode(Session.decode(id,[next]));
+        IO.print(""+next+" "+this.millis(elapsed)+" ms "+Json.quote(piece));
+    }
+    function run(id:int,ids:int,limit:int,interactive:bool,stream:bool,trace:bool=false):Answer {
+        let input=Guest.array(id,ids);
+        let tokens:int[]=[];let bytes:int[]=[];
+        let start=System.now();
+        let next=Session.call(id,"feed",[ids]);let first=System.now();let last=first;
+        let ended=false;
+        for(i in 0..limit){
+            let now=System.now();
+            if(trace){this.printToken(id,next,now-last);}
+            last=now;
+            ended=Session.done(id,next);
+            if(ended){break;}
+            let piece=Guest.array(id,Session.call(id,"complete",[next]));
+            if(stream){System.output(piece);}
+            for(b of piece){bytes.push(b);}
+            tokens.push(next);
+            if(i+1<limit){next=Session.call(id,"step",[next,1]);}
+        }
+        let elapsed=System.now()-first;
+        if(!ended && interactive){Session.action(id,"step",[next,0]);}
+        if(stream){System.print("\n");}
+        return {input:input,output:tokens,text:IO.decode(bytes),ended:ended,
+                position:Session.call(id,"position",[]),prefill:first-start,decode:elapsed};
+    }
+    function json(a:Answer,width:int,workers:int):int {
+        let obj=Json.object();Json.setInt(obj,"width",width);Json.set(obj,"backend","node-wasm");
+        Json.setInt(obj,"workers",workers);Json.put(obj,"input",Json.words(a.input));
+        Json.put(obj,"output",Json.words(a.output));Json.set(obj,"answer",a.text);
+        Json.put(obj,"ended",Json.flag(a.ended));Json.setInt(obj,"position",a.position);
+        Json.setInt(obj,"prefillMs",this.millis(a.prefill));Json.setInt(obj,"decodeMs",this.millis(a.decode));
+        let steps=a.output.length-(a.ended?0:1);let speed=Json.read("null");
+        if(steps>0 && a.decode>0){
+            let ms=this.millis(a.decode);
+            if(ms>0){speed=Json.real(MathLib.round(1000000.0*steps/ms)/1000.0);}
+        }
+        Json.put(obj,"tokensPerSecond",speed);
+        return obj;
+    }
+}
+export {Generate,Answer}

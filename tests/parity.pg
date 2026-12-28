@@ -1,0 +1,66 @@
+import {Json,Fs,IO,Process} from "packages/node";
+import {ArrayChecks} from "./arrays.pg";
+import {Wasm} from "packages/test/wasm.pg";
+import {Service,Path} from "packages/node";
+import {Check} from "./check.pg";
+
+component ParityTest {
+    function run(dir:string,args:string[]):int {
+        let output=Check.last(Check.run(dir,args));
+        return Json.parse(output==""?"null":output);
+    }
+    function binary32(dir:string,image:string,wasm:string):void {
+        for(tier of Check.tiers()){
+            let actual=this.run(dir,["run",image,"signal",tier,"--args","[[0.1,16777216],1]"]);
+            Check.same(actual,Json.parse("[1.100000023841858,16777216]"),"f32 parameters "+tier);
+        }
+        ArrayChecks.binary32(wasm);
+    }
+    function moduleChecks(file:string,expected:int):void {
+        let id=Wasm.service();Wasm.load(id,file);
+        let names=Wasm.exportsOf(id);
+        for(name of Json.keys(expected)){
+            Wasm.start(id,Path.stem(file)+".mjs");
+            let hits:string[]=[];
+            for(key of names){if(key.endsWith("_"+name) && !key.startsWith("get_")){hits.push(key);}}
+            Check.expect(hits.length==1,file+" exported entry "+name);
+            let actual=Service.call(id,"invoke",Wasm.input(hits[0],[]));
+            Check.same(actual,Json.get(expected,name),file+" "+name);
+        }
+        Wasm.close(id);
+    }
+    function compare(dir:string,base:string,source:string,expected:int):void {
+        let image=base+".pgi";
+        let info=Check.report(dir,["build",source,"-o",image]);
+        Check.equal(Json.str(info,"frontend"),"pengu","compiler");
+        Check.image(image);
+        for(name of Json.keys(expected)){
+            for(tier of Check.tiers()){
+                let actual=this.run(dir,["run",image,name,tier]);
+                Check.same(actual,Json.get(expected,name),source+" "+name+" "+tier);
+            }
+        }
+        let wasm=base+".wasm";let other=base+"-web.wasm";
+        Check.report(dir,["build",source,"--target=node","-o",wasm]);
+        Check.report(dir,["build",source,"--target=browser","-o",other]);
+        Check.expect(Fs.same(wasm,other),source+" browser and Node output");
+        this.moduleChecks(wasm,expected);
+        if(StringUtils.endsWith(source,"/binary32.pg")){this.binary32(dir,image,wasm);}
+    }
+    function main():void {
+        let dir=Check.temp();
+        let cases=Json.parse(Fs.utf8(Check.file("tests/data/parity.json")));
+        let i=0;let n=0;
+        for(name of Json.keys(cases)){
+            let expected=Json.get(cases,name);
+            this.compare(dir,dir+"/p"+i,Check.file(name+".pg"),expected);
+            i++;n+=Json.keys(expected).length;
+        }
+        let output=dir+"/arrays.wasm";
+        Check.report(dir,["build",Check.file("tests/cases/resize.pg"),"--target=node","-o",output]);
+        ArrayChecks.compare(output);
+        Check.expect(i==30 && n==113,"case count");
+        IO.print(""+i+" sources, "+n+" values agree on VM, LLVM and standalone WASM. Browser and Node modules identical.");
+    }
+}
+export {ParityTest}

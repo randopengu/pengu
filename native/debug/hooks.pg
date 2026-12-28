@@ -1,0 +1,40 @@
+import {Flow} from "./flow.pg";
+import {Run} from "../vm/state.pg";
+import {Arrays} from "../vm/arrays.pg";
+import {Op} from "../image/model.pg";
+import {Trace,Session,Frame} from "./state.pg";
+import {Console} from "./console.pg";
+
+component DebugHooks {
+    // Save operands before the VM replaces the first operand with the result.
+    function capture(r:Run,s:Session,f:Frame,q:Op):void {
+        let at=f.base+256+q.sp-q.arity;
+        if(q.tag==4){Trace.store(r,s,f,q.x,r.cells[at],false,Flow.slot(f.values,q.sp-q.arity));return;}
+        if(q.tag==3){Trace.load(f,q.x);Flow.load(f.values,q,f.version[q.x]);return;}
+        if(q.tag==21){Trace.returned(r,s,Flow.slot(f.values,q.sp-q.arity));return;}
+        Flow.operand(f.values,q,s.operand);
+        Flow.transform(f.values,q);
+        if(q.tag==46 && q.y<0){at-=2;}
+        if(Trace.bounds(q)){
+            s.limit=Arrays.size(r,r.cells[at]);
+            s.right=q.tag==6 && q.y==2?bridgeSignExtend(s.limit-1):r.cells[at+1];
+        }else if(q.arity>=2){
+            s.left=r.cells[at];s.right=r.cells[at+1];
+        }
+    }
+    function step(r:Run,id:int,pc:int,base:int,executed:bool):void {
+        let s=Trace.get(r);s.depth=base/512;
+        let f=s.stack[s.depth];let line=r.points[id][pc];
+        f.pc=pc;
+        if(line>0){f.line=line;f.statement=s.steps+1;f.loaded=0;}
+        if(!executed){return;}
+        if(s.mode>=0 && (line>0 || s.changed)){Console.pause(r,s,f);}
+        let q=r.p.methods[id].code[pc];
+        s.steps++;
+        if(line>0 && ++s.counts[id][pc]>s.visits){
+            s.hotId=id;s.hotPc=pc;s.visits=s.counts[id][pc];
+        }
+        this.capture(r,s,f,q);
+    }
+}
+export {DebugHooks}

@@ -1,0 +1,83 @@
+import {Assert,TestRunner} from "packages/test";
+import {Process,System,Result,Json,Fs} from "packages/node";
+
+component RankTests {
+    function run(file:string,args:string[]):Result {
+        return Process.run(System.sdk()+"/bin/pengu",["debug",file].concat(args));
+    }
+    function capture(file:string,args:string[],status:int=1):int {
+        let p=this.run(file,args.concat(["--json"]));
+        Assert.equal(p.status,status,p.stderr);
+        return Json.parse(p.stdout);
+    }
+    function preserve(file:string):void {
+        let plain=this.capture(file,["--args","[1]"]);
+        let ranked=this.capture(file,["--rank","--args","[1]"]);
+        Assert.equal(Json.get(plain,"ranking"),0);
+        let hints=Json.get(ranked,"ranking");
+        Assert.equal(Json.str(hints,"model"),"pengu-rank-1");
+        Assert.isTrue(Json.yes(hints,"experimental"));
+        let top=Json.item(Json.get(hints,"candidates"),0);
+        Assert.equal(Json.num(top,"line"),4);Assert.equal(Json.num(top,"version"),6);
+        Assert.equal(Json.num(top,"hops"),0);Assert.isTrue(Json.yes(top,"matches_operand"));
+        Json.erase(ranked,"ranking");
+        Assert.isTrue(Json.same(plain,ranked));
+    }
+    function skip(file:string):void {
+        let clean=this.capture(file,["--rank","--args","[0]"],0);
+        Assert.equal(Json.get(clean,"ranking"),0);
+        Assert.equal(Json.str(clean,"stdout").trim(),"42");
+        let none=this.capture(file,["divide","--rank","--args","[0]"]);
+        Assert.equal(Json.count(Json.get(Json.get(none,"ranking"),"candidates")),0);
+        let fuel=this.capture(file,["spin","--rank","--args","[20000]","--fuel","100"]);
+        Assert.equal(Json.count(Json.get(Json.get(fuel,"ranking"),"candidates")),0);
+    }
+    function console(file:string):void {
+        let commands=Fs.temp("")+"/commands";
+        Fs.write(commands,"continue\nhistory\nquit\n");
+        let p=this.run(file,["--commands",commands,"--rank","--args","[1]"]);
+        Assert.includes(p.stderr,"experimental ranking");
+        Assert.includes(p.stderr,"rules.pg:4  cursor = 1 -> 2");
+        Assert.includes(p.stderr,"rules.pg:5");
+    }
+    function origins(file:string):void {
+        let fail=this.capture(file,["divide","--rank","--args","[1]"]);
+        let changes=Json.get(fail,"changes");
+        let facts=Json.get(fail,"facts");
+        Assert.equal(Json.str(facts,"right"),"0");
+        Assert.equal(Json.dump(Json.get(facts,"operand_inputs")),"[7]");
+        // A later zero in the numerator and an earlier invocation of offset share no input with b.
+        for(i of [4,5,6]){
+            let row=Json.item(changes,i);
+            Assert.equal(Json.dump(Json.get(row,"value_inputs")),i==4?"[1]":i==5?"[5]":"[6]");
+        }
+        let hints=Json.get(Json.get(fail,"ranking"),"candidates");
+        Assert.equal(Json.count(hints),2);
+        for(hint of Json.values(hints)){
+            let v=Json.num(hint,"version");
+            Assert.isTrue(v==6 || v==7);
+        }
+        let old=this.capture(file,["expired","--rank","--args","[-2]"]);
+        Assert.isTrue(Json.num(old,"omitted_changes")>0);
+        Assert.equal(Json.count(Json.get(Json.get(old,"ranking"),"candidates")),0);
+    }
+    function score():void {
+        let p=Process.run(System.sdk()+"/bin/pengu",["node",System.sdk()+"/tools/debug-rank/verify.pg",
+            "--root",System.sdk(),"--","1"],"",120000);
+        Assert.equal(p.status,0,p.stderr);
+        Assert.includes(p.stdout,"fraction  1 matching rankings");
+    }
+    function main():void {
+        let file=System.sdk()+"/tests/programs/debug/main.pg";
+        let s=TestRunner.suite("Pengu local ranker");
+        TestRunner.test(s,"diagnostic and trace remain unchanged",()=>{this.preserve(file);});
+        TestRunner.test(s,"no suggestions on success or unsupported evidence",()=>{this.skip(file);});
+        TestRunner.test(s,"argument and return edges stay local to each invocation",()=>{
+            this.origins(System.sdk()+"/tests/programs/debug/origins.pg");
+        });
+        TestRunner.test(s,"interactive report shows ranked writes",()=>{this.console(file);});
+        TestRunner.test(s,"native and Wasm rank 18 distinct programs identically",()=>{this.score();});
+        TestRunner.finish(s);
+    }
+}
+export {RankTests}

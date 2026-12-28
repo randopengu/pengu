@@ -1,0 +1,21 @@
+// Decode IEEE binary16 scales, including subnormals and signed zero.
+component Half {
+    function value(h:int):decimal {
+        let sign=(h&32768)<<16;
+        let m=h&1023;
+        let e=(h>>10)&31;
+        if(e==31){return bridgeF32Bits(sign|2139095040|(m<<13));}
+        if(e==0){
+            if(m==0){return bridgeF32Bits(sign);}
+            e=1;
+            while((m&1024)==0){m=m<<1;e=e-1;}
+        }
+        return bridgeF32Bits(sign|((e+112)<<23)|((m&1023)<<13));
+    }
+    function table():decimal[] {
+        let out:decimal[]=arrayFill(65536,0.0);
+        for(let i=0;i<65536;i=i+1){out[i]=this.value(i);}
+        return out;
+    }
+}
+export {Half}

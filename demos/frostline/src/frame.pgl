@@ -1,0 +1,70 @@
+// The same record layout is used by all four backends. _ reserves wire space.
+layout Player {
+    x, y, z, yaw, pitch:int;
+    vx, vy, vz, grounded, stride, travel:int;
+    health, armor, hurt:int;
+}
+layout Weapon {
+    selected, magazine, reserve, rockets:int;
+    cooldown, reload, recoil, hit:int;
+}
+layout Camera {
+    bob, _, eyeY, muzzle, landing, shake:int;
+}
+layout Aim { x, y, z:int; }
+layout Solid { minX, minY, minZ, maxX, maxY, maxZ, material:int; }
+layout Robot {
+    kind, x, y, z, health, flash, cooldown, age:int;
+    homeY, side, yaw, pitch, alert, homeX, homeZ, _:int;
+}
+layout Shot { kind, x, y, z, vx, vy, vz, remaining:int; }
+layout Spark { size, x, y, z, age, seed, _, _:int; }
+layout Pickup { kind, x, y, z, respawn, original, _, _:int; }
+layout Command { mesh, x, y, z, yaw, pitch, roll, scale, effect:int; }
+
+layout Pad { x,y,z,launch:int; }
+layout Duel { vy,boost,heading,grounded,burst,strafe,pace,stride,attack:int; }
+layout Frame {
+    drawEnd, mode, clock, ticks, buttons, sounds, muted, visuals:int;
+    player:Player;
+    gun:Weapon;
+    kills, _, message, messageTicks:int;
+    camera:Camera;
+    restartDelay:int;
+    aim:Aim;
+    nextShot, nextSpark, objective, hitDistance:int;
+    impact:Aim;
+    switchDelay, pickupFlash, lightOffset:int;
+    _, _, _, bossHealth, _, _:int;
+    solidEnd, gateOffset, gateLift, modules:int;
+    relayOffset, relayLift, rivals, boost, launch, boosts, tracing, peak:int;
+    solids:Solid[128];
+    pads:Pad[8];
+    squad:Duel[3];
+    robots:Robot[16];
+    shots:Shot[24];
+    sparks:Spark[16];
+    items:Pickup[24];
+    commands:Command[320];
+}
+
+// Transient device state belongs to the client. It is never part of a saved frame.
+layout Mesh { first, count:int; }
+layout Viewport { x, y, width, height:int; }
+layout Uniforms { eye, view, a, b, fx, mode, light, finish:int;
+    time,pass:int;
+    ray,boss,rook,kite,vex,left,right,env,post:int; }
+layout Controls {
+    held, edge, mouseX, mouseY, relative, fullscreen:int;
+    left, right, up, down, keys, dx, dy:int;
+}
+layout Guide { wind,x,y,a,b,px,py,pa,pb:int; }
+layout Application extends Frame {
+    intro:int;
+    guides:Guide[8];
+    running, previousTime, debt, pendingAudio, audioOffset, audioReady:int;
+    input:Controls;
+    viewport:Viewport;
+    shader:Uniforms;
+    meshes:Mesh[384];
+}

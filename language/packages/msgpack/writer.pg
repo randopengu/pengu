@@ -1,0 +1,99 @@
+import {ByteText} from "packages/binary";
+import {PackValue,PackDocument} from "./types.pg";
+
+struct WriteFrame {children:int[], next:int}
+
+component PackWriter {
+    private function bytes(out:int[],n:long,width:int):void {
+        for(let i=width-1;i>=0;i--){out.push(bridgeNarrow(n>>(i*8))&255);}
+    }
+    private function integer(out:int[],n:long):void {
+        if(n>=-32 && n<=127){out.push(bridgeNarrow(n)&255);return;}
+        let tag=204;
+        if(n<0){
+            tag=208;
+            if(n< -2147483648){tag=211;}
+            else if(n< -32768){tag=210;}
+            else if(n< -128){tag=209;}
+        }else{
+            if(n>4294967295){tag=207;}
+            else if(n>65535){tag=206;}
+            else if(n>255){tag=205;}
+        }
+        out.push(tag);this.bytes(out,n,1<<(tag&3));
+    }
+    private function size(out:int[],n:int,first:int):void {
+        if(n<256){out.push(first);out.push(n);}
+        else if(n<65536){out.push(first+1);this.bytes(out,n,2);}
+        else{out.push(first+2);this.bytes(out,n,4);}
+    }
+    private function binary(out:int[],node:PackValue):void {
+        let data=node.bytes;
+        if(node.kind=="string"){
+            data=ByteText.encode(node.text);
+            if(data.length<32){out.push(160+data.length);}
+            else{this.size(out,data.length,217);}
+        }else if(node.kind=="ext"){
+            if(node.integer< -128 || node.integer>127){throw "MessagePack extension type out of range";}
+            let sizes=[1,2,4,8,16];
+            let index=sizes.indexOf(data.length);
+            if(index>=0){out.push(212+index);}
+            else{this.size(out,data.length,199);}
+            this.bytes(out,node.integer,1);
+        }else{this.size(out,data.length,196);}
+        ByteText.check(data);
+        for(n of data){out.push(n);}
+    }
+    private function scalar(out:int[],node:PackValue):void {
+        let kind=node.kind;
+        if(kind=="nil"){out.push(192);}
+        else if(kind=="true"){out.push(195);}
+        else if(kind=="false"){out.push(194);}
+        else if(kind=="int"){this.integer(out,node.integer);}
+        else if(kind=="uint64"){out.push(207);this.bytes(out,node.integer,8);}
+        else if(kind=="float32"){out.push(202);this.bytes(out,bridgeF32ToBits(node.real as f32),4);}
+        else if(kind=="float64"){
+            out.push(203);this.bytes(out,bridgeF64Hi(node.real),4);this.bytes(out,bridgeF64Lo(node.real),4);
+        }
+        else{throw "MessagePack unknown kind "+kind;}
+    }
+    private function header(out:int[],map:bool,count:int):void {
+        if(map && count%2!=0){throw "MessagePack missing map value";}
+        let n=map?count/2:count;
+        if(n<16){out.push((map?128:144)+n);}
+        else if(n<65536){out.push(map?222:220);this.bytes(out,n,2);}
+        else{out.push(map?223:221);this.bytes(out,n,4);}
+    }
+
+    private function emit(node:PackValue,out:int[],parents:WriteFrame[]):void {
+        if(node.kind=="array" || node.kind=="map"){
+            this.header(out,node.kind=="map",node.children.length);
+            if(node.children.length>0){
+                if(parents.length==64){throw "MessagePack depth exceeds 64";}
+                parents.push({children:node.children,next:0});
+            }
+        }else if(node.kind=="string" || node.kind=="binary" || node.kind=="ext"){
+            this.binary(out,node);
+        }else{this.scalar(out,node);}
+    }
+    // Keep unfinished containers only. Wide arrays use one frame, independent of length.
+    function encode(doc:PackDocument):int[] {
+        let out:int[]=[];
+        let parents:WriteFrame[]=[];
+        let id=doc.root;
+        while(true){
+            if(id<0 || id>=doc.nodes.length){throw "MessagePack invalid tree";}
+            this.emit(doc.nodes[id],out,parents);
+            while(parents.length>0){
+                let frame=parents[parents.length-1];
+                if(frame.next<frame.children.length){break;}
+                parents.pop();
+            }
+            if(parents.length==0){break;}
+            let top=parents[parents.length-1];
+            id=top.children[top.next];top.next++;
+        }
+        return out;
+    }
+}
+export {PackWriter}

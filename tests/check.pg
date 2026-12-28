@@ -1,0 +1,56 @@
+import {Process,Result,Fs,System,Path,Json,JsonData} from "packages/node";
+import {Tools} from "../integration/common.pg";
+
+component Check {
+    function temp():string {return Path.real(Fs.temp(""));}
+    function file(relative:string):string {return Tools.file(relative);}
+    function example(name:string):string {return this.file("tests/programs/"+name);}
+    function tiers():string[] {return ["--vm","--jit"];}
+    function web():string[] {return ["node","browser"];}
+    function trim(text:string):string {return Tools.trim(text);}
+    function expect(ok:bool,what:string):void {if(!ok){throw "Check failed: "+what;}}
+    function equal(got:string,want:string,what:string):void {
+        if(got!=want){throw what+": got "+this.sample(got)+", expected "+this.sample(want);}
+    }
+    function same(left:int,right:int,what:string):void {
+        if(!JsonData.equal(Json.dump(left),Json.dump(right))){
+            throw what+": "+this.sample(Json.dump(left))+" differs from "+this.sample(Json.dump(right));
+        }
+    }
+    function sample(text:string):string {
+        if(text.length<=680){return text;}
+        return StringUtils.substring(text,text.length-680,text.length);
+    }
+    function message(args:string[],p:Result):string {
+        return this.sample(Json.dump(Json.list(args)))+" exited "+p.status+"\n"+this.sample(p.stderr)+"\n"+this.sample(p.stdout);
+    }
+    function command(dir:string,exe:string,args:string[],code:int=0,ms:int=60000,clean:bool=false):Result {
+        let p=Process.at(exe,args,dir,clean,"",ms);
+        let ok=code<0?p.status>0:p.status==code;
+        if(!ok || p.status==124){throw this.message(args,p);}
+        return p;
+    }
+    function call(dir:string,args:string[],code:int=0):Result {
+        return this.command(dir,this.file("bin/pengu"),args,code);
+    }
+    function run(dir:string,args:string[]):string {
+        return this.trim(this.call(dir,args).stdout);
+    }
+    function report(dir:string,args:string[]):int {return Json.parse(this.call(dir,args).stdout);}
+    function reject(dir:string,args:string[],diagnostic:string=""):string {
+        let p=this.call(dir,args,-1);
+        if(diagnostic!="" && !StringUtils.contains(p.stderr,diagnostic) && !StringUtils.contains(p.stdout,diagnostic)){
+            throw "Expected "+diagnostic+" in "+this.message(args,p);
+        }
+        return p.stderr;
+    }
+    function last(text:string):string {
+        let lines=StringUtils.split(this.trim(text),"\n");
+        return lines.length==0?"":lines[lines.length-1];
+    }
+    function image(file:string):void {
+        let data=Json.parse(Fs.utf8(file));
+        this.expect(Json.number(Json.item(data,0))==80117731 && Json.number(Json.item(data,1))==4,"PGW4 "+file);
+    }
+}
+export {Check}

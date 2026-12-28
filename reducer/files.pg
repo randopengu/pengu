@@ -1,0 +1,64 @@
+import {Path,Fs,System,Json,IO,Digest,Process} from "packages/node";
+import {Graph} from "../frontend/units.pg";
+import {Tools} from "../integration/common.pg";
+
+component Sources {
+    function names(file:string,root:string,allowInvalid:bool):string[] {
+        if(!allowInvalid){return Graph.load(Tools.compiler(),file,root).paths;}
+        let args=[Tools.file("platform/node/task.mjs"),Tools.file("reducer/collect.pg"),file,root];
+        let p=Process.run(Process.node(),args);
+        if(p.status!=0){return [Path.relative(root,file)];}
+        return Json.strings(Json.parse(p.stdout));
+    }
+    function check(name:string):void {
+        System.require(Path.extension(name)==".pg" && !StringUtils.startsWith(name,"/"),"unsafe module path");
+        for(part of StringUtils.split(name,"/")){
+            System.require(part!="" && part!="." && part!="..","unsafe module path");
+        }
+    }
+    function read(root:string,name:string):string {
+        this.check(name);
+        let file=root+"/"+name;
+        System.require(Fs.file(file) && Fs.size(file)<=131072,"missing or oversized reproducer module "+name);
+        System.require(Path.real(file)==file && Path.inside(root,file),"unsafe module path");
+        return Tools.lines(file);
+    }
+    function load(file:string,root:string,allowInvalid:bool):int {
+        System.require(Path.extension(file)==".pg" && Path.inside(root,file),"source must be a .pg file inside --root");
+        let files=Json.object();
+        for(name of this.names(file,root,allowInvalid)){Json.set(files,name,this.read(root,name));}
+        return files;
+    }
+    function write(files:int,root:string):void {
+        for(name of Json.keys(files)){
+            this.check(name);
+            let path=root+"/"+name;
+            System.require(Path.inside(root,path),"invalid module path "+name);
+            Fs.mkdir(Path.parent(path),false);
+            Fs.create(path,Json.str(files,name));
+        }
+    }
+    function digest(text:string):string {return Digest.sha256(IO.utf8(text));}
+    function hashes(files:int):int {
+        let result=Json.object();
+        for(name of Json.keys(files)){Json.set(result,name,this.digest(Json.str(files,name)));}
+        return result;
+    }
+    function separators(value:int):int {
+        let kind=Json.kind(value);
+        if(kind!="array" && kind!="object"){return 0;}
+        let keys=Json.keys(value);
+        let n=keys.length==0?0:keys.length-1;
+        if(kind=="object"){n+=keys.length;}
+        for(k of keys){n+=this.separators(Json.get(value,k));}
+        return n;
+    }
+    function measure(files:int,args:int):int {
+        let bytes=0;
+        for(name of Json.keys(files)){bytes+=IO.utf8(Json.str(files,name)).length;}
+        let size=Json.object();Json.setInt(size,"source_bytes",bytes);
+        Json.setInt(size,"argument_bytes",IO.utf8(Json.dump(args)).length+this.separators(args));
+        return size;
+    }
+}
+export {Sources}

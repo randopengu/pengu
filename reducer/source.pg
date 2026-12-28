@@ -1,0 +1,43 @@
+import {Json} from "packages/node";
+import {Span,Spans} from "./spans.pg";
+import {Cut,Cuts} from "./cuts.pg";
+import {Trials,Search} from "./trial.pg";
+
+component ReduceFiles {
+    function proposal(text:string,group:Span[],cut:Cut):string {
+        let parts:string[]=[];let start=0;
+        for(i in cut.first..cut.end){
+            parts.push(StringUtils.substring(text,start,group[i].first));
+            start=group[i].end;
+        }
+        parts.push(StringUtils.substring(text,start,text.length));
+        return parts.join("");
+    }
+    function compact(text:string):string {
+        let result:string[]=[];
+        for(line of StringUtils.split(text,"\n")){
+            let n=line.length;
+            while(n>0 && line[n-1]<=32){n--;}
+            if(n!=0){result.push(StringUtils.substring(line,0,n));}
+        }
+        result.push("");return result.join("\n");
+    }
+    function reduce(s:Search,name:string):bool {
+        let text=Json.str(s.files,name);
+        let groups=Spans.scan(text);
+        while(groups.length>0 && !s.limited){
+            let group=groups.pop();let cut=Cuts.start(group.length);
+            while(!s.limited && Cuts.next(cut)){
+                if(Trials.source(s,name,this.proposal(text,group,cut))){return true;}
+            }
+        }
+        let shorter=this.compact(text);
+        return shorter.length<text.length && Trials.source(s,name,shorter);
+    }
+    function run(s:Search):void {
+        for(name of Json.keys(s.files)){
+            while(!s.limited && this.reduce(s,name)){}
+        }
+    }
+}
+export {ReduceFiles}

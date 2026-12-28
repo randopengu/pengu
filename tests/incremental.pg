@@ -1,0 +1,94 @@
+import {Json,Fs,IO,Path,Process,Result} from "packages/node";
+import {Check} from "./check.pg";
+
+component IncrementalTest {
+    function cached(dir:string,args:string[],status:int=0):Result {
+        return Check.call(dir,args.concat("--cache-dir",dir+"/cache"),status);
+    }
+    function stats(p:Result):int {
+        let line=StringUtils.split(p.stderr,"\n")[0];
+        let info=Json.get(Json.parse(line),"incremental");
+        Check.expect(Json.num(info,"write_failures")==0,"cache writes");
+        return info;
+    }
+    function compare(dir:string,file:string):int {
+        let cached=this.cached(dir,["ir",file]);
+        let fresh=Check.call(dir,["ir",file]);
+        Check.expect(fresh.stdout==cached.stdout,"incremental IR differs from a cold build: "+file);
+        return this.stats(cached);
+    }
+    function edits(dir:string):string {
+        let folder=dir+"/modules";
+        Fs.copyTree(Check.example("incremental"),folder);
+        let app=folder+"/app.pg";let lib=folder+"/math.pg";
+        let cold=this.compare(dir,app);
+        Check.expect(Json.num(cold,"parsed")==3 && Json.num(cold,"lowered")==4,"cold work");
+        let warm=this.compare(dir,app);
+        Check.expect(Json.yes(warm,"image_reused") && Json.num(warm,"parsed")==0 && Json.num(warm,"lowered")==0,"warm work");
+        let run=this.cached(dir,["run",app,"--prove","--jit"]);
+        this.stats(run);Check.equal(Check.trim(run.stdout),"42","proof on cached image");
+        let src=Fs.utf8(lib);
+        Check.command(dir,"touch",["-r",lib,"snapshot"]);
+        Fs.write(lib,StringUtils.replace(src,"n*2","n*3"));
+        Check.command(dir,"touch",["-r","snapshot",lib]);
+        let mid=this.compare(dir,app);
+        Check.expect(Json.num(mid,"parsed")==1 && Json.num(mid,"lowered")==1,"same-time body edit");
+        Check.expect(Json.num(mid,"modules_reused")==2 && Json.num(mid,"functions_reused")==3,"unchanged functions");
+        Check.equal(this.cached(dir,["run",app,"--vm"],1).stdout,"","failed execution");
+        this.cached(dir,["build",app,"--prove","-o","invalid.pgi"],2);
+        Check.expect(!Fs.file(dir+"/invalid.pgi"),"failed proof published an image");
+        Fs.write(lib,StringUtils.replace(src,"step:int=1","step:int=2"));
+        let abi=this.compare(dir,app);
+        Check.expect(Json.num(abi,"lowered")==4 && !Json.yes(abi,"image_reused"),"ABI edit");
+        this.cached(dir,["run",app],1);
+        Fs.write(lib,StringUtils.replace(src,"step:int=1","step:int"));
+        this.cached(dir,["check",app],1);
+        Fs.write(lib,StringUtils.replace(src,"n*2","n+false"));
+        this.cached(dir,["check",app],1);
+        Fs.write(lib,src);
+        Check.expect(Json.yes(this.compare(dir,app),"image_reused"),"restored input");
+        IO.print("Three modules. Cold 4, warm 0, body edit 1, ABI edit 4 functions lowered.");
+        return app;
+    }
+    function damage(dir:string):int {
+        let count=0;
+        for(name of Fs.list(dir)){
+            let path=dir+"/"+name;
+            if(Fs.directory(path)){count+=this.damage(path);}
+            if(StringUtils.endsWith(name,".pgcache")){Fs.write(path,"partial");count++;}
+        }
+        return count;
+    }
+    function corruption(dir:string,app:string):void {
+        Check.expect(this.damage(dir+"/cache")>0,"cache files");
+        let info=this.compare(dir,app);
+        Check.expect(Json.num(info,"discarded")>0 && Json.num(info,"parsed")==3,"discarded corrupt records");
+        let args=["-n","1","-P","3",Check.file("bin/pengu"),"run",app,"--cache-dir",dir+"/cache"];
+        let workers=Process.at("xargs",args,dir,false,"--vm\n--vm\n--vm\n--vm\n--vm\n--vm\n",60000);
+        Check.expect(workers.status==0,"six concurrent reads and writes");
+        Check.equal(workers.stdout,"42\n42\n42\n42\n42\n42\n","parallel cache results");
+        let lib=Path.parent(app)+"/math.pg";let outside=dir+"/moved.pg";
+        Fs.rename(lib,outside);Check.command(dir,"ln",["-s",outside,lib]);
+        this.cached(dir,["check",app],1);
+        IO.print("Checked corrupt records, concurrent writers and canonical import paths.");
+    }
+    function special(dir:string,folder:string):void {
+        let dest=dir+"/"+folder;Fs.copyTree(Check.example(folder),dest);
+        let app=dest+"/main.pg";
+        if(!Fs.file(app)){
+            for(name of Fs.list(dest)){if(StringUtils.endsWith(name,".pg")){app=dest+"/"+name;break;}}
+        }
+        this.compare(dir,app);
+        Check.expect(Json.yes(this.compare(dir,app),"image_reused"),folder+" image");
+        let text="\n"+Fs.utf8(app)+"\ncomponent Extra {function id(n:int):int{return n;}}\n";
+        Fs.write(app,text);this.compare(dir,app);
+        Fs.write(app,StringUtils.replaceAll(text,"return n;","return n+1;"));this.compare(dir,app);
+    }
+    function main():void {
+        let dir=Check.temp();this.corruption(dir,this.edits(dir));
+        let cases=["generics","closures","objects","nullable-union"];
+        for(folder of cases){this.special(dir,folder);}
+        IO.print("Generic, closure, object and union images match clean builds on edits.");
+    }
+}
+export {IncrementalTest}

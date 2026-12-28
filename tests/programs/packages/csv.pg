@@ -1,0 +1,17 @@
+import {Csv} from "packages/csv";
+
+component CsvExample {
+    function main():int {
+        let reader=Csv.reader();
+        let rows=Csv.feed(reader,StringUtils.fromUnits([65279])+"id,city,notes\r");
+        let more=Csv.feed(reader,"\n42,\"Minsk, BY\",\"said \"");
+        if(rows.length!=1 || more.length!=0){return 1;}
+        let last=Csv.feed(reader,"\"Hi\"\"\r\n🐧\"");
+        if(last.length!=0){return 2;}
+        let end=Csv.finish(reader);
+        if(end[0][2]!="said \"Hi\"\r\n🐧"){return 3;}
+        if(Csv.stringify(rows.concat(end))!="id,city,notes\r\n42,\"Minsk, BY\",\"said \"\"Hi\"\"\r\n🐧\"\r\n"){return 4;}
+        return 42;
+    }
+}
+export {CsvExample}

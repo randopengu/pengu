@@ -1,0 +1,46 @@
+import {Memory,Allocator,Arena} from "../sys/memory.pg";
+
+// z_stream on the supported LP64 platforms. zlib checks the expected
+// structure size before it consumes the input or output buffers.
+component Z {
+    host function zlibVersion():long;
+    host function deflateInit2_(s:long,level:int,method:int,window:int,mem:int,strategy:int,version:long,size:int):int;
+    host function inflateInit2_(s:long,window:int,version:long,size:int):int;
+    host function deflate(s:long,flush:int):int;
+    host function inflate(s:long,flush:int):int;
+    host function deflateEnd(s:long):int;
+    host function inflateEnd(s:long):int;
+}
+
+component Zlib {
+    function member(s:long,op:int,level:int):void {
+        let window=op<=2?31:(op<=4?15:-15);
+        let encode=(op&1)==1;
+        let status=encode?Z.deflateInit2_(s,level,8,window,8,0,Z.zlibVersion(),112)
+            :Z.inflateInit2_(s,window,Z.zlibVersion(),112);
+        if(status!=0){throw "Cannot initialize zlib";}
+        let result=encode?Z.deflate(s,4):Z.inflate(s,4);
+        let end=encode?Z.deflateEnd(s):Z.inflateEnd(s);
+        if(Memory.get32(s+32)==0){throw "Compression output limit exceeded";}
+        if(result!=1 || end!=0){throw "Invalid or truncated compressed data";}
+    }
+    function run(op:int,level:int,input:long,n:int,output:long,limit:int):int {
+        let s=Arena.alloc(112);
+        let read=0;let written=0;
+        // One spare byte distinguishes an exact fit from excess data.
+        while(true){
+            Allocator.memset(s,0,112);
+            Memory.put64(s,input+read);Memory.put32(s+8,n-read);
+            Memory.put64(s+24,output+written);Memory.put32(s+32,limit+1-written);
+            this.member(s,op,level);
+            written=limit+1-Memory.get32(s+32);
+            let consumed=n-Memory.get32(s+8);
+            if(consumed==n){return written;}
+            // gzip streams may consist of several consecutive members.
+            if(op!=2 || consumed<=read){throw "Trailing compressed data";}
+            read=consumed;
+        }
+        return written;
+    }
+}
+export {Zlib}

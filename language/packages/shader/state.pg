@@ -1,0 +1,52 @@
+import {Lex,Token} from "./lex.pg";
+import {Module} from "./modules.pg";
+
+struct Value {kind:string,write:bool}
+struct Slot {name:string,kind:string,mode:string,location:string}
+struct Signature {name:string,params:Slot[],result:string,record:bool}
+struct ShaderState {
+    src:Module,i:int,out:string[],scope:int[],vars:Slot[],funcs:Signature[],
+    result:string,loops:int,level:int,returned:bool,wrotePosition:bool
+}
+component Read {
+    function open(m:Module):ShaderState {
+        return {src:m,i:0,out:[],scope:[0],vars:[],funcs:[],result:"",loops:0,level:0,returned:false,wrotePosition:false};
+    }
+    function here(c:ShaderState):Token {return c.src.words[c.i];}
+    function key(c:ShaderState):string {return this.here(c).key;}
+    function fail(c:ShaderState,why:string):void {Lex.fail(this.here(c),why);}
+    function pop(c:ShaderState):Token {
+        let t=this.here(c);
+        if(t.kind==5){Lex.fail(t,"Unexpected end of shader");}
+        c.i++;
+        return t;
+    }
+    function name(c:ShaderState):Token {
+        let t=this.pop(c);
+        if(t.kind!=1){Lex.fail(t,"Expected a name");}
+        if(t.key.startsWith("gl_")){Lex.fail(t,"Use gpu fields for built-in variables");}
+        return t;
+    }
+    function expect(c:ShaderState,key:string):Token {
+        let t=this.pop(c);
+        if(t.key!=key){Lex.fail(t,"Expected '"+key+"', found '"+t.key+"'");}
+        return t;
+    }
+    function emit(c:ShaderState,key:string):void {
+        let t=this.expect(c,key);
+        c.out.push(t.gap+t.key);
+    }
+    function take(c:ShaderState):string {
+        let t=this.pop(c);c.out.push(t.gap+t.key);return t.key;
+    }
+    function accept(c:ShaderState,key:string):bool {
+        if(this.key(c)!=key){return false;}
+        this.take(c);return true;
+    }
+    function nested(c:ShaderState):void {
+        c.level++;
+        if(c.level>96){this.fail(c,"Shader nesting limit exceeded");}
+    }
+    function value(kind:string,write:bool=false):Value {return {kind:kind,write:write};}
+}
+export {Value,Slot,Signature,ShaderState,Read}

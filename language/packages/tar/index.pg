@@ -1,0 +1,117 @@
+import {ByteText} from "packages/binary";
+
+import {TarEntry} from "./entry.pg";
+import {TarWriter} from "./writer.pg";
+
+struct TarReader {
+    block:int[], pending:TarEntry[], zeros:int, done:bool,
+    capture:bool, limit:int, remaining:int, padding:int
+}
+
+component Ustar {
+    function writer():TarWriter {return TarWriter();}
+    function entry(path:string,size:int):TarEntry {
+        if(size<0){throw "USTAR negative size";}
+        return {path:path,kind:"0",link:"",size:size,mode:420,uid:0,gid:0,mtime:0,data:[]};
+    }
+    function file(path:string,data:int[]):TarEntry {
+        let item=this.entry(path,data.length);item.data=data;return item;
+    }
+    function write(entries:TarEntry[]):int[] {
+        let w=this.writer();let out:int[]=[];
+        for(item of entries){
+            if(item.data.length!=item.size){throw "USTAR payload size mismatch";}
+            for(n of w.begin(item)){out.push(n);}
+            if(item.size>0){for(n of w.chunk(item.data)){out.push(n);}}
+        }
+        for(n of w.finish()){out.push(n);}
+        return out;
+    }
+    function reader(capture:bool=true,limit:int=2147483647):TarReader {
+        if(limit<0){throw "USTAR invalid capture limit";}
+        return {block:[],pending:[],zeros:0,done:false,capture:capture,limit:limit,remaining:0,padding:0};
+    }
+    private function field(block:int[],start:int,width:int):string {
+        let end=start;
+        while(end<start+width && block[end]!=0){end++;}
+        return ByteText.decode(block.slice(start,end));
+    }
+    private function octal(block:int[],start:int,width:int):long {
+        let end=start+width;let i=start;
+        while(i<end && block[i]==32){i++;}
+        let first=i;let value:long=0;
+        while(i<end && block[i]>=48 && block[i]<=55){value=value*8+(block[i]-48);i++;}
+        if(i==first){throw "USTAR missing octal field at "+start;}
+        while(i<end){
+            if(block[i]!=0 && block[i]!=32){throw "USTAR invalid octal field at "+start;}
+            i++;
+        }
+        return value;
+    }
+    private function check(b:int[]):void {
+        if(this.field(b,257,6)!="ustar" || this.field(b,263,2)!="00"){throw "USTAR invalid magic or version";}
+        let sum=0;
+        for(i in 0..512){
+            if(i>=148 && i<156){sum+=32;}else{sum+=b[i];}
+        }
+        if(this.octal(b,148,8)!=sum){throw "USTAR checksum mismatch";}
+    }
+    private function header(b:int[]):TarEntry {
+        this.check(b);
+        let path=this.field(b,0,100);
+        if(path==""){throw "USTAR empty name";}
+        let prefix=this.field(b,345,155);
+        if(prefix!=""){path=prefix+"/"+path;}
+        let size=this.octal(b,124,12);
+        if(size>2147483647){throw "USTAR entry too large";}
+        let flag=b[156];
+        if(flag==0){flag=48;}
+        if(flag<48 || flag>55){throw "USTAR unsupported entry type";}
+        if(flag!=48 && flag!=55 && size!=0){throw "USTAR unexpected non-file payload";}
+        return {path:path,kind:StringUtils.fromUnits([flag]),link:this.field(b,157,100),
+            mode:bridgeNarrow(this.octal(b,100,8)),uid:bridgeNarrow(this.octal(b,108,8)),
+            gid:bridgeNarrow(this.octal(b,116,8)),mtime:this.octal(b,136,12),size:bridgeNarrow(size),data:[]};
+    }
+    private function zero(b:int[]):bool {
+        for(n of b){if(n!=0){return false;}}
+        return true;
+    }
+    private function consume(r:TarReader,out:TarEntry[]):void {
+        if(this.zero(r.block)){r.zeros++;return;}
+        if(r.zeros>0){throw "USTAR data after zero block";}
+        let entry=this.header(r.block);
+        if(entry.size==0){out.push(entry);return;}
+        if(r.capture && entry.size>r.limit){throw "USTAR entry exceeds capture limit";}
+        r.remaining=entry.size;
+        r.padding=(512-(entry.size%512))%512;
+        r.pending.push(entry);
+    }
+    // Count payload and padding directly. Listing never copies either into the header buffer.
+    private function payload(r:TarReader,out:TarEntry[],n:int):void {
+        if(r.remaining>0){
+            if(r.capture){r.pending[0].data.push(n);}
+            r.remaining--;
+        }else{r.padding--;}
+        if(r.remaining==0 && r.padding==0){out.push(r.pending[0]);r.pending=[];}
+    }
+    function feed(r:TarReader,bytes:int[]):TarEntry[] {
+        if(r.done){throw "USTAR reader finished";}
+        ByteText.check(bytes);
+        let out:TarEntry[]=[];
+        for(n of bytes){
+            if(r.pending.length>0){this.payload(r,out,n);continue;}
+            r.block.push(n);
+            if(r.block.length==512){this.consume(r,out);r.block=[];}
+        }
+        return out;
+    }
+    function finish(r:TarReader):void {
+        if(r.done){throw "USTAR reader finished";}
+        r.done=true;
+        if(r.block.length!=0 || r.pending.length!=0 || r.zeros<2){throw "USTAR truncated archive";}
+    }
+    function read(bytes:int[]):TarEntry[] {
+        let r=this.reader();let entries=this.feed(r,bytes);this.finish(r);return entries;
+    }
+}
+export {Ustar,TarEntry,TarReader,TarWriter}

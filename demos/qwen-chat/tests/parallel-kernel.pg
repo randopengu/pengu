@@ -1,0 +1,13 @@
+import {IO} from "../io.pg";
+
+// AION v4, width 1024. The first matrix starts after the 512-byte header.
+component Benchmark {
+    state { input:decimal[]=[]; output:decimal[]=[]; }
+    function prepare():void {
+        this.input=arrayFill(1024,0.0);this.output=arrayFill(248320,0.0);
+        for(i in 0..1024){this.input[i]=IO.sin(i);}
+    }
+    function run():void {IO.map(512.0,1024/32*34,248320,this.input,this.output);}
+    function cell(i:int):decimal {return this.output[i];}
+}
+export {Benchmark}

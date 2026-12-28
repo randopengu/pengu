@@ -1,0 +1,112 @@
+import {Arena} from "../sys/memory.pg";
+import {Check} from "./check.pg";
+import {Source} from "./source.pg";
+import {Runtime} from "../vm/runtime.pg";
+import {Reload} from "../vm/reload.pg";
+
+component DefaultTests {
+    function original():void {
+        Source.run("component Probe{function cost(n:int,base:int=4):int{return n*base;}function run():int{"+
+            "return this.cost(3)+this.cost(2,5);}}","22","run");
+        Source.run("component Probe{function run():int{let x:int=2;let y:int=0;switch(x){case 1:{y=10;}case 2:{y=20;"+
+            "}default:{y=99;}}return y;}}","20","run");
+    }
+    function arity():void {
+        let p=Source.compile("component P{function cost(n:int,base:int=4,offset:int=2):int{return n*base+offset;}"+
+            "function run():int{return this.cost(10);}}");
+        Source.sequence(p,["run","cost","cost","cost"],["42","42","42","42"],["[]","[10]","[8,5]","[4,10,2]"]);
+        for(tier in 0..2){
+            let s=Runtime.open(p,2,tier,0,2);
+            try{
+                Check.invalidCall(s,"cost","[]");Check.invalidCall(s,"cost","[1,2,3,4]");
+            }finally{Runtime.close(s);}
+        }
+    }
+    function imports():void {
+        let p=Source.pair("import { cost } from \"./helper.pg\";component P{\n function id<T>(x:T=42):T{return x;}\n"+
+            " function run():int{return cost(10)+this.id<int>(2);}\n function inferred():int{return this.id();"+
+            "}\n function wide(x:long=3000000000):long{return x+42;}\n function label(x:string=\"North\"):string{"+
+            "return x;}\n }","export function cost(n:int,base:int=4):int{return n*base;}","helper.pg");
+        Source.sequence(p,["run","inferred","wide","label"],["42","42","\"3000000042\"","\"North\""],[]);
+        Source.run("component A{@instance state{n:int=0;}constructor(x:int=20){this.n=x;}function get():int{"+
+            "return this.n;}}component B extends A{constructor(x:int=2){this.n=this.n+x;}}component P{"+
+            "function run():int{let a=A();let b=B();return a.get()+b.get();}}","42","run");
+    }
+    function genericDefaults():void {
+        let open="component P{function id<T>(x:T=42):T{return x;}";
+        Source.run(open+"function run():long{return this.id<long>();}}","\"42\"","run");
+        Source.run("component P{function id<T>(x:T=\"North\"):T{return x;}"+
+            "function run():string{return this.id();}}","\"North\"","run");
+        Source.reject(open+"function run():string{return this.id<string>();}}",false,132);
+        Source.reject(open+"function run():string{return this.id<string>(\"bad\");}}",false,132);
+        Source.reject("component P{function id<T>(x:T[]=42):T[]{return x;}"+
+            "function run():int{return 42;}}");
+    }
+    function reload():void {
+        let text="component P{function cost(n:int,base:int=4):int{return n*base;}function run():int{"+
+            "return this.cost(10)+2;}function independent():int{return 7;}}";
+        let s=Runtime.open(Source.compile(text),2,1,0,2);
+        try{
+            Check.value(s,"run","42");Check.value(s,"cost","40","[10]");Check.call(s,"independent");
+            let next=Reload.replace(s,Source.compile(StringUtils.replace(text,"base:int=4","base:int=5")));
+            try{
+                Check.number(next.counters.invalidated,1,"default caller");
+                Check.number(next.counters.reused,2,"stable bodies");
+                Check.value(next,"run","52");Check.value(next,"cost","50","[10]");
+                Source.reject(StringUtils.replace(text,"base:int=4","base:int=\"bad\""));
+                Check.value(next,"run","52");
+            }finally{Runtime.close(next);}
+        }finally{Runtime.close(s);}
+    }
+    function selection():void {
+        Source.run("component P{state{n:int=0;}function key():int{this.n=this.n+10;return 2;}"+
+            "function label(v:int):int{this.n=this.n+1;return v;}function run():int{let x:int=0;"+
+            "switch(this.key()){case this.label(1):{x=999;}case this.label(2):{x=30;}case this.label(3):{"+
+            "x=999;}default:{x=99;}}return x+this.n;}}","42","run");
+        Source.run("component P{function run():int{let x:int=20;switch(x){case 10:{x=0;}}switch(x){case 1:{x=1;}"+
+            "default:{x=x+22;}}return x;}}","42","run");
+        Source.run("enum Route{North,South} component P{function run():int{let r:Route=Route.South;switch(r){"+
+            "case Route.North:{return 0;}case Route.South:{switch(\"Nor\"+\"th\"){case \"North\":{return 42;}"+
+            "default:{return 1;}}}default:{return 2;}}}}","42","run");
+        Source.run("component P{function run():int{let i:int=0;let s:int=0;while(i<4){i=i+1;switch(i){case 1:{try{"+
+            "continue;}finally{s=s+10;}}case 2:{try{break;}finally{s=s+20;}}case 3:{s=s+1;}default:{s=s+2;}}"+
+            "s=s+3;}return s;}}","42","run");
+        Source.run("component P{function run():int{let n:int=40;let f:(int)=>int=(x:int)=>{switch(x){case 1:{n=n+2;}"+
+            "default:{n=0;}}return n;};return f(1);}}","42","run");
+    }
+    function loops():void {
+        Check.boundaries(Source.compile("component P{state{n:int=0;}function step(x:int,k:int=2):int{return x*k;}function run(k:int):int{"+
+            "let i:int=0;while(i<k){switch(i){case 0:{this.n=this.n+this.step(1);}case 2:{"+
+            "this.n=this.n+this.step(2,3);}default:{this.n=this.n+1;}}i=i+1;}return this.n;}"+
+            "function now():int{return this.n;}}"),"run","[4]",240,true,"now");
+    }
+    function rejections():void {
+        let bad=["component P{function f(x:int=1,y:int):int{return x+y;}}",
+            "component P{function f(x:int=\"bad\"):int{return x;}}",
+            "component P{function f(x:int=1+2):int{return x;}}",
+            "component P{function f(x:int,y:int=2):int{return x+y;}function run():int{return this.f();}}",
+            "component P{function f(x:int=1):int{return x;}function run():int{return this.f(1,2);}}",
+            "component P{function f(x:int=42):int{return x;}function run():int{let g:(int)=>int=f;return g();}}",
+            "interface I{function f(x:int=1):int;}component P implements I{function f(x:int):int{return x;}}",
+            "component P{function run():int{switch(1){case \"bad\":{return 1;}default:{return 0;}}}}",
+            "component P{function run():int{switch(1){default:{return 1;}default:{return 2;}}}}",
+            "component P{function run():int{switch(1){case 1:{continue;}default:{return 0;}}return 1;}}",
+            "component P{function run():int{switch(1){case 1:{return 42;}}}}"];
+        for(text of bad){Source.reject(text);}
+        let wide="component P{function run():int{switch(1){";
+        for(i in 0..10){wide+="case "+i+":{return "+i+";}";}
+        Source.reject(wide+"default:{return 0;}}}}",false,153);
+    }
+    function run():void {
+        let mark=Arena.mark();
+        this.original();Arena.release(mark);
+        this.arity();Arena.release(mark);
+        this.imports();Arena.release(mark);
+        this.genericDefaults();Arena.release(mark);
+        this.reload();Arena.release(mark);
+        this.selection();Arena.release(mark);
+        this.loops();Arena.release(mark);
+        this.rejections();Arena.release(mark);
+    }
+}
+export {DefaultTests}

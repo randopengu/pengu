@@ -1,0 +1,104 @@
+import {Profiler} from "./profile.pg";
+import {Trace} from "../debug/state.pg";
+import {DebugHooks} from "../debug/hooks.pg";
+import {Dispatch} from "./dispatch.pg";
+import {Run,State} from "./state.pg";
+import {Arrays} from "./arrays.pg";
+import {Derived} from "./derived.pg";
+import {OSR} from "./osr.pg";
+import {Operations} from "./ops.pg";
+import {Op} from "../image/model.pg";
+import {Allocator} from "../sys/memory.pg";
+
+component VM {
+    function closure(r:Run,q:Op,at:int,child:int):int {
+        let h=bridgeNarrow(r.cells[at]);
+        let target=bridgeNarrow(r.data[h+1]);
+        let t=r.p.closures[target];
+        if(t.ty!=q.x || r.data[h]!=t.captures.length+1){r.status=9;return 0;}
+        let n=t.captures.length;
+        Allocator.memcpy(r.framePtr+8*child,r.dataPtr+8*(h+2),n*8);
+        Allocator.memcpy(r.framePtr+8*(child+n),r.framePtr+8*(at+1),8*(q.arity-1));
+        return t.target;
+    }
+    function invoke(r:Run,q:Op,base:int,at:int,next:int):int {
+        let child=base+512;let id=q.x;
+        if(q.tag==41){id=this.closure(r,q,at,child);}
+        else{Allocator.memcpy(r.framePtr+8*child,r.framePtr+8*at,q.arity*8);}
+        if(r.status!=0){return next;}
+        r.cells[at]=this.call(r,id,child);
+        if(r.status==11 && q.tag!=17 && q.y>=0){return State.catchAt(r,base,q.y);}
+        return next;
+    }
+    function change(r:Run,q:Op,base:int,value:long):void {
+        if(!Derived.assign(r,q.x,value)){return;}
+        for(e of r.p.effects){
+            if(e.slot!=q.x){continue;}
+            this.call(r,e.target,base+512);
+            if(r.status!=0){return;}
+        }
+    }
+    function action(r:Run,id:int,q:Op,base:int,at:int,next:int):int {
+        let k=q.tag;
+        if(k==17 || k==28 || k==41){return this.invoke(r,q,base,at,next);}
+        if(k==29){
+            r.thrown=r.cells[at];r.status=11;
+            if(q.x>=0){return State.catchAt(r,base,q.x);}
+        }else if(k==32){this.change(r,q,base,r.cells[at]);}
+        else if(bridgeU32Lt(k-42,3)){r.cells[at]=Dispatch.invoke(r,id,next-1,at);}
+        else{Operations.other(r,q,at);}
+        return next;
+    }
+    function branches(k:int):bool {return k==18 || k==19;}
+    function branch(r:Run,q:Op,at:int,next:int):int {
+        if(q.tag==18 || r.cells[at]==0){return q.x;}
+        return next;
+    }
+    function osr(r:Run,id:int,to:int,pc:int):bool {return to<pc && OSR.ready(r,id,to);}
+    function call(r:Run,id:int,base:int):long {
+        if(base>=r.maxDepth*512){return State.fail(r,6);}
+        if(r.debug!=0){Trace.enter(r,id,base);}
+        if(r.profile==0){return this.evaluate(r,id,base);}
+        Profiler.enter(r,id);
+        let resultValue=this.evaluate(r,id,base);
+        Profiler.leave(r);
+        return resultValue;
+    }
+    function evaluate(r:Run,id:int,base:int):long {
+        if(!r.p.methods[id].derived){return this.interpret(r,id,base);}
+        if(Derived.lookup(r,id,base)){return r.cells[base+256];}
+        let before=r.fuel;
+        let value=this.interpret(r,id,base);
+        Derived.save(r,id,value,before);
+        return value;
+    }
+    function step(r:Run,id:int,pc:int,base:int):bool {
+        let ok=State.spend(r,1);
+        if(r.points.length!=0){
+            if(r.debug!=0){DebugHooks.step(r,id,pc,base,ok);}
+            else if(ok){Profiler.step(r,id,pc);}
+        }
+        return ok;
+    }
+    function interpret(r:Run,id:int,base:int):long {
+        let f=r.p.methods[id];let pc=0;
+        while(r.status==0){
+            if(!this.step(r,id,pc,base)){break;}
+            let q=f.code[pc];let k=q.tag;
+            let at=base+256+q.sp-q.arity;
+            pc++;
+            if(k<=16){Operations.value(r,q,base,at);continue;}
+            if(k==21){return r.cells[at];}
+            if(k==20){continue;}
+            if(this.branches(k)){
+                let to=this.branch(r,q,at,pc);
+                if(this.osr(r,id,to,pc)){return OSR.resume(r,id,base,to);}
+                pc=to;continue;
+            }
+            pc=this.action(r,id,q,base,at,pc);
+        }
+        State.record(r,id,pc>0?pc-1:0);
+        return 0;
+    }
+}
+export {VM}

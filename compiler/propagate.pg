@@ -1,0 +1,67 @@
+import {C, Context} from "./context.pg";
+import {ModelTable} from "./model.pg";
+import {Expr} from "./expr.pg";
+import {Locals} from "./locals.pg";
+import {Write} from "./write.pg";
+import {Unions} from "./unions.pg";
+import {Branches} from "./branches.pg";
+import {Cleanup} from "./cleanup.pg";
+
+// A try binding names the one variant that continues. The other variants
+// leave through the same return path as an explicit return statement.
+component Propagate {
+    function accepts(c:C,res:int,ty:int):bool {
+        if(res==ty){return true;}
+        return ModelTable.unionType(res) && Unions.member(c.ext.sums[res-30000],ty)>=0;
+    }
+    function infer(c:C,items:int[],res:int):int {
+        let keep=0;
+        let i=0;
+        while(i<items.length){
+            if(!this.accepts(c,res,items[i])){
+                if(keep!=0){Context.fail(c,392);}
+                keep=items[i];
+            }
+            i=i+1;
+        }
+        if(keep==0){Context.fail(c,392);}
+        return keep;
+    }
+    function errors(c:C,items:int[],keep:int,res:int):int[] {
+        let errors:int[]=[];
+        let i=0;
+        while(i<items.length){
+            if(items[i]!=keep){
+                if(!this.accepts(c,res,items[i])){Context.mismatch(c,394,res,items[i]);}
+                errors.push(items[i]);
+            }
+            i=i+1;
+        }
+        return errors;
+    }
+    function read(c:C,want:int):int {
+        let at=c.pos-1;
+        let ty=Expr.read(c,0);
+        let res=c.methods[c.current].res;
+        let next=c.pos;c.pos=at;
+        if(!ModelTable.unionType(ty)){Context.fail(c,391);}
+        let items=c.ext.sums[ty-30000];
+        let keep=want==0?this.infer(c,items,res):want;
+        if(Unions.member(items,keep)<0){Context.mismatch(c,393,keep,ty);}
+        let errors=this.errors(c,items,keep,res);
+        Locals.decision(c);
+        c.pos=next;
+        let slot=Locals.alloc(c,ty);
+        Write.one(c,4,slot);
+        Write.one(c,3,slot);Unions.convert(c,ty,keep,38);
+        Write.two(c,16,33,2);
+        let skip=Branches.begin(c,3);
+        if(res==ty){Write.one(c,3,slot);}
+        else{Branches.rewrap(c,slot,errors,res,0);}
+        Cleanup.route(c,1);
+        Branches.close(c,skip);
+        Write.one(c,3,slot);Unions.convert(c,ty,keep,39);
+        return keep;
+    }
+}
+export {Propagate}

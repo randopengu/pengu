@@ -1,0 +1,106 @@
+import {Allocator,Memory,Arena} from "../sys/memory.pg";
+import {Utf} from "../sys/utf8.pg";
+import {Sql} from "./api.pg";
+
+// Six native words per live handle. This table outlives each invocation
+// checkpoint. A statement references its connection until finalization.
+struct Handle {next:long,id:int,raw:long,owner:long,refs:int,phase:int}
+struct Database {buckets:long[],last:int,error:long,size:int}
+component Pointer {
+    host function handle(p:long):Handle;
+    host function address(h:Handle):long;
+}
+component Handles {
+    function create():Database {
+        let db:Database={buckets:arrayFill(256,0),last:0,error:Arena.alloc(4096*8),size:0};return db;
+    }
+    function check(db:long,code:int):void {
+        if(code==0){return;}
+        let message=Sql.sqlite3_errmsg(db);
+        if(message==0){throw "SQLite error "+code;}
+        throw Utf.stringOf(message);
+    }
+    function register(db:Database,raw:long,owner:long):int {
+        if(db.last==2147483647){throw "SQLite handle limit";}
+        let p=Allocator.calloc(6,8);
+        if(p==0){throw "Cannot allocate SQLite handle";}
+        let h=Pointer.handle(p);
+        db.last++;h.id=db.last;h.raw=raw;h.owner=owner;
+        let bucket=h.id&255;
+        h.next=db.buckets[bucket];db.buckets[bucket]=p;
+        if(owner!=0){Pointer.handle(owner).refs++;}
+        return h.id;
+    }
+    function get(db:Database,id:int,statement:bool):Handle {
+        let p=db.buckets[id&255];
+        while(p!=0){
+            let h=Pointer.handle(p);
+            if(h.id==id && (h.owner!=0)==statement){return h;}
+            p=h.next;
+        }
+        if(statement){throw "Invalid or closed SQLite statement";}
+        throw "Invalid or closed SQLite connection";
+    }
+    function owner(h:Handle):long {return Pointer.handle(h.owner).raw;}
+    function remove(db:Database,h:Handle):void {
+        let bucket=h.id&255;
+        let p=Pointer.address(h);
+        let head=db.buckets[bucket];
+        if(head==p){db.buckets[bucket]=h.next;}
+        else{
+            while(Pointer.handle(head).next!=p){head=Pointer.handle(head).next;}
+            Pointer.handle(head).next=h.next;
+        }
+        Allocator.free(p);
+    }
+    function close(db:Database,h:Handle):int {
+        if(h.owner==0){
+            if(h.refs!=0){throw "Finalize open statements before close";}
+            this.check(h.raw,Sql.sqlite3_close(h.raw));
+        }else{
+            Sql.sqlite3_finalize(h.raw);Pointer.handle(h.owner).refs--;
+        }
+        this.remove(db,h);return 0;
+    }
+    function dispose(db:Database,statements:bool):void {
+        for(first of db.buckets){
+            let p=first;
+            while(p!=0){
+                let h=Pointer.handle(p);
+                p=h.next;
+                if((h.owner!=0)==statements){this.close(db,h);}
+            }
+        }
+    }
+    function shutdown(db:Database):void {
+        this.dispose(db,true);this.dispose(db,false);
+    }
+    function slot():long {let p=Arena.alloc(8);Memory.put64(p,0);return p;}
+    function open(db:Database,path:long):int {
+        if(Memory.get8(path)==0){throw "Empty database path";}
+        let slot=this.slot();
+        let code=Sql.sqlite3_open_v2(path,slot,6,0);
+        let p=Memory.get64(slot);
+        if(p==0){throw "Cannot allocate SQLite connection";}
+        try{this.check(p,code);return this.register(db,p,0);}
+        catch(e){Sql.sqlite3_close(p);throw e;}
+    }
+    function single(tail:long):void {
+        if(tail==0){throw "Missing SQL tail";}
+        for(c of Utf.stringOf(tail)){
+            if(c!=32 && !bridgeU32Lt(c-9,5)){throw "Expected one SQL statement";}
+        }
+    }
+    function prepare(db:Database,h:Handle,sql:long):int {
+        let stmt=this.slot();let tail=this.slot();
+        let rc=Sql.sqlite3_prepare_v2(h.raw,sql,-1,stmt,tail);
+        let p=Memory.get64(stmt);
+        try{
+            this.check(h.raw,rc);
+            if(p==0){throw "Expected one SQL statement";}
+            this.single(Memory.get64(tail));
+            return this.register(db,p,Pointer.address(h));
+        }catch(e){if(p!=0){Sql.sqlite3_finalize(p);}throw e;}
+    }
+}
+export {Database,Handle,Handles}

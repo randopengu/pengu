@@ -1,0 +1,54 @@
+import {IO} from "./io.pg";
+
+struct Cursor {data:int[],at:int,end:int}
+component Raw {
+    function open(offset:decimal,size:int):Cursor {
+        IO.check(size>0 && size<=16777216,"Invalid header size");
+        let data:int[]=arrayFill((size+3)/4,0);
+        IO.read(offset,size,data);
+        let c:Cursor={data:data,at:0,end:size};
+        return c;
+    }
+    function byte(data:int[],p:int):int {return (data[p>>2]>>((p&3)*8))&255;}
+    function word(data:int[],p:int):int {
+        let shift=(p&3)*8;
+        let lo=data[p>>2];
+        if(shift==0){return lo;}
+        return bridgeU32Shr(lo,shift)|(data[(p>>2)+1]<<(32-shift));
+    }
+    function take(c:Cursor,n:int):int {
+        if(n<0 || n>c.end-c.at){IO.check(false,"Truncated metadata");}
+        c.at=c.at+n;
+        return c.at-n;
+    }
+    function u8(c:Cursor):int {return this.byte(c.data,this.take(c,1));}
+    function u32(c:Cursor):int {return this.word(c.data,this.take(c,4));}
+    function size(c:Cursor):int {
+        let n=this.u32(c);
+        if(n<0 || this.u32(c)!=0){IO.check(false,"Unsupported count");}
+        return n;
+    }
+    function offset(c:Cursor):decimal {
+        let lo=this.u32(c);
+        let hi=this.u32(c);
+        IO.check(hi>=0 && hi<2097152,"Offset too large");
+        let result:decimal=(lo&2147483647)+4294967296.0*hi;
+        if(lo<0){result=result+2147483648.0;}
+        return result;
+    }
+    function stringAt(c:Cursor):int {
+        let length=this.size(c);
+        return this.take(c,length);
+    }
+    function matches(c:Cursor,at:int,n:int,name:string):bool {
+        if(n!=name.length){return false;}
+        for(let i=0;i<n;i=i+1){
+            if(this.byte(c.data,at+i)!=name[i]){return false;}
+        }
+        return true;
+    }
+    function named(c:Cursor,at:int,name:string):bool {
+        return this.matches(c,at,this.word(c.data,at-8),name);
+    }
+}
+export {Raw,Cursor}

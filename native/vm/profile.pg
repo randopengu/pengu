@@ -1,0 +1,129 @@
+import {Run} from "./state.pg";
+import {Arena,Memory} from "../sys/memory.pg";
+import {Posix} from "../sys/io.pg";
+
+// A single coordinator owns these tables for the entire repeat sequence.
+// No allocation during guest calls: each invocation releases its own arena.
+struct Metric { id:int,line:int,hits:long,selfNs:long,totalNs:long,bytes:long }
+struct Activation { id:int,site:int,path:int,start:long }
+struct Paths {
+    table:int[],parent:int[],method:int[],hits:long[],ns:long[],count:int,dropped:long
+}
+struct Profile {
+    clock:int,buffer:long,stamp:long,used:int,depth:int,peak:int,
+    points:int[][],methods:Metric[],sites:Metric[],stack:Activation[],paths:Paths
+}
+component Pointer {
+    host function address(p:Profile):long;
+    host function profile(p:long):Profile;
+}
+component Profiler {
+    function metric(id:int,line:int):Metric {
+        let v:Metric={id:id,line:line,hits:0,selfNs:0,totalNs:0,bytes:0};return v;
+    }
+    function paths():Paths {
+        let n=16384;
+        let p:Paths={table:arrayFill(n*2,0),parent:arrayFill(n,0),method:arrayFill(n,0),
+            hits:arrayFill(n,0),ns:arrayFill(n,0),count:1,dropped:0};
+        return p;
+    }
+    function open(r:Run,lines:bool):Profile {
+        // CLOCK_MONOTONIC_RAW is clock 4 on Darwin and Linux.
+        let p:Profile={clock:4,buffer:Arena.alloc(16),stamp:0,used:0,
+            depth:0,peak:0,points:r.points,methods:[],sites:[],stack:[],paths:this.paths()};
+        for(i in 0..r.maxDepth+1){
+            let a:Activation={id:0,site:0,path:0,start:0};p.stack.push(a);
+        }
+        for(id in 0..r.p.methods.length){
+            p.methods.push(this.metric(id,r.p.methods[id].line));
+            p.sites.push(this.metric(id,0));
+        }
+        if(lines){
+            for(id in 0..r.p.methods.length){this.map(r,p,id);}
+        }
+        r.profile=Pointer.address(p);
+        return p;
+    }
+    function map(r:Run,p:Profile,id:int):void {
+        let f=r.p.methods[id];
+        let points=arrayFill(f.code.length,0);
+        for(let i=0;i<f.lines.length;i=i+2){
+            let pc=f.lines[i];let line=f.lines[i+1];
+            if(!bridgeU32Lt(pc,f.code.length) || line<=0){continue;}
+            points[pc]=p.sites.length;
+            p.sites.push(this.metric(id,line));
+        }
+        // A jump can land after the first instruction of a statement.
+        let at=id;
+        for(pc in 0..points.length){
+            if(points[pc]!=0){at=points[pc];}
+            else if(f.code[pc].block && at!=id){points[pc]=at;}
+        }
+        r.points.push(points);
+    }
+    function points(address:long,id:int):int[] {
+        let empty:int[]=[];
+        if(address==0){return empty;}
+        let p=Pointer.profile(address);
+        if(p.points.length==0){return empty;}
+        return p.points[id];
+    }
+    function get(r:Run):Profile {return Pointer.profile(r.profile);}
+    function now(p:Profile):long {
+        if(Posix.clock_gettime(p.clock,p.buffer)!=0){throw "profile clock failed";}
+        return Memory.get64(p.buffer)*1000000000+Memory.get64(p.buffer+8);
+    }
+    function path(t:Paths,parent:int,id:int):int {
+        if(parent<0){t.dropped++;return -1;}
+        let mask=t.table.length-1;
+        let slot=(parent*65599+id)&mask;
+        while(t.table[slot]!=0){
+            let n=t.table[slot];
+            if(t.parent[n]==parent && t.method[n]==id){t.hits[n]++;return n;}
+            slot=(slot+1)&mask;
+        }
+        if(t.count==t.parent.length){t.dropped++;return -1;}
+        let n=t.count++;
+        t.table[slot]=n;t.parent[n]=parent;t.method[n]=id;t.hits[n]=1;
+        return n;
+    }
+    // Exactly one active frame receives each interval and arena delta.
+    function flush(r:Run,p:Profile,a:Activation,stamp:long):void {
+        let elapsed=stamp-p.stamp;
+        let bytes=(r.used-p.used)*8;
+        let f=p.methods[a.id];let line=p.sites[a.site];
+        f.selfNs+=elapsed;f.bytes+=bytes;
+        line.selfNs+=elapsed;line.bytes+=bytes;
+        if(a.path>0){p.paths.ns[a.path]+=elapsed;}
+        p.stamp=stamp;p.used=r.used;
+    }
+    function enter(r:Run,id:int):void {
+        let p=this.get(r);let stamp=this.now(p);
+        let parent=0;
+        if(p.depth>0){
+            let caller=p.stack[p.depth-1];
+            this.flush(r,p,caller,stamp);parent=caller.path;
+        }else{p.stamp=stamp;p.used=r.used;}
+        let a=p.stack[p.depth++];
+        if(p.depth>p.peak){p.peak=p.depth;}
+        a.id=id;a.start=stamp;a.site=id;
+        a.path=this.path(p.paths,parent,id);
+        p.methods[id].hits++;
+    }
+    function step(r:Run,id:int,pc:int):void {
+        let index=r.points[id][pc];
+        if(index!=0){this.line(r,index);}
+    }
+    function line(r:Run,index:int):void {
+        let p=this.get(r);let a=p.stack[p.depth-1];
+        this.flush(r,p,a,this.now(p));
+        a.site=index;p.sites[index].hits++;
+    }
+    function leave(r:Run):void {
+        let p=this.get(r);let a=p.stack[--p.depth];
+        let stamp=this.now(p);
+        this.flush(r,p,a,stamp);
+        p.methods[a.id].totalNs+=stamp-a.start;
+    }
+}
+export {Profile,Profiler,Metric,Paths}

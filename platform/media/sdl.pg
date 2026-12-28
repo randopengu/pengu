@@ -1,0 +1,34 @@
+import {Utf} from "../../native/sys/utf8.pg";
+
+// SDL2 public LP64 ABI. Opaque handles and byte addresses are native longs.
+component SDL {
+    host function SDL_SetMainReady():void;
+    host function SDL_InitSubSystem(flags:int):int;
+    host function SDL_QuitSubSystem(flags:int):void;
+    host function SDL_GetError():long;
+    host function SDL_CreateWindow(title:long,x:int,y:int,w:int,h:int,flags:int):long;
+    host function SDL_DestroyWindow(window:long):void;
+    host function SDL_SetWindowMinimumSize(window:long,w:int,h:int):void;
+    host function SDL_SetWindowFullscreen(window:long,flags:int):int;
+    host function SDL_GL_SetAttribute(attr:int,value:int):int;
+    host function SDL_GL_CreateContext(window:long):long;
+    host function SDL_GL_DeleteContext(context:long):void;
+    host function SDL_GL_SetSwapInterval(interval:int):int;
+    host function SDL_GL_SwapWindow(window:long):void;
+    host function SDL_GL_GetDrawableSize(window:long,w:long,h:long):void;
+    host function SDL_SetRelativeMouseMode(enable:int):int;
+    host function SDL_PumpEvents():void;
+    host function SDL_PollEvent(event:long):int;
+    host function SDL_GetPerformanceCounter():long;
+    host function SDL_GetPerformanceFrequency():long;
+    host function SDL_Delay(ms:int):void;
+    host function SDL_OpenAudioDevice(name:long,capture:int,want:long,got:long,changes:int):int;
+    host function SDL_CloseAudioDevice(device:int):void;
+    host function SDL_PauseAudioDevice(device:int,paused:int):void;
+    host function SDL_LockAudioDevice(device:int):void;
+    host function SDL_UnlockAudioDevice(device:int):void;
+
+    function error():string {return Utf.stringOf(this.SDL_GetError());}
+    function check(status:int):void {if(status!=0){throw this.error();}}
+}
+export {SDL}

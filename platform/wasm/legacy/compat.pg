@@ -1,0 +1,44 @@
+import {Binding,Engine} from "../engine.pg";
+import {Memory} from "../../../native/sys/memory.pg";
+
+// Compatibility only for historical c-host binaries. Their generated import
+// list included these *unimplemented* hooks even for unused features. The
+// former macOS reference host ignored these calls or returned zero. Keep
+// that exact, finite list separate from the strict pengu.host.v1 runtime.
+component Address {host function unusedLegacyHook():long;}
+component Compatibility {
+    function group(list:Binding[],signature:string,names:string[]):void {
+        for(name of names){Engine.bind(list,name,signature,Address.unusedLegacyHook(),0);}
+    }
+    function bind(list:Binding[]):void {
+        this.group(list,"()i",["__pengu_promise_create","__pengu_key_read","__pengu_key_wait",
+            "__pengu_gl_init","__pengu_gl_create_buffer","__pengu_gl_create_mesh_program"]);
+        this.group(list,"(i)i",["__pengu_await_promise","__pengu_create_single_array","__pengu_str_length",
+            "__pengu_str_copy","__pengu_str_store","__pengu_int_to_str","__pengu_get_function_table_index",
+            "__pengu_key_down","__pengu_sin_deg","__pengu_cos_deg","expect"]);
+        this.group(list,"(I)i",["__pengu_long_to_str"]);
+        this.group(list,"(ii)i",["__pengu_log_setter","__pengu_str_concat","__pengu_str_char_at",
+            "__pengu_str_split","__pengu_str_join","__pengu_str_equal","__pengu_get_array_ptr"]);
+        this.group(list,"(iii)i",["__pengu_array_concat","__pengu_create_array","__pengu_str_replace",
+            "__pengu_str_replace_all","__pengu_str_substring"]);
+        this.group(list,"(iiiii)i",["__pengu_parallel_map_reduce"]);
+        this.group(list,"()",["TestRunner_run"]);
+        this.group(list,"(i)",["__pengu_sleep","__pengu_gl_enable_depth","__pengu_gl_bind_array_buffer",
+            "__pengu_gl_bind_element_array_buffer","__pengu_gl_use_program","__pengu_gl_enable_vertex_attrib_array",
+            "__pengu_gl_uniform_matrix4fv","Assert_isTrue","Assert_isFalse","Assert_isNotNull",
+            "expect_toBeNull","expect_toBeTruthy","expect_toBeFalsy","expect_toBeTrue","expect_toBeFalse"]);
+        this.group(list,"(ii)",["__pengu_promise_resolve","__pengu_promise_reject","__pengu_canvas_clear",
+            "__pengu_canvas_pixel","__pengu_gl_viewport","__pengu_gl_draw_elements","describe","test","it",
+            "Assert_equal","Assert_notEqual","expect_toBe","TestRunner_describe","TestRunner_test","TestRunner_it"]);
+        this.group(list,"(iii)",["__pengu_canvas_color","__pengu_canvas_circle","__pengu_gl_buffer_data_array",
+            "__pengu_gl_buffer_data_element","__pengu_gl_draw_arrays"]);
+        this.group(list,"(iiii)",["__pengu_canvas_rect","__pengu_canvas_line","__pengu_canvas_text",
+            "__pengu_canvas_draw_text","__pengu_gl_clear","__pengu_gl_vertex_attrib_pointer"]);
+        this.group(list,"(FF)",["expect_toBe_f64"]);
+        this.group(list,"(FFFF)",["__pengu_gl_uniform4f"]);
+    }
+}
+component Export {
+    function unusedLegacyHook(env:long,args:long):void {Memory.put32(args,0);}
+}
+export {Compatibility}

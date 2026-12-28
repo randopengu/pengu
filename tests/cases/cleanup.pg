@@ -1,0 +1,26 @@
+struct Box { n:int }
+component CleanupProbe {
+    state { counter:int=0; }
+    function value():Box {
+        try {return {n:40};}
+        finally {this.counter=this.counter+1;}
+    }
+    function run():int {
+        this.counter=0;
+        let x=this.value();
+        try {
+            try {throw "unwind";}
+            finally {this.counter=this.counter+1;}
+        } catch(e) {return x.n+this.counter;}
+    }
+    function loop():int {
+        let n=0;
+        for(let i=0;i<10;i=i+1){
+            try {
+                if(i==2){break;}
+                continue;
+            } finally {n=n+14;}
+        }
+        return n;
+    }
+}

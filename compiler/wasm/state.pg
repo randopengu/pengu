@@ -1,0 +1,123 @@
+import {Cell} from "../context.pg";
+import {Types} from "../types.pg";
+import {W, Bytes} from "./bytes.pg";
+import {NamesWasm} from "./symbols.pg";
+import {Numbers} from "./numbers.pg";
+
+import {Updates} from "./updates.pg";
+import {ValuesWasm} from "./values.pg";
+import {ModelTable} from "../model.pg";
+import {Parallel} from "./parallel.pg";
+component StateWasm {
+    function slot(w:W,ty:int):void {
+        w.out.push(Bytes.kind(ty));
+        w.out.push(1);
+        Numbers.zero(w,ty);
+        w.out.push(11);
+    }
+    function globals(w:W):void {
+        let at=Bytes.section(w,6);
+        Bytes.u(w,w.global+w.c.stateCount);
+        w.out.push(127);w.out.push(0);
+        Bytes.val(w,(64+w.data.length+7)&-8);w.out.push(11);
+        this.slot(w,1);
+        this.slot(w,1);
+        this.slot(w,1);
+        let i=0;
+        while(i<w.c.cells.length){
+            let cell=w.c.cells[i];
+            if(cell.slot>=0){this.slot(w,cell.ty);}
+            i=i+1;
+        }
+        Bytes.close(w,at);
+    }
+    function initializeCell(w:W,cell:Cell):void {
+        ValuesWasm.initial(w,cell.payload,cell.ty);
+        Bytes.arg(w,36,w.global+cell.slot);
+    }
+    function start(w:W):void {
+        let at=Bytes.begin(w);
+        w.local=0;
+        w.out.push(5);
+        ValuesWasm.temporaries(w);
+        let i=w.c.cells.length-1;
+        while(i>=0){
+            let cell=w.c.cells[i];
+            if(cell.slot>=0){this.initializeCell(w,cell);}
+            i=i-1;
+        }
+        Updates.startup(w);
+        w.out.push(11);
+        Bytes.close(w,at);
+    }
+    function getters(w:W):void {
+        let i=0;
+        while(i<w.c.cells.length){
+            let cell=w.c.cells[i];
+            if(cell.slot>=0){
+                let at=Bytes.begin(w);
+                w.out.push(0);
+                Bytes.arg(w,35,w.global+cell.slot);
+                if(ModelTable.vector(cell.ty)){Bytes.sys(w,11);}
+                w.out.push(11);
+                Bytes.close(w,at);
+            }
+            i=i+1;
+        }
+    }
+    function explicit(w:W):bool {return Parallel.external(w) || w.c.ext.logging!=0;}
+    function exposeException(w:W):bool {return w.c.throwing && (w.c.profile==1 || w.c.profile==11);}
+    function count(w:W):int {
+        let n=4+w.visible;
+        if(this.exposeException(w)){n=n+1;}
+        if(Parallel.external(w)){n=n+w.c.ext.kernels.length;}
+        let i=0;
+        while(i<w.c.cells.length){
+            let cell=w.c.cells[i];
+            if(cell.slot>=0 && cell.unit==0){n=n+1;}
+            i=i+1;
+        }
+        if(this.explicit(w)){n=n+1;}
+        return n;
+    }
+    function entries(w:W):void {
+        let at=Bytes.section(w,7);
+        let i=0;
+        Bytes.u(w,this.count(w));
+        if(this.explicit(w)){Bytes.name(w,"__pengu_start");Bytes.arg(w,0,w.start);}
+        if(Parallel.external(w)){Parallel.exports(w);}
+        Bytes.name(w,"memory");Bytes.arg(w,2,0);
+        Bytes.name(w,"__pengu_array");Bytes.arg(w,0,w.index[w.sys[10]]);
+        Bytes.name(w,"__pengu_view");Bytes.arg(w,0,w.index[w.sys[11]]);
+        Bytes.name(w,"__pengu_fault");Bytes.arg(w,3,2);
+        if(this.exposeException(w)){
+            Bytes.name(w,"__pengu_exception");Bytes.arg(w,3,1);
+        }
+        i=0;
+        while(i<w.c.cells.length){
+            let cell=w.c.cells[i];
+            if(cell.slot>=0 && cell.unit==0){
+                NamesWasm.full(w,cell.owner,cell.name,"get_");
+                Bytes.arg(w,0,w.getters+cell.slot);
+            }
+            i=i+1;
+        }
+        let out=w.wrappers;
+        i=0;
+        while(i<w.c.methods.length){
+            let f=w.c.methods[i];
+            if(Types.visible(w.c,i)==1){
+                NamesWasm.full(w,f.owner,f.name,"");
+                Bytes.arg(w,0,out);
+                out=out+1;
+            }
+            i=i+1;
+        }
+        Bytes.close(w,at);
+        if(this.explicit(w)){return;}
+        at=Bytes.section(w,8);
+        Bytes.u(w,w.start);
+        Bytes.close(w,at);
+    }
+}
+export {StateWasm}

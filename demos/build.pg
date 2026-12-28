@@ -1,0 +1,67 @@
+import {Site} from "./site/build.pg";
+import {LabBuild} from "./lab/build.pg";
+import {Build} from "packages/build";
+import {NativeBuild} from "../tools/build/system.pg";
+import {Process,Fs,Path} from "packages/node";
+import {Frostline} from "./frostline/tools/assemble.pg";
+import {MacBundle} from "./frostline/desktop/bundle.pg";
+import {ChatBuild} from "./qwen-chat/build.pg";
+
+component DemoBuild {
+    function launcher():void {
+        Fs.mkdir("demos/dist",false);
+        NativeBuild.compile("demos/native/main.pg","demos/dist/pengu-play",false,
+            Build.none(),Build.none(),Build.none(),"demos/native");
+    }
+    function profile(args:string[]):void {
+        if(args.length!=2){Build.usage("pengu make profile-frostline EVENT NEW_DIRECTORY");}
+        let dest=Path.absolute(args[1]);
+        if(Fs.file(dest) || Fs.directory(dest)){Build.usage("Choose a new directory for profiles");}
+        Fs.mkdir(Path.parent(dest),false);
+        Frostline.compile();
+        if(!Fs.executable("demos/dist/pengu-play")){this.launcher();}
+        Build.pengu(["node","tools/profile.pg","--root",".","--",args[0],dest],Frostline.root());
+    }
+    function applications(name:string,args:string[]):void {
+        if(args.length>1 || (args.length==1 && args[0]!="--web")){Build.usage("expected --web or no arguments");}
+        let web=args.length==1;
+        Frostline.build(web);
+        if(!web){this.launcher();}
+        if(name=="frostline"){return;}
+        if(!web){ChatBuild.nativeHost();}
+        LabBuild.create("demos/dist/Pengu Lab.html");
+        Build.pengu(["web","demos/web/main.pgx","--out","demos/dist/component.html"]);
+    }
+    function main():void {
+        try{this.run();}catch(message){Build.usage(message);}
+    }
+    function run():void {
+        let args=Process.args();let name=args.shift();
+        if(name=="test-site"){
+            this.staticPages("site",args);Build.task("demos/site/test.pg",Build.none());return;
+        }
+        if(name.startsWith("test-")){Build.task("demos/check.pg",[name].concat(args));return;}
+        if(name=="demos" || name=="frostline"){this.applications(name,args);return;}
+        if(name=="profile-frostline"){this.profile(args);return;}
+        if(name=="mac-app"){MacBundle.create(args);return;}
+        this.staticPages(name,args);
+    }
+    function staticPages(name:string,args:string[]):void {
+        if(name=="site" && args.length<=1){
+            Site.create(args.length==0?"demos/dist/media":args[0]);return;
+        }
+        if(name=="lab" && args.length<=1){
+            LabBuild.create(args.length==0?"demos/dist/Pengu Lab.html":args[0]);return;
+        }
+        this.program(name,args);
+    }
+    function program(name:string,args:string[]):void {
+        if(name=="qwen-wasm"){ChatBuild.modules(args);return;}
+        if(args.length!=0){Build.usage("unexpected arguments: "+args.join(" "));}
+        if(name=="qwen-chat"){ChatBuild.nativeHost();this.launcher();}
+        else if(name=="game-code"){Frostline.compile();}
+        else if(name=="game-host"){Frostline.desktop();this.launcher();}
+        else{Build.usage("unknown build target: "+name);}
+    }
+}
+export {DemoBuild}

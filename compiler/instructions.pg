@@ -1,0 +1,20 @@
+import {C} from "./context.pg";
+
+// Size of a PGW4 instruction, including inline literals.
+component Instructions {
+    function width(op:int):int {
+        if(op==5 || op==6 || (op>=13 && op<=16) || op==28){return 3;}
+        if((op>=20 && op<=23) || op==33 || op==34){return 1;}
+        return 2;
+    }
+    function next(c:C,p:int):int {
+        let op=c.code[p];
+        if(op==10){return p+2+c.code[p+1];}
+        if(op==30){return p+3+c.code[p+2];}
+        if(op<36){return p+this.width(op);}
+        if(op==40 || op==43){return p+2;}
+        if(op==44){return p+4;}
+        return p+3;
+    }
+}
+export {Instructions}

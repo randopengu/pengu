@@ -1,0 +1,16 @@
+component StdioPort {
+    host(504) function read(bytes:int[]):int;
+    host(505) function write(error:bool,text:string):void;
+}
+
+component Stdio {
+    function readInto(bytes:int[]):int {
+        if(bytes.length<1 || bytes.length>65536){throw "Invalid input buffer size";}
+        let n=StdioPort.read(bytes);
+        if(n<0 || n>bytes.length){throw "Invalid input count";}
+        return n;
+    }
+    function print(text:string):void {StdioPort.write(false,text);}
+    function error(text:string):void {StdioPort.write(true,text);}
+}
+export {Stdio}

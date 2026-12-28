@@ -1,0 +1,2 @@
+import {plus, twice} from "./math.pg";
+export {plus, twice}

@@ -1,0 +1,52 @@
+import layout "../src/frame.pgl";
+import {Bytes,Json,Fs,Process,System,IO,Path} from "packages/node";
+import {Inputs} from "../tests/inputs.pg";
+import {Replay,Port} from "../tests/port.pg";
+
+struct Capture {args:string,next:int,number:int,label:string}
+
+component FrameProfile {
+    function read(stream:int,i:int):int {
+        let pos=i*(Frame.words+1)*4;
+        System.require(Bytes.word(stream,pos)==Frame.words,"Unexpected replay record");
+        let words=arrayFill(Frame.words,0);
+        Bytes.readWords(stream,pos+4,words);
+        return Json.words(words);
+    }
+    function capture(event:string):Capture {
+        let all=Inputs.read("tests/mission.trace");
+        let i=Inputs.index(event);
+        System.require(i>0,"Choose a frame after the title");
+        let stream=Replay.play("--vm",Inputs.through(event));
+        let args=Json.array();
+        Json.push(args,this.read(stream,i-1));
+        for(j in 0..3){Json.push(args,Json.integer(all[i*3+j]));}
+        let next=this.read(stream,i);Port.close(stream);
+        return {args:Json.dump(args),next:next,number:i+1,label:event+" · frame "+(i+1)};
+    }
+    function measure(dir:string,c:Capture,tier:string):void {
+        let stem=dir+"/"+tier;
+        let cmd=["profile","src/session.pg","Frostline.frame","--"+tier,"--repeat","32",
+            "--fuel","5000000","--jit-ir-mib","12","--args-stdin","--label",c.label,
+            "--json","-o",stem+".json","--html",stem+".html","--speedscope",stem+".speedscope.json"];
+        let p=Process.run(System.sdk()+"/bin/pengu",cmd,c.args,120000);
+        System.require(p.status==0,p.stderr);
+        let report=Json.parse(p.stdout);
+        let result=Json.parse(Json.str(report,"stdout"));
+        System.require(Json.same(result,c.next),"Profiling changed the recorded frame in "+tier);
+        System.require(Json.str(report,"image_sha256")==Fs.hash("dist/client.pgi"),"Profile and game images differ");
+        IO.print(c.label+" · "+tier+" · all "+Frame.words+" words match the replay");
+    }
+    function main():void {
+        let args=Process.args();
+        System.require(args.length==2,"Expected a replay label and a new output directory");
+        let c=this.capture(args[0]);let dir=args[1];
+        let stage=Fs.temp(Path.parent(dir));
+        this.measure(stage,c,"vm");
+        this.measure(stage,c,"jit");
+        Fs.mkdir(dir,true);
+        for(name of Fs.list(stage)){Fs.rename(stage+"/"+name,dir+"/"+name);}
+        IO.print("Profiles saved to "+dir);
+    }
+}
+export {FrameProfile}

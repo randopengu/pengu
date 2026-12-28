@@ -1,0 +1,22 @@
+// Counter implementation; path is case-distinct from Counter.pgx (macOS volume safety).
+
+component Counter {
+    state {
+        count: int = 0;
+    }
+
+    function bump(): void {
+        this.count = this.count + 1;
+    }
+
+    relation label(): string {
+        "Count: " + this.count
+    }
+
+    render {
+        <div>
+            <p>{this.label}</p>
+            <button on:click={this.bump}>+1</button>
+        </div>
+    }
+}

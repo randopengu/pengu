@@ -1,0 +1,42 @@
+import {IO,Json,Fs,Path,Process,Project,System} from "packages/node";
+import {Wasm} from "packages/test/wasm.pg";
+import {Assert} from "packages/test";
+
+component SimdChecks {
+    function open(entry:string):int {
+        let file=Fs.temp("")+"/math.wasm";
+        Fs.binary(file,Project.compile("demos/qwen-chat","tests/"+entry+".pg",false));
+        let id=Wasm.service();
+        Assert.equal(Json.count(Wasm.load(id,file)),0);
+        Wasm.start(id,System.sdk()+"/platform/web/loader.mjs");
+        return id;
+    }
+    function bytes():void {
+        let id=this.open("vector");
+        for(i in 0..5){Wasm.expect(id,"Dot_test",[i,2],32);}
+        for(args of [[-1,0],[5,0],[1,-1],[0,3],[2147483647,0],[0,2147483647]]){
+            Wasm.rejects(id,"Dot_test",args,"RangeError");
+            Wasm.expect(id,"Dot_test",[0,0],32);
+        }
+        Wasm.expect(id,"Dot_grow",[],32);
+        Wasm.rejects(id,"Dot_short",[],"RangeError");
+        Wasm.close(id);
+        let invalid=Process.run(Process.node(),["tools/portable.mjs","node","demos/qwen-chat/tests/wrong.pg"]);
+        Assert.notEqual(invalid.status,0);Assert.includes(invalid.stderr,"PGB313 invalid host signature");
+        IO.print("Signed dot, alias growth, unaligned reads, bounds, reset and signature passed.");
+    }
+    function packed():void {
+        let id=this.open("packed");
+        for(p in 0..9){for(i in 0..3){Wasm.expect(id,"Dense_test",[p,i],32);}}
+        Wasm.expect(id,"Dense_forward",[],-560);
+        for(args of [[-1,0],[9,0],[3,-2],[1,3],[2147483647,1],[1,2147483647]]){
+            Wasm.rejects(id,"Dense_test",args,"RangeError");
+            Wasm.expect(id,"Dense_test",[8,2],32);
+        }
+        Wasm.rejects(id,"Dense_short",[],"RangeError");
+        Wasm.close(id);
+        IO.print("Packed 64-bit cells passed all starting offsets and rejected short spans.");
+    }
+    function main():void {this.bytes();this.packed();}
+}
+export {SimdChecks}

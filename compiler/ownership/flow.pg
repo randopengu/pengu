@@ -1,0 +1,77 @@
+import {C, Context, Method} from "../context.pg";
+import {Instructions} from "../instructions.pg";
+
+// Compute live-in sets over the emitted control-flow graph. The last use
+// of a borrow, including a use on a back-edge, determines its lifetime.
+struct Graph {
+    offsets:int[], next:int[], alt:int[], live:int[], width:int,
+    queue:int[], queued:bool[], ready:bool[]
+}
+component Flow {
+    function create(c:C,f:Method):Graph {
+        let n=f.size;
+        let width=(c.next+31)/32;
+        let g:Graph={offsets:[],next:[],alt:[],live:arrayFill(n*width,0),width:width,
+            queue:[],queued:arrayFill(n,false),ready:arrayFill(n,false)};
+        let pc=0;
+        let p=f.ops;
+        while(pc<n){
+            let op=c.code[p];
+            g.offsets.push(p);
+            let after=pc+1;
+            if(op==18){after=c.code[p+1];}
+            if(op==21 || op==22){after= -1;}
+            g.next.push(after);
+            g.alt.push(op==19?c.code[p+1]:-1);
+            p=Instructions.next(c,p);
+            pc=pc+1;
+        }
+        return g;
+    }
+    function input(g:Graph,pc:int,j:int):int {
+        if(pc<0){return 0;}
+        return g.live[pc*g.width+j];
+    }
+    function present(g:Graph,pc:int,slot:int):bool {
+        return (this.input(g,pc,slot/32)&(1<<(slot%32)))!=0;
+    }
+    function propagate(c:C,g:Graph,pc:int):bool {
+        let p=g.offsets[pc];
+        let op=c.code[p];
+        let slot=c.code[p+1];
+        let dirty=false;
+        let j=0;
+        while(j<g.width){
+            let mask=this.input(g,g.next[pc],j)|this.input(g,g.alt[pc],j);
+            if(j==slot/32){
+                let bit=1<<(slot%32);
+                if(op==3){mask=mask|bit;}
+                if(op==4){mask=mask&(-1^bit);}
+            }
+            let k=pc*g.width+j;
+            if(g.live[k]!=mask){dirty=true;g.live[k]=mask;}
+            j=j+1;
+        }
+        return dirty;
+    }
+    function liveness(c:C,g:Graph):void {
+        let dirty=true;
+        let steps=0;
+        while(dirty){
+            dirty=false;
+            let pc=g.offsets.length;
+            while(pc>0){
+                pc=pc-1;
+                steps=steps+1;
+                if(steps>32000000){Context.fail(c,1008);}
+                dirty=this.propagate(c,g,pc) || dirty;
+            }
+        }
+    }
+    function schedule(g:Graph,pc:int):void {
+        if(g.queued[pc]){return;}
+        g.queue.push(pc);
+        g.queued[pc]=true;
+    }
+}
+export {Graph, Flow}

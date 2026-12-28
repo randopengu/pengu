@@ -1,0 +1,75 @@
+import {Fixed} from "packages/p3d/math/fixed.pg";
+
+// Four RGBA8 texels per node, depth first. A miss jumps past the whole subtree.
+// xyz are signed world units stored with an offset. Alpha carries material + 1
+// (zero for branches) and the index after this subtree (255 for end).
+component BoxTree {
+    state { boxes:int[]=[]; order:int[]=[]; out:int[]=[]; }
+    function reset():void {this.boxes=[];this.order=[];this.out=[];}
+    function add(x:int,y:int,z:int,r:int,t:int,b:int,m:int):void {
+        if(x< -4096 || y< -4096 || z< -4096 || r>61439 || t>61439 || b>61439){
+            throw "BoxTree coordinate outside [-4096,61439]";
+        }
+        this.validate(x<=r && y<=t && z<=b,m);
+        let a=this.boxes;
+        this.order.push(a.length);
+        a.push(x);a.push(y);a.push(z);a.push(r);a.push(t);a.push(b);a.push(m);
+    }
+    function center(p:int,axis:int):int {return this.boxes[p+axis]+this.boxes[p+axis+3];}
+    function sort(a:int,b:int,axis:int):void {
+        let q=this.order;
+        for(let i=a+1;i<b;i=i+1){
+            let j=i;
+            while(j>a && this.center(q[j],axis)<this.center(q[j-1],axis)){
+                let t=q[j];q[j]=q[j-1];q[j-1]=t;
+                j=j-1;
+            }
+        }
+    }
+    function bounds(a:int,b:int):int[] {
+        let bounds:int[]=[32000,32000,32000,-32000,-32000,-32000];
+        for(let j=a;j<b;j=j+1){
+            let p=this.order[j];
+            for(let k=0;k<3;k=k+1){
+                bounds[k]=Fixed.min(bounds[k],this.boxes[p+k]);
+                bounds[k+3]=Fixed.max(bounds[k+3],this.boxes[p+k+3]);
+            }
+        }
+        return bounds;
+    }
+    function pack(x:int,y:int,z:int,shift:int,data:int):int {
+        let u=((x+4096)>>shift)&255;
+        let v=((y+4096)>>shift)&255;
+        let w=((z+4096)>>shift)&255;
+        return u|(v<<8)|(w<<16)|(data<<24);
+    }
+    function visit(a:int,b:int):void {
+        let r=this.bounds(a,b);
+        let slot=this.out.length;
+        let next=slot/4+2*(b-a)-1;
+        if(b==this.order.length){next=255;}
+        let kind=b-a==1?this.boxes[this.order[a]+6]+1:0;
+        this.out.push(this.pack(r[0],r[1],r[2],0,kind));
+        this.out.push(this.pack(r[0],r[1],r[2],8,next));
+        this.out.push(this.pack(r[3],r[4],r[5],0,0));
+        this.out.push(this.pack(r[3],r[4],r[5],8,0));
+        if(kind!=0){return;}
+        let axis=0;
+        if(r[4]-r[1]>r[3]-r[0]){axis=1;}
+        if(r[5]-r[2]>r[axis+3]-r[axis]){axis=2;}
+        this.sort(a,b,axis);
+        this.visit(a,(a+b)/2);
+        this.visit((a+b)/2,b);
+    }
+    function validate(valid:bool,m:int):void {
+        if(!valid || m<0 || m>254){throw "Invalid bounds or material";}
+        if(this.order.length>=128){throw "BoxTree supports up to 128 leaves";}
+    }
+    function build():int[] {
+        if(this.order.length==0){throw "Empty ray scene";}
+        this.out=[];
+        this.visit(0,this.order.length);
+        return this.out;
+    }
+}
+export {BoxTree}

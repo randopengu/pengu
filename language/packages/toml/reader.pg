@@ -1,0 +1,77 @@
+import {TomlDate} from "./date.pg";
+import {TomlTree,TomlDocument} from "./tree.pg";
+import {TomlLex,TomlCursor} from "./lex.pg";
+import {TomlScalar} from "./scalar.pg";
+
+component TomlReader {
+    private function collection(c:TomlCursor,doc:TomlDocument,depth:int,table:bool):int {
+        let id=TomlTree.add(doc,table?"table":"array","","inline",depth);
+        let end=table?125:93;
+        c.pos++;
+        if(table){TomlLex.spaces(c);}else{TomlLex.skip(c);}
+        if(TomlLex.eat(c,end)){return id;}
+        while(true){
+            if(table){this.assign(c,doc,id);TomlLex.spaces(c);}
+            else{
+                let item=this.value(c,doc,depth+1);
+                doc.nodes[id].children.push(item);TomlLex.skip(c);
+            }
+            if(TomlLex.eat(c,end)){return id;}
+            TomlLex.require(c,44);
+            if(!table){
+                TomlLex.skip(c);
+                if(TomlLex.eat(c,end)){return id;}
+            }
+        }
+        throw "TOML unterminated collection";
+    }
+    private function readToken(c:TomlCursor):string {
+        let start=c.pos;let stops=[32,9,10,35,44,93,125];
+        while(c.pos<c.source.length && !stops.includes(c.source[c.pos])){c.pos++;}
+        if(c.pos-start==10 && c.source[start+4]==45 && TomlLex.peek(c)==32){
+            let time=c.pos+1;
+            if(time+2<c.source.length && c.source[time+2]==58){
+                c.pos=time;
+                while(c.pos<c.source.length && !stops.includes(c.source[c.pos])){c.pos++;}
+            }
+        }
+        return c.source.slice(start,c.pos);
+    }
+    private function scalar(c:TomlCursor,doc:TomlDocument,depth:int):int {
+        let start=c.pos;
+        let text=this.readToken(c);
+        let kind="";
+        try{kind=TomlDate.kind(text);if(kind==""){kind=TomlScalar.kind(text);}}
+        catch(reason){throw "TOML at "+start+": invalid value "+text;}
+        return TomlTree.add(doc,kind,text,"value",depth);
+    }
+    function value(c:TomlCursor,doc:TomlDocument,depth:int):int {
+        TomlLex.spaces(c);
+        let n=TomlLex.peek(c);
+        if(n==34 || n==39){return TomlTree.add(doc,"string",TomlLex.stringValue(c,false),"value",depth);}
+        if(n==91 || n==123){return this.collection(c,doc,depth,n==123);}
+        return this.scalar(c,doc,depth);
+    }
+    private function assign(c:TomlCursor,doc:TomlDocument,base:int):void {
+        let keys=TomlLex.path(c);TomlLex.require(c,61);
+        let parent=TomlTree.parent(doc,base,keys,"dotted");
+        let item=this.value(c,doc,doc.nodes[parent].depth+1);
+        TomlTree.put(doc,parent,keys[keys.length-1],item,false);
+    }
+    function parse(text:string):TomlDocument {
+        let doc:TomlDocument={nodes:[]};
+        let c=TomlLex.cursor(text);
+        let active=TomlTree.add(doc,"table","","root",0);
+        TomlLex.skip(c);
+        while(c.pos<c.source.length){
+            if(TomlLex.eat(c,91)){active=TomlTree.section(c,doc);}
+            else{this.assign(c,doc,active);}
+            TomlLex.spaces(c);
+            let n=TomlLex.peek(c);
+            if(n!=-1 && n!=35 && n!=10){throw TomlLex.error(c,"expected newline");}
+            TomlLex.skip(c);
+        }
+        return doc;
+    }
+}
+export {TomlReader}

@@ -1,0 +1,57 @@
+import {Source,Scan} from "packages/source";
+import {Lex,Token} from "./lex.pg";
+
+struct Module {stage:string,name:string,words:Token[],tail:string,seen:string[],stack:string[]}
+component Modules {
+    function load(s:Source,resolve:(string,string)=>Source):Module {
+        let m:Module={stage:"",name:"",words:[],tail:"",seen:[],stack:[]};
+        this.include(m,s,resolve);
+        let end:Token={file:s,at:s.data.length,gap:m.tail,key:"",kind:5};
+        m.words.push(end);
+        return m;
+    }
+    function header(m:Module,s:Source):void {
+        Lex.need(s,"shader");
+        let stage=Lex.name(s);let name=Lex.name(s);
+        if(m.stack.length==0){
+            if(!["vertex","fragment","library"].includes(stage)){Scan.fail(s,"Unknown shader stage "+stage);}
+            m.stage=stage;m.name=name;
+        }else if(stage!="library"){Scan.fail(s,"Import a shader library");}
+        Lex.need(s,"{");Scan.line(s);
+    }
+    function include(m:Module,s:Source,resolve:(string,string)=>Source):void {
+        if(m.stack.includes(s.name)){Scan.fail(s,"Cyclic shader import");}
+        if(m.seen.includes(s.name)){return;}
+        if(m.stack.length>32 || m.seen.length>=128){Scan.fail(s,"Too many shader imports");}
+        this.header(m,s);
+        m.stack.push(s.name);m.seen.push(s.name);
+        this.body(m,s,resolve);
+        m.stack.pop();
+        Lex.gap(s);Scan.end(s);
+    }
+    function dependency(m:Module,s:Source,resolve:(string,string)=>Source):void {
+        let path=Lex.next(s);
+        if(path.kind!=4){Lex.fail(path,"Expected a quoted shader path");}
+        Lex.need(s,";");
+        let name=StringUtils.substring(path.key,1,path.key.length-1);
+        this.include(m,resolve(s.name,name),resolve);
+    }
+    function body(m:Module,s:Source,resolve:(string,string)=>Source):void {
+        let depth=1;
+        while(true){
+            let t=Lex.next(s);
+            if(t.kind==5){Lex.fail(t,"Unclosed shader block");}
+            if(t.key=="{"){depth++;}
+            if(t.key=="}"){depth--;}
+            if(depth==0){m.tail+=t.gap;return;}
+            if(depth==1 && t.key=="import"){
+                m.tail+=t.gap;
+                this.dependency(m,s,resolve);
+            }else{
+                if(m.tail!=""){t.gap=m.tail+t.gap;m.tail="";}
+                m.words.push(t);
+            }
+        }
+    }
+}
+export {Module,Modules}

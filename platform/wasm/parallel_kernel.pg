@@ -1,0 +1,95 @@
+import {Arena} from "../../native/sys/memory.pg";
+import {Buffer} from "../../native/sys/io.pg";
+import {Read,Cursor} from "../../native/sys/read.pg";
+import {Out} from "../../native/sys/writer.pg";
+import {Image,Wire} from "./binary.pg";
+import {Engine} from "./engine.pg";
+import {Program} from "./session.pg";
+
+// Copy a single verified scalar function from the original bytes. The
+// resulting module exports only mapper and has no memory, globals, imports,
+// calls, start code or tables. WAMR validates both modules independently.
+component Kernel {
+    function target(img:Image,name:string):int {
+        let c=Read.fromBuffer(img.exports);
+        let count=Wire.count(c);
+        for(i in 0..count){
+            let mark=Arena.mark();let found=Wire.name(c)==name;Arena.release(mark);
+            let kind=Wire.take(c);let index=Wire.uint(c);
+            if(found){
+                if(kind!=0 || index<img.importedFunctions){
+                    throw "parallel mapper must be a defined pure WASM function";
+                }
+                return index-img.importedFunctions;
+            }
+        }
+        throw "missing parallel mapper export "+name;
+    }
+    function body(img:Image,name:string):Buffer {
+        let target=this.target(img,name);
+        let c=Read.fromBuffer(img.code);
+        let count=Wire.count(c);
+        for(i in 0..count){
+            let n=Wire.count(c);
+            if(i==target){return Wire.buffer(c.p+c.i,n);}
+            c.i+=n;
+        }
+        throw "missing parallel mapper code body "+name;
+    }
+    function locals(c:Cursor):void {
+        let count=Wire.count(c);let total=0;
+        for(i in 0..count){
+            let n=Wire.uint(c);
+            if(n<0 || n>256-total || Wire.take(c)!=127){throw "parallel mapper requires bounded i32 locals";}
+            total+=n;
+        }
+    }
+    function scalar(op:int):bool {
+        if(op==0 || op==1 || op==5 || op==11 || op==15){return true;}
+        if(op==26 || op==27){return true;}
+        return this.integerOp(op);
+    }
+    function integerOp(op:int):bool {
+        return (op>=69 && op<=79) || (op>=106 && op<=112);
+    }
+    function signedImmediate(c:Cursor):void {
+        for(i in 0..5){if(Wire.take(c)<128){return;}}
+        throw "invalid kernel immediate";
+    }
+    function operand(c:Cursor,op:int):bool {
+        if(op==65){this.signedImmediate(c);return true;}
+        if(op==12 || op==13 || (op>=32 && op<=34)){Wire.uint(c);return true;}
+        if(op==2 || op==4){let block=Wire.take(c);return block==64 || block==127;}
+        return false;
+    }
+    function verify(body:Buffer):void {
+        if(body.n>65536){throw "parallel mapper code exceeds kernel limit";}
+        let c=Read.fromBuffer(body);
+        this.locals(c);
+        while(c.i<c.n){
+            let op=Wire.take(c);
+            if(this.scalar(op) || this.operand(c,op)){continue;}
+            if(op==16 || op==17){
+                throw "parallel mapper must be pure: calls (including nested parallel map/reduce) are not supported";
+            }
+            throw "parallel mapper must be pure: unsupported kernel instruction "+op;
+        }
+    }
+    function extract(img:Image,name:string):Buffer {
+        let body=this.body(img,name);this.verify(body);
+        let wasm=Wire.start();
+        Wire.bytes(wasm,[1,6,1,96,1,127,1,127,3,2,1,0]);
+        Wire.bytes(wasm,[7,10,1,6]);Out.raw(wasm,"mapper");Wire.bytes(wasm,[0,0]);
+        let code=Out.make(65542);Out.byte(code,1);Wire.span(code,body);
+        Wire.section(wasm,10,code);
+        return Wire.view(wasm);
+    }
+    function get(program:Program,index:int):long {
+        if(program.kernels[index]==0){
+            let name=program.meta.mappers[index];
+            program.kernels[index]=Engine.compile(this.extract(program.image,name));
+        }
+        return program.kernels[index];
+    }
+}
+export {Kernel}

@@ -1,0 +1,81 @@
+// Compatibility API for a single coordinator. Mutations complete before
+// invoking callbacks. Workers consume detached int[] snapshots only.
+import {HashMap} from "packages/stdlib/hashmap.pg";
+import {Queue} from "packages/stdlib/queue.pg";
+import {Channel} from "./channel.pg";
+
+component ConcurrentHashMap<K,V> {
+    @instance state { storage:HashMap<K,V>?=null; }
+    constructor(){this.storage=HashMap<K,V>();}
+    private function data():HashMap<K,V>{return this.storage as HashMap<K,V>;}
+    function init():void {this.data().clear();}
+    function put(key:K,value:V,callback:(V?)=>void):void {callback(this.data().put(key,value));}
+    function get(key:K,callback:(V?)=>void):void {callback(this.data().get(key));}
+    function remove(key:K,callback:(bool)=>void):void {callback(this.data().remove(key));}
+    function size(callback:(int)=>void):void {callback(this.data().size());}
+    function clear(callback:()=>void):void {this.data().clear();callback();}
+    function containsKey(key:K,callback:(bool)=>void):void {callback(this.data().containsKey(key));}
+    function keys():K[] {return this.data().keys();}
+    function values():V[] {return this.data().values();}
+}
+
+component CopyOnWriteArrayList<T> {
+    @instance state { items:T[]=[]; }
+    constructor(initialItems:T[]?=null){
+        if(initialItems!=null){this.items=initialItems.slice();}
+    }
+    function add(item:T,callback:()=>void):void {
+        let next=this.items.slice();
+        next.push(item);
+        this.items=next;
+        callback();
+    }
+    function set(index:int,item:T,callback:()=>void):void {
+        let next=this.items.slice();
+        next[index]=item;
+        this.items=next;
+        callback();
+    }
+    function get(index:int,callback:(T?)=>void):void {
+        if(index<0 || index>=this.items.length){callback(null);}
+        else{callback(this.items[index]);}
+    }
+    function remove(index:int,callback:(T?)=>void):void {
+        if(index<0 || index>=this.items.length){callback(null);return;}
+        let next=this.items.slice();
+        let removed=next.remove(index);
+        this.items=next;
+        callback(removed);
+    }
+    function size(callback:(int)=>void):void {callback(this.items.length);}
+    function snapshot():T[] {return this.items.slice();}
+    function toArray(callback:(T[])=>void):void {callback(this.snapshot());}
+}
+
+component BlockingQueue<T> {
+    @instance state { channel:Channel<T>?=null; }
+    constructor(capacity:int=2147483647){
+        if(capacity<1){throw "Queue needs a positive capacity";}
+        this.channel=Channel<T>(capacity);
+    }
+    private function data():Channel<T>{return this.channel as Channel<T>;}
+    function send(value:T,callback:()=>void):void {this.data().send(value,callback);}
+    function receive(callback:(T)=>void):void {this.data().receive(callback);}
+    function receiveOrClosed(callback:(T?)=>void):void {this.data().receiveOrClosed(callback);}
+    function close():void {this.data().close();}
+    function isClosed():bool {return this.data().isClosed();}
+    function getSize(callback:(int)=>void):void {callback(this.data().getQueueSize());}
+    function isEmpty(callback:(bool)=>void):void {callback(this.data().getQueueSize()==0);}
+}
+
+component ConcurrentLinkedQueue<T> {
+    @instance state { storage:Queue<T>?=null; }
+    constructor(){this.storage=Queue<T>();}
+    private function data():Queue<T>{return this.storage as Queue<T>;}
+    function init():void {this.data().clear();}
+    function enqueue(item:T,callback:()=>void):void {this.data().enqueue(item);callback();}
+    function dequeue(callback:(T?)=>void):void {callback(this.data().dequeue());}
+    function isEmpty(callback:(bool)=>void):void {callback(this.data().isEmpty());}
+    function size(callback:(int)=>void):void {callback(this.data().size());}
+}
+export {ConcurrentHashMap,CopyOnWriteArrayList,BlockingQueue,ConcurrentLinkedQueue}

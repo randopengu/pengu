@@ -1,0 +1,26 @@
+// Rounded pixel coordinates for rasterization and mesh subdivision.
+component Pixels {
+    function truncate(value:decimal):int {
+        let hi=bridgeF64Hi(value);
+        let shift=((hi>>20)&2047)-1023;
+        if(shift<0){return 0;}
+        if(shift>30){throw "Pixel coordinate outside signed range";}
+        let head=(hi&1048575)|1048576;
+        let n=0;
+        if(shift<=20){n=head>>(20-shift);}
+        else{n=(head<<(shift-20))|bridgeU32Shr(bridgeF64Lo(value),52-shift);}
+        return value<0?-n:n;
+    }
+    function floor(x:decimal):int {
+        let n=this.truncate(x);
+        return x<n?n-1:n;
+    }
+    function ceil(x:decimal):int {
+        let n=this.truncate(x);
+        return x>n?n+1:n;
+    }
+    function round(x:decimal):int {return this.floor(x+0.5);}
+    function min(a:decimal,b:decimal):decimal {return a<b?a:b;}
+    function max(a:decimal,b:decimal):decimal {return a>b?a:b;}
+}
+export {Pixels}

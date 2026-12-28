@@ -1,0 +1,14 @@
+// Document controls for trusted, precompiled page modules using documentPorts.
+// All targets are element IDs. Text writes never interpret markup.
+component Page {
+    wasm function text(id:string,value:string):void;
+    wasm function read(id:string):string;
+    wasm function input(id:string,value:string):void;
+    wasm function value(id:string):string;
+    wasm function style(id:string,classes:string):void;
+    wasm function disable(id:string,yes:bool):void;
+    wasm function readOnly(id:string,yes:bool):void;
+    wasm function hide(id:string,yes:bool):void;
+    wasm function pressed(id:string,yes:bool):void;
+}
+export {Page}

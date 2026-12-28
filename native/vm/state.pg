@@ -1,0 +1,76 @@
+import {Program} from "../image/model.pg";
+import {Allocator,Arena,Memory} from "../sys/memory.pg";
+import {Heap} from "../sys/heap.pg";
+import {Ports,Port} from "./ports.pg";
+
+// The first eight slots are the native execution ABI. They contain raw
+// addresses of stable storage. Only the runtime constructs a Run.
+struct Run {
+    framePtr:long,dataPtr:long,globalPtr:long,fuel:long,status:int,
+    maxDepth:int,used:int,thrown:long,
+    p:Program,cells:long[],data:long[],vars:long[],faultId:int,faultPc:int,
+    error:string,logs:string[],bytes:int,effects:bool,service:long,request:Port,
+    jobs:long,cache:long,dispatch:long,osr:long,wire:int,owners:long,profile:long,points:int[][],debug:long
+}
+component Pointer {
+    host function address(r:Run):long;
+    host function list(xs:long[]):long;
+}
+component State {
+    function create(p:Program,mib:int):Run {
+        if(mib<1 || mib>1024){throw "invalid arena size";}
+        let cells:long[]=arrayFill(64*512+512,0);
+        let vars:long[]=arrayFill(p.globals.length,0);
+        let data:long[]=arrayFill(0,0);
+        let n=mib*131072;
+        let memory=Allocator.calloc(n,8);
+        if(memory==0){throw "guest memory allocation failed";}
+        let desc=this.descriptor(data);
+        Memory.put64(desc,n);Memory.put64(desc+8,n);Memory.put64(desc+16,memory);
+        let r:Run={framePtr:this.address(cells),dataPtr:memory,globalPtr:this.address(vars),
+            fuel:0,status:0,maxDepth:64,used:0,thrown:0,p:p,cells:cells,data:data,vars:vars,
+            faultId:-1,faultPc:-1,error:"",logs:[],bytes:0,effects:false,service:0,request:Ports.empty(),
+            jobs:0,cache:0,dispatch:0,osr:0,wire:262144,owners:0,profile:0,points:[],debug:0};
+        this.checkABI(r);
+        return r;
+    }
+    function descriptor(data:long[]):long {return Pointer.list(data);}
+    function address(data:long[]):long {return Heap.data(this.descriptor(data));}
+    function checkABI(r:Run):void {
+        let p=Pointer.address(r);
+        if(Memory.get64(p)!=r.framePtr || Memory.get64(p+8)!=r.dataPtr || Memory.get64(p+16)!=r.globalPtr){
+            throw "incompatible native memory layout";
+        }
+    }
+    function destroy(r:Run):void {
+        Allocator.free(r.dataPtr);
+        r.dataPtr=0;
+    }
+    function reset(r:Run,fuel:long):void {
+        r.fuel=fuel;r.status=0;r.thrown=0;r.faultId= -1;r.faultPc= -1;
+        r.error="";r.logs=[];r.owners=0;r.bytes=0;r.wire=262144;
+    }
+    function spend(r:Run,n:long):bool {
+        if(r.fuel<n){r.fuel=0;r.status=1;return false;}
+        r.fuel-=n;return true;
+    }
+    function record(r:Run,id:int,pc:int):void {
+        if(r.faultId<0){r.faultId=id;r.faultPc=pc;}
+    }
+    function catchAt(r:Run,base:int,to:int):int {
+        r.cells[base+256]=r.thrown;
+        r.status=0;r.thrown=0;r.faultId= -1;r.faultPc= -1;
+        return to;
+    }
+    function reason(status:int):string {
+        let errors=["","instruction budget exhausted","division by zero","integer division overflow",
+            "remainder by zero","array index out of bounds","call depth exhausted","function contract failed",
+            "array arena exhausted","invalid execution state","console output budget exceeded","uncaught exception",
+            "union variant mismatch","native task failed","string index is not a UTF-8 character boundary",
+            "string index out of bounds"];
+        if(!bridgeU32Lt(status,errors.length)){return errors[9];}
+        return errors[status];
+    }
+    function fail(r:Run,status:int):long {r.status=status;return 0;}
+}
+export {Run,State}

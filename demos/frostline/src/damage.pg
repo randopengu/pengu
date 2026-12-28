@@ -1,0 +1,69 @@
+import layout "./frame.pgl";
+import {Events} from "./events.pg";
+import {Fixed} from "packages/p3d/math/fixed.pg";
+component Damage {
+    function spark(game:Frame,kind:int,x:int,y:int,z:int):void {
+        let i:int=game.nextSpark%game.sparks.length;
+        game.nextSpark=game.nextSpark+1;
+        game.sparks[i].size=kind;game.sparks[i].x=x;game.sparks[i].y=y;game.sparks[i].z=z;
+        game.sparks[i].age=0;
+        game.sparks[i].seed=(game.ticks*1597)&4095;
+    }
+    function decay(game:Frame):void {
+        let i:int=0;
+        while(i<game.sparks.length){
+            if(game.sparks[i].size!=0){
+                game.sparks[i].age=game.sparks[i].age+1;
+                if(game.sparks[i].age>22){game.sparks[i].size=0;}
+            }
+            i=i+1;
+        }
+        game.player.hurt=Fixed.max(0,game.player.hurt-1);
+        game.gun.hit=Fixed.max(0,game.gun.hit-1);
+        game.messageTicks=Fixed.max(0,game.messageTicks-1);
+        game.camera.muzzle=Fixed.max(0,game.camera.muzzle-1);
+        game.camera.shake=Fixed.max(0,game.camera.shake-1);
+    }
+    function player(game:Frame,power:int):void {
+        if(game.player.hurt>13 || game.player.health<=0){return;}
+        let shield:int=Fixed.min(power*2/3,game.player.armor);
+        game.player.armor=game.player.armor-shield;
+        game.player.health=Fixed.max(0,game.player.health-power+shield);
+        game.player.hurt=21;
+        Events.sound(game,16);
+        if(game.player.health==0){game.mode=4;game.restartDelay=0;Events.sound(game,4096);}
+    }
+    function down(game:Frame,i:int):void {
+        this.spark(game,2,game.robots[i].x,game.robots[i].y,game.robots[i].z);
+        game.kills=game.kills+1;
+        Events.sound(game,8);
+        if(game.robots[i].kind==3){
+            game.objective=3;
+            Events.note(game,6);
+            this.spark(game,3,game.robots[i].x,game.robots[i].y+115,game.robots[i].z);
+            Events.sound(game,1024);
+        }
+        if(game.robots[i].kind==4){
+            game.rivals=game.rivals-1;
+            Events.note(game,13+i-11);
+        }
+        game.robots[i].kind=0;
+    }
+    function alert(game:Frame):void {
+        if(game.objective!=1){return;}
+        game.objective=2;
+        Events.note(game,4);
+        Events.sound(game,1024);
+    }
+    function target(game:Frame,i:int,power:int):void {
+        if(game.robots[i].kind==0){return;}
+        if(i>=8){this.alert(game);}
+        game.robots[i].health=Fixed.max(0,game.robots[i].health-power);
+        game.robots[i].flash=6;
+        game.robots[i].alert=1;
+        game.gun.hit=9;
+        if(game.robots[i].kind==3){game.bossHealth=game.robots[i].health;}
+        if(game.robots[i].health==0){this.down(game,i);}else{Events.sound(game,4);}
+    }
+}
+export {Damage}

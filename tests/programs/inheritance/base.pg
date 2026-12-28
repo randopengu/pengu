@@ -1,0 +1,8 @@
+export function fee(n:int):int {return n+2;}
+abstract component Base {
+    state {offset:int=2;}
+    abstract function cost(n:int):int;
+    function total(n:int):int {return this.cost(n)+this.offset;}
+    protected function extra(n:int):int {return fee(n);}
+}
+export { Base }

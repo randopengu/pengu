@@ -1,0 +1,84 @@
+import {SourceBudget} from "./limits.pg";
+import {Imports} from "./imports.pg";
+import {ModulePath,Dependency} from "./path.pg";
+
+struct SourceTree {
+    text:int[],ends:int[],paths:int[][],links:int[][],
+    names:string[],active:bool[],stack:Dependency[],error:int[],
+    wasm:bool,owned:bool,view:bool,user:int,limit:int
+}
+
+// A fresh compiler instance owns the graph. The host supplies one file at a
+// time, allowing the same compiler to work with a filesystem or an offline map.
+component Projects {
+    function begin(entry:string,target:string,owned:bool,system:bool):SourceTree {
+        if(target!="bytecode" && target!="wasm"){throw "Unknown target";}
+        let g:SourceTree={text:[],ends:[],paths:[],links:[],names:[],active:[],stack:[],error:[],
+            wasm:target=="wasm",owned:owned,view:entry.endsWith(".pgx"),user:0,limit:SourceBudget.units(system)};
+        if(g.wasm){
+            if(g.view && g.owned){throw "PGX ownership profile is unavailable";}
+            g.stack.push(ModulePath.file("pengu:runtime/strings.pg",-1,0));
+            if(g.view){g.stack.push(ModulePath.file("pengu:runtime/dom.pg",-1,0));}
+        }
+        g.stack.push(ModulePath.file(entry,-1,0));return g;
+    }
+    function known(g:SourceTree,d:Dependency):bool {
+        for(i in 0..g.names.length){
+            if(g.names[i]!=d.name){continue;}
+            if(g.active[i]){throw "Cyclic import "+d.name;}
+            if(d.parent>=0){g.links[d.parent].push(i);}
+            return true;
+        }
+        return false;
+    }
+    function next(g:SourceTree):string {
+        while(g.stack.length>0 && g.error.length==0){
+            let d=g.stack[g.stack.length-1];
+            if(d.close>=0){g.active[d.close]=false;g.stack.pop();continue;}
+            if(d.parent== -1 && d.name=="pengu:runtime/strings.pg"){g.user=g.names.length;}
+            if(this.known(g,d)){g.stack.pop();continue;}
+            if(g.names.length>=1024 || d.depth>=64){throw "Module budget exceeded";}
+            return d.name;
+        }
+        return "";
+    }
+    function missing(g:SourceTree):void {
+        let d=g.stack[g.stack.length-1];
+        if(d.alternate==""){throw "Missing module "+d.name;}
+        d.name=d.alternate;d.alternate="";
+    }
+    function units(text:string):int[] {
+        let data=arrayFill(text.length,0);
+        for(i in 0..data.length){data[i]=text[i];}
+        return data;
+    }
+    function queue(g:SourceTree,d:Dependency,requests:int[]):void {
+        let edges:Dependency[]=[];let at=0;
+        while(at<requests.length){
+            let n=requests[at++];
+            if(n<1 || n>requests.length-at){throw "Invalid import";}
+            let name=StringUtils.fromUnits(requests.slice(at,at+n));at+=n;
+            edges.push(ModulePath.target(d.name,name,d.close,d.depth+1));
+        }
+        while(edges.length>0){g.stack.push(edges.pop());}
+    }
+    function supply(g:SourceTree,source:string):void {
+        let d=g.stack[g.stack.length-1];
+        let text=source.replaceAll("\r\n","\n").replaceAll("\r","\n")+"\n";
+        if(text.length>g.limit-g.text.length){throw "Module budget exceeded";}
+        let data=this.units(text);
+        let id=g.names.length;d.close=id;
+        if(d.parent>=0){g.links[d.parent].push(id);}
+        g.names.push(d.name);g.paths.push(this.units(d.name));g.active.push(true);
+        let edges:int[]=[];g.links.push(edges);
+        let start=g.text.length;
+        for(ch of data){g.text.push(ch);}
+        g.ends.push(g.text.length);
+        let requests=Imports.listPaths(data);
+        if(requests.length>0 && requests[0]== -1){
+            requests[2]=id;requests[3]+=start;g.error=requests;return;
+        }
+        this.queue(g,d,requests);
+    }
+}
+export {Projects,SourceTree}

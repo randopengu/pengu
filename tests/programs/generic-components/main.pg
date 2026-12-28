@@ -1,0 +1,14 @@
+import { Box } from "./box.pg";
+component Probe {
+    state { boxes:Box<int>[]=[]; }
+    constructor(){this.boxes=[Box<int>(20),Box<int>(22)];}
+    function run():int {
+        let a:Box<int> = Box<int>(20);
+        let b=Box<long>(22);
+        let c=Box<string>("North");
+        a.put(a.get()+1);
+        return a.identity<int>(a.get())+this.boxes[1].get()-1;
+    }
+    function label():string{let c=Box<string>("North");return c.get();}
+    function wide():long{let b=Box<long>(3000000000);return b.get();}
+}

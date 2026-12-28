@@ -1,0 +1,133 @@
+import {Arena,Memory} from "../../../native/sys/memory.pg";
+import {IO,Posix} from "../../../native/sys/io.pg";
+import {Out,Writer} from "../../../native/sys/writer.pg";
+import {Utf} from "../../../native/sys/utf8.pg";
+import {Pthread} from "../../../native/sys/thread.pg";
+import {CName} from "../file.pg";
+import {Call} from "../call.pg";
+import {Store} from "../store.pg";
+import {Linear} from "../memory.pg";
+import {Text} from "./glue.pg";
+import {NativeView} from "./render_native.pg";
+
+component Platform {
+    host function mkstemps(name:long,suffix:int):int;
+    host function fsync(fd:int):int;
+    host function fork():int;
+    host function execvp(command:long,argv:long):int;
+    host function _exit(status:int):void;
+    host function wasm_runtime_clear_exception(inst:long):void;
+}
+component Sink {
+    function write(path:string,out:Writer):void {
+        let f=Posix.fopen(Utf.cstr(path),Utf.cstr("wb"));
+        if(f==0){throw "cannot write "+path;}
+        try{Out.send(out,Posix.fileno(f));}finally{Posix.fclose(f);}
+    }
+    function browser(path:long):void {
+        let os=Arena.alloc(2048);
+        if(Pthread.uname(os)!=0){throw "cannot determine host platform";}
+        let command=Utf.cstr(Memory.get8(os)==68?"open":"xdg-open");
+        let args=Arena.alloc(24);Memory.put64(args,command);Memory.put64(args+8,path);Memory.put64(args+16,0);
+        // Launch directly with a separate filename argument. Guest HTML
+        // never becomes part of a shell command or a command-line option.
+        let child=Platform.fork();
+        if(child<0){throw "cannot launch browser";}
+        if(child==0){Platform.execvp(command,args);Platform._exit(127);}
+    }
+    function open(html:string):void {
+        let dir=IO.env("TMPDIR");
+        if(!StringUtils.startsWith(dir,"/")){dir="/tmp";}
+        let path=Utf.cstr(dir+"/pengu_render_XXXXXX.html");
+        let fd=Platform.mkstemps(path,5);
+        if(fd<0){throw "cannot create HTML file";}
+        try{
+            IO.print(fd,"<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Pengu</title></head><body>\n");
+            IO.print(fd,html);IO.print(fd,"\n</body></html>\n");
+            if(Platform.fsync(fd)!=0){throw "cannot flush HTML file";}
+        }finally{CName.c_close(fd);}
+        this.browser(path);
+    }
+    function preview(html:string):void {
+        let out=Out.make(67108864);Out.raw(out,html);
+        IO.err("[pengu] __pengu_render_html ("+out.n+" bytes)");
+        let end=0;let count=0;
+        while(end<html.length && count<400){
+            end+=Utf.scalar(html,end)>65535?2:1;count++;
+        }
+        IO.err("[pengu] "+StringUtils.substring(html,0,end));
+    }
+    function render(html:string):void {
+        let path=IO.env("PENGU_NATIVE_UI_JSON");
+        if(path.length>0){
+            try{this.write(path,NativeView.tree(html));IO.err("[pengu] native UI JSON -> "+path);}
+            catch(e){IO.err("[pengu] native UI JSON: "+e);}
+        }
+        if(IO.env("PENGU_RENDER_HTML_NO_OPEN")=="1"){this.preview(html);return;}
+        if(path.length==0 || IO.env("PENGU_RENDER_HTML_ALSO_OPEN")=="1"){
+            try{this.open(html);}catch(e){IO.err("[pengu] render_html open browser: "+e);}
+        }
+    }
+}
+component Html {
+    function decode(p:long,n:int):string {
+        try{return Utf.decode(p,n);}
+        catch(e){return this.lossy(p,n);}
+    }
+    function lossy(p:long,n:int):string {
+        let codes:int[]=[];let i=0;
+        while(i<n){
+            try{
+                let c=Utf.code(p+i,n-i);i+=Utf.length(Memory.get8(p+i));
+                if(c>65535){codes.push(55296+((c-65536)>>10));c=56320+((c-65536)&1023);}
+                codes.push(c);
+            }catch(e){codes.push(65533);i++;}
+        }
+        return StringUtils.fromUnits(codes);
+    }
+    function cstr(s:Store,ptr:int):string {
+        let max=Linear.size(s);
+        if(ptr<0 || ptr>=max){return "";}
+        let p=Linear.range(s,ptr,1);let n=0;
+        while(n<4097 && ptr+n<max && Memory.get8(p+n)!=0){n++;}
+        return this.decode(p,n);
+    }
+    function getter(s:Store,name:string):string {
+        let m=s.machine;let fn=Call.lookup(m,name);
+        if(!Call.typed(m,fn,0,1)){return "";}
+        let v=0;
+        try{v=Call.word(m,fn,name,0,0,1);}
+        catch(e){
+            if(StringUtils.contains(e,"fuel")){throw e;}
+            Platform.wasm_runtime_clear_exception(m.instance);return "";
+        }
+        if(v<=0){return ""+v;}
+        let text=this.cstr(s,v);
+        if(text.length==0 && v<65536){return ""+v;}
+        return text;
+    }
+    function expand(s:Store,html:string):string {
+        let offset=0;let parts:string[]=[];
+        while(offset<html.length){
+            let start=Text.find(html,"{this.",offset);
+            if(start<0){break;}
+            let end=Text.find(html,"}",start+6);
+            if(end<0){break;}
+            parts.push(StringUtils.substring(html,offset,start));
+            let field=StringUtils.substring(html,start+6,end);
+            parts.push(this.getter(s,"get_"+s.meta.componentName+"_"+field));
+            offset=end+1;
+        }
+        parts.push(Text.tail(html,offset));return StringUtils.join(parts,"");
+    }
+    function render(s:Store,ptr:int,n:int):int {
+        if(ptr<=0 || n<=0){return -1;}
+        let max=Linear.size(s);
+        let size=ptr>max?0:max-ptr;
+        if(n<size){size=n;}
+        let html=size==0?"":this.decode(Linear.range(s,ptr,size),size);
+        if(s.meta.componentName.length>0){html=this.expand(s,html);}
+        Sink.render(html);return 0;
+    }
+}
+export {Html}

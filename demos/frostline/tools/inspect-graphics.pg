@@ -1,0 +1,76 @@
+import {IO,Process,Digest} from "packages/node";
+
+// Count static direct calls in Binaryen's text form. No runtime call counts are inferred.
+struct Import {name:string,alias:string,count:int}
+
+component GraphicsReport {
+    function matches(s:string,p:int,pattern:string):bool {
+        if(p+pattern.length>s.length){return false;}
+        for(i in 0..pattern.length){if(s[p+i]!=pattern[i]){return false;}}
+        return true;
+    }
+    function end(s:string,at:int,sep:int):int {
+        let i=at;
+        while(i<s.length && s[i]!=sep){i++;}
+        return i;
+    }
+    function token(s:string,at:int):string {
+        let i=at;
+        while(i<s.length && s[i]>32 && s[i]!=41){i++;}
+        return StringUtils.substring(s,at,i);
+    }
+    function read(s:string,start:int,items:Import[]):void {
+        let to=this.end(s,start,34);
+        let name=StringUtils.substring(s,start,to);
+        if(!StringUtils.startsWith(name,"Media_") && !StringUtils.startsWith(name,"__pengu_gl_")){return;}
+        IO.check(this.matches(s,to+1," (func "),"Missing import alias");
+        for(item of items){IO.check(item.name!=name,"Duplicate import "+name);}
+        let item:Import={name:name,alias:this.token(s,to+8),count:0};
+        items.push(item);
+    }
+    function count(s:string,at:int,items:Import[]):void {
+        let id=this.token(s,at);
+        for(item of items){
+            if(item.alias==id){item.count++;return;}
+        }
+    }
+    function scan(s:string):Import[] {
+        let prefix="(import \"env\" \"";
+        let items:Import[]=[];
+        for(i in 0..s.length){
+            if(s[i]!=40){continue;}
+            if(this.matches(s,i,prefix)){this.read(s,i+prefix.length,items);}
+            if(this.matches(s,i,"(call ")){this.count(s,i+6,items);}
+            if(this.matches(s,i,"(return_call ")){this.count(s,i+13,items);}
+        }
+        IO.check(items.length>0,"Expected graphics operations");
+        return items;
+    }
+    function report(path:string,items:Import[]):void {
+        let total=0;
+        let used=0;
+        for(item of items){
+            total+=item.count;
+            if(item.count>0){used++;}
+            IO.print(item.name+" "+item.count);
+        }
+        IO.print(path+" SHA256 "+Digest.sha256(IO.bytes(path)));
+        IO.print("Declared "+items.length+", used "+used+", direct calls "+total);
+    }
+    function requireCall(items:Import[],name:string):void {
+        for(item of items){if(item.name==name && item.count>0){return;}}
+        throw "Missing call to "+name;
+    }
+    function main():void {
+        let args=Process.args();
+        let path=args.length>0?args[0]:"demos/frostline/dist/client.wasm";
+        let wat=Process.run(Process.node(),["language/node_modules/binaryen/bin/wasm-dis",path]);
+        IO.check(wat.status==0,wat.stderr);
+        let items=this.scan(wat.stdout);
+        if(args.length==0){
+            let calls:string[]=["openWindow","eventPoll","triangles","vertexBuffer","playSamples","present"];
+            for(name of calls){this.requireCall(items,"Media_"+name);}
+        }
+        this.report(path,items);
+    }
+}

@@ -1,0 +1,14 @@
+import {Json,System,Service} from "packages/node";
+
+component Jobs {
+    function open():int {return Service.open(System.sdk()+"/platform/node/jobs.mjs");}
+    function start(pool:int,program:string,argv:string[],file:string):int {
+        let spec=Json.list([program,file].concat(argv));
+        return Json.number(Service.call(pool,"start",spec));
+    }
+    function wait(pool:int,id:int):int {
+        return Json.number(Service.call(pool,"wait",Json.integer(id)));
+    }
+    function close(pool:int):void {Service.close(pool);}
+}
+export {Jobs}

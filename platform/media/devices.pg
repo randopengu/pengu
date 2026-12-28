@@ -1,0 +1,98 @@
+import {Method} from "./bindings.pg";
+import {Resources,Assets} from "./resources.pg";
+import {Display,Window} from "./window.pg";
+import {Graphics} from "./graphics.pg";
+import {Audio} from "./audio.pg";
+import {SDL} from "./sdl.pg";
+import {Replay,Trace} from "./replay.pg";
+import {IO} from "../../native/sys/io.pg";
+
+// Devices are scoped to a single application. Only the application knows
+// how sampled input, audio clips and GPU commands map to its own state.
+struct MediaSession {
+    title:string,assets:Assets,methods:Method[],display:Display,replay:Trace,
+    closed:bool,calls:long
+}
+component Devices {
+    function configure(path:string,tier:string,args:string[],methods:Method[]):MediaSession {
+        let r=Resources.load(path);
+        let session:MediaSession={title:r.title+"  /  "+tier,assets:r,methods:methods,
+            display:Window.empty(r),replay:Replay.parse(args),closed:false,calls:0};
+        return session;
+    }
+    function close(s:MediaSession):void {
+        Window.close(s.display);s.closed=true;
+    }
+    function finish(s:MediaSession):void {
+        Replay.finish(s.replay);
+        this.close(s);
+        IO.err("Pengu media calls "+StringUtils.longToString(s.calls));
+    }
+    function math(m:string,a:int,b:int):int {
+        if(m=="ratio"){
+            if(b==0){throw "zero divisor";}
+            let numerator:decimal=a;let denominator:decimal=b;
+            return bridgeF32ToBits(numerator/denominator);
+        }
+        return bridgeF32ToBits(bridgeF32Mul(bridgeF32Bits(a),bridgeF32Bits(b)));
+    }
+    function sample(t:Trace,m:string,p:int[]):int {
+        Replay.require(t);
+        if(m=="sampleKey"){return t.current.key;}
+        if(m=="sampleX"){return t.current.x;}
+        if(m=="sampleY"){return t.current.y;}
+        if(m=="sampleTagged"){return t.current.tag==""?0:1;}
+        if(m=="report"){Replay.report(t,p);return 0;}
+        throw "invalid replay operation";
+    }
+    function device(s:MediaSession,m:string,p:int[]):int {
+        let d=s.display;
+        if(m=="enableAudio"){return Audio.open(d.sound,p[0],p[1],p[2]);}
+        if(m=="playSamples"){Audio.play(d.sound,s.assets,p[0],p[1]);}
+        else if(m=="silence"){Audio.silence(d.sound);}
+        else if(m=="readSample"){
+            SDL.SDL_PumpEvents();
+            return Replay.step(s.replay);
+        }else if(m=="capture"){Replay.capture(s.replay,p);}
+        else{return Graphics.draw(d.scene,s.assets,m,p);}
+        return 0;
+    }
+    function view(s:MediaSession,m:string,p:int[]):int {
+        let d=s.display;
+        if(d.window==0){throw "window required";}
+        if(m=="screenWidth" || m=="screenHeight"){return Window.screen(d,m=="screenWidth");}
+        if(m=="present"){Window.present(d);}
+        else if(m=="relativeMouse"){SDL.SDL_SetRelativeMouseMode(p[0]==0?0:1);}
+        else if(m=="fullscreen"){Window.fullscreen(d,p[0]!=0);}
+        else if(m=="clockMicros"){return Window.elapsed(d);}
+        else if(m=="sleepMs"){Window.sleep(p[0]);}
+        else{return this.input(s,m,p);}
+        return 0;
+    }
+    function input(s:MediaSession,m:string,p:int[]):int {
+        let d=s.display;
+        if(m=="eventPoll"){return Window.poll(d);}
+        if(m=="eventA"){return d.a;}
+        if(m=="eventB"){return d.b;}
+        return this.device(s,m,p);
+    }
+    function call(s:MediaSession,m:string,p:int[]):int {
+        if(m=="resourceSize"){return s.assets.size;}
+        if(m=="readWord"){return Resources.read(s.assets,p[0]);}
+        if(m=="ratio" || m=="multiply"){return this.math(m,p[0],p[1]);}
+        if(m=="isReplay"){return s.replay.enabled?1:0;}
+        if(StringUtils.startsWith(m,"sample") || m=="report"){return this.sample(s.replay,m,p);}
+        return this.view(s,m,p);
+    }
+    function dispatch(s:MediaSession,id:int,p:int[]):int {
+        if(id<=0 || id>=s.methods.length){throw "unregistered media function";}
+        if(s.closed){throw "closed media session";}
+        s.calls++;
+        let m=s.methods[id].name;
+        if(m=="openWindow"){Window.open(s.display,s.title,p);return 1;}
+        if(m=="closeWindow"){this.finish(s);return 0;}
+        if(m=="fail"){throw "application error "+p[0];}
+        return this.call(s,m,p);
+    }
+}
+export {Devices,MediaSession}

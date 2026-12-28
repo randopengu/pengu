@@ -1,0 +1,22 @@
+import {Json} from "./json.pg";
+
+// Local asynchronous host modules implement default(method, data) and
+// optionally close(). Each service is isolated in its own Node worker.
+component Service {
+    wasm function open(path:string):int;
+    wasm function request(id:int,method:string,data:string,ms:int):string;
+    wasm function finish(id:int):string;
+    function value(reply:int):int {
+        if(Json.get(reply,"error")!=0){throw Json.str(reply,"error");}
+        return Json.get(reply,"value");
+    }
+    function send(id:int,method:string,data:int,timeout:int=60000):int {
+        if(method.length==0){throw "Missing service operation";}
+        return Json.parse(this.request(id,method,Json.dump(data),timeout));
+    }
+    function call(id:int,method:string,data:int,timeout:int=60000):int {
+        return this.value(this.send(id,method,data,timeout));
+    }
+    function close(id:int):void {this.value(Json.parse(this.finish(id)));}
+}
+export {Service}

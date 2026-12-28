@@ -1,0 +1,5 @@
+import {SharedExample} from "./shared.pg";
+
+component ServicesPage {
+    render {<pre>{SharedExample.main()}</pre>}
+}

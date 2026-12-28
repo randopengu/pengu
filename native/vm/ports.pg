@@ -1,0 +1,24 @@
+// A request is borrowed by a trusted, synchronous host callback. x and y
+// point at 64-bit cells. n and m count cells, not bytes. The callback must
+// not retain these pointers or the request after it returns.
+struct Port {
+    context:long,id:int,kind:int,args:long[],x:long,n:int,y:long,m:int,error:string
+}
+component Indirect {
+    host function service(address:long,req:Port):long;
+}
+component Ports {
+    function empty():Port {
+        let req:Port={context:0,id:0,kind:0,args:arrayFill(5,0),x:0,n:0,y:0,m:0,error:""};
+        return req;
+    }
+    function call(callback:long,req:Port):long {
+        if(callback==0){
+            if(req.id==500){req.error="SQLite is disabled. Use --sqlite to allow a trusted program to access databases.";}
+            else{req.error="PGR5002: invalid execution state (unbound host slot "+req.id+")";}
+            return 0;
+        }
+        return Indirect.service(callback,req);
+    }
+}
+export {Ports,Port}

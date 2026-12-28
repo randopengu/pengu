@@ -1,0 +1,19 @@
+component Safe {
+    function increment(x:int):int
+        where input:x<2147483647, output:result>x {
+        return x+1;
+    }
+    function absolute(x:int):int
+        where input:x>=-2147483647, output:result>=0 {
+        if (x<0) { return -x; }
+        return x;
+    }
+    function pick(a:int[], n:int):int
+        where input:n>=0 && n<a.length, output:result==a[n] {
+        return a[n];
+    }
+    function main(n:int):int
+        where input:n>=0, input:n<1000, output:result>=1, output:result<=1000 {
+        return this.increment(n);
+    }
+}

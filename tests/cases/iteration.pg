@@ -1,0 +1,123 @@
+struct Counter { n:int, values:int[] }
+
+component IterationCases {
+    state {
+        events:int=0;
+        counter:Counter={n:4,values:[2,3]};
+    }
+    function visit():Counter {
+        this.events=this.events*10+1;
+        return this.counter;
+    }
+    function indexOf():int {
+        this.events=this.events*10+2;
+        return 0;
+    }
+    function changeOldValue():int {
+        this.events=this.events*10+3;
+        this.counter.values[0]=41;
+        return 5;
+    }
+    function once():int {
+        this.visit().values[this.indexOf()]+=this.changeOldValue();
+        return this.events*100+this.counter.values[0];
+    }
+    function postfix():int {
+        let old=this.visit().n++;
+        let saved=this.counter.values[this.indexOf()]--;
+        return this.events*10000+old*1000+this.counter.n*100+saved*10+this.counter.values[0];
+    }
+    function captured():int {
+        let n=0;
+        let count:()=>int=()=>n++;
+        count();
+        return count()+n;
+    }
+    function classic():int {
+        let n=0;
+        for(let i=0;i<5;i++){if(i==2){continue;}n+=i;}
+        for(let j=6;j>0;j-=2){n+=j;}
+        for(let k=3;k>0;k--){n+=k;}
+        for(let h=0;h<5;h+=2){n+=h;}
+        return n;
+    }
+    function bounds():int {
+        let i=2;
+        let end=5;
+        let sum=0;
+        for(i in i++..end++){
+            end--;
+            if(i==3){continue;}
+            sum+=i;
+        }
+        return i*100+end*10+sum;
+    }
+    function halfOpen():int {
+        let sum=0;
+        for(let x in -3..2){if(x==0){break;}sum-=x;}
+        for(i in 4..4){sum++;}
+        for(i in 7..2){sum++;}
+        for(i in 2147483646..2147483647){sum++;}
+        return sum;
+    }
+    function elements():int {
+        let xs=[1,2,3];
+        let alias=xs;
+        let sum=0;
+        for(let item of xs){
+            if(item==1){xs=[90];alias.push(5);}
+            if(item==2){continue;}
+            item++;
+            sum+=item;
+        }
+        return sum*10+alias[0];
+    }
+    function collectionOnce():int {
+        let s=0;
+        for(const n of this.visit().values){s+=n;}
+        return this.events*10+s;
+    }
+    function perEntry():int {
+        let calls:(()=>int)[]=[];
+        for(let x of [3,4,5]){calls.push(()=>x++);}
+        return calls[0]()*100+calls[1]()*10+calls[2]()+calls[0]();
+    }
+    function cleanup():int {
+        let sum=0;
+        for(i in 0..6){
+            try {
+                if(i==1){continue;}
+                if(i==3){break;}
+                sum+=i;
+            } finally {sum+=10;}
+        }
+        return sum;
+    }
+    function characters():int {
+        let sum=0;
+        for(c of "AB"){sum+=c;}
+        return sum;
+    }
+    function nestedLoops():int {
+        let n=0;
+        for(i in 0..3){
+            for(let x of [1,2,3]){
+                if(x==2){break;}
+                n+=i+x;
+            }
+        }
+        return n;
+    }
+    function oldTokens():int {
+        let of=7;
+        let in=3;
+        let slice=8;
+        return (of--in)+(slice++2);
+    }
+    function strings():string {
+        let a=["pengu"];
+        a[0]+=42;
+        return a[0];
+    }
+}
+export {IterationCases}

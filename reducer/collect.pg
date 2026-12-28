@@ -1,0 +1,14 @@
+import {IO,Json,Process} from "packages/node";
+import {Graph} from "../frontend/units.pg";
+import {Tools} from "../integration/common.pg";
+
+// Compilation failures are themselves a reducer input. Resolve imports in a separate
+// process so even a lexical error in the entry file can be reduced and replayed.
+component Collect {
+    function main():void {
+        let args=Process.args();
+        let g=Graph.load(Tools.compiler(),args[0],args[1]);
+        IO.print(Json.dump(Json.list(g.paths)));
+    }
+}
+export {Collect}

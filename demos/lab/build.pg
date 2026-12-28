@@ -1,0 +1,73 @@
+import {Fs,Path,Json,IO,System,Project} from "packages/node";
+import {Document,Bind} from "packages/pgx";
+import {Scripts} from "../../platform/web/scripts.pg";
+import {Scan} from "packages/source";
+
+component LabBuild {
+    function collect(files:int,folder:string,prefix:string):void {
+        for(name of Fs.list(folder)){
+            let path=folder+"/"+name;
+            if(Fs.directory(path)){this.collect(files,path,prefix+name+"/");}
+            else if(name.endsWith(".pg") || name.endsWith(".pgl")){Json.set(files,prefix+name,Fs.utf8(path));}
+        }
+    }
+    function inputs():int {
+        let runtime=Json.object();let compiler=Json.object();let packages=Json.object();
+        this.collect(runtime,"compiler/runtime","pengu:runtime/");
+        this.collect(compiler,"compiler","");
+        for(name of ["concurrent","math","p3d","stdlib","utils"]){
+            this.collect(packages,"language/packages/"+name,"packages/"+name+"/");
+        }
+        let files=Json.object();
+        Json.put(files,"runtime",runtime);Json.put(files,"compiler",compiler);Json.put(files,"packages",packages);
+        return files;
+    }
+    function sample(list:int,name:string,path:string,hint:string):void {
+        let item=Json.object();
+        Json.set(item,"name",name);Json.set(item,"path",path);Json.set(item,"hint",hint);
+        Json.set(item,"source",Scan.trimRight(Fs.utf8(path)));
+        Json.push(list,item);
+    }
+    function examples():int {
+        let a=Json.array();
+        this.sample(a,"Score","demos/lab/main.pg","Sum the three middle scores. Try changing 18 to 24.");
+        this.sample(a,"Numbers","demos/lab/energy.pg","Slice a float array, add one to each reading and sum the squares.");
+        this.sample(a,"Rays","demos/p3d/bounce.pg","Land on a platform and measure the distance to a wall.");
+        this.sample(a,"Map","demos/workers/pixels.pg","Apply a kernel to pixels. This offline page runs the batch locally.");
+        return a;
+    }
+    function choices(examples:int):string {
+        let path="demos/lab/choice.pgx";let source=Fs.utf8(path);let parts:string[]=[];
+        for(i in 0..Json.count(examples)){
+            let name=Bind.text("name",Json.str(Json.item(examples,i),"name"));
+            parts.push(Document.parse(path,source,[name,Bind.text("id","example"+i)]).html);
+        }
+        return parts.join("");
+    }
+    function bundle(examples:int):string {
+        let data=Json.object();
+        Json.put(data,"files",this.inputs());
+        Json.put(data,"samples",examples);
+        Json.set(data,"image",Fs.base64("bin/pengu-compiler.wasm"));
+        let dir=Fs.temp("");
+        for(name of ["controller","editor"]){
+            let path=dir+"/"+name+".wasm";
+            Fs.binary(path,Project.compile("demos/lab",name+".pg",false));
+            Json.set(data,name,Fs.base64(path));
+        }
+        let modules=[Scripts.compiler(),Scripts.module("web/loader.mjs"),Fs.utf8("demos/lab/worker.js")];
+        Json.set(data,"worker",Scripts.classic(modules));
+        return Json.dump(data);
+    }
+    function create(out:string):void {
+        let file="demos/lab/index.pgx";
+        let code=Scripts.classic([Scripts.module("abi.mjs"),Scripts.module("web/document.mjs"),Fs.utf8("demos/lab/ports.js")]);
+        let icon=Bind.text("icon","data:image/svg+xml;base64,"+Fs.base64("demos/site/pengu.svg"));
+        let examples=this.examples();let choices=Bind.markup("choices",this.choices(examples));
+        let bundle=Bind.json("bundle",this.bundle(examples));
+        let view=Document.parse(file,Fs.utf8(file),[icon,choices,bundle,Bind.script("controller",code)]);
+        System.require(Fs.atomic(out,[view.html]),"Could not write "+out);
+        IO.print("Saved "+out);
+    }
+}
+export {LabBuild}

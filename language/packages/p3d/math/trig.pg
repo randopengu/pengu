@@ -1,0 +1,26 @@
+// Portable decimal math for projections and rotations, in radians.
+// Reduce to [-pi/2,pi/2] before the Taylor recurrence.
+component Trig {
+    function sin(radians:decimal):decimal {
+        let pi=3.141592653589793;
+        let value=radians;
+        if(value>2*pi || value< -2*pi){throw "Reduce angle to one turn";}
+        if(value>pi){value=value-2*pi;}
+        if(value< -pi){value=value+2*pi;}
+        if(value>pi*0.5){value=pi-value;}
+        if(value< -pi*0.5){value= -pi-value;}
+        let term=value;
+        let total=value;
+        for(let k=2;k<=20;k=k+2){
+            term= -term*value*value/(k*(k+1));
+            total=total+term;
+        }
+        return total;
+    }
+    function cos(radians:decimal):decimal {
+        let x=bridgeF64Abs(radians);
+        if(x>6.283185307179586){throw "Reduce angle to one turn";}
+        return this.sin(1.5707963267948966-x);
+    }
+}
+export {Trig}

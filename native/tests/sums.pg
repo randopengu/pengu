@@ -1,0 +1,126 @@
+import {Arena} from "../sys/memory.pg";
+import {Check} from "./check.pg";
+import {Source} from "./source.pg";
+import {Runtime} from "../vm/runtime.pg";
+import {Reload} from "../vm/reload.pg";
+import {ReloadTests} from "./reload.pg";
+
+component SumTests {
+    function original():void {
+        Source.run("component Probe {function run():int {let x:int?=null;if(x==null){return 42;}return 0;}}","42","run");
+        Source.run("component Probe {function run():int {let x:int|string=42;if(x==42){return 42;}return 0;}}","42","run");
+    }
+    function lazy():void {
+        let p=Source.compile("component P {\n      state {calls:int=0;}\n      function rhs():int {this.calls=this.calls+1;"+
+            "return 42;}\n      function run(x:int?):int {let n=x??this.rhs();return n+this.calls;}\n    }");
+        Check.tiers(p,"run","0","[0]");
+        Check.tiers(p,"run","43","[null]");
+        Source.run("component P {function run():string {let n:string?=\"\";return n??\"fallback\";}}","\"\"","run","[]");
+        Source.run("component P {function run():int {let a:int?=null;let b:int?=null;return a??b??42;}}","42","run","[]");
+    }
+    function narrowing():void {
+        Source.run("component P {function run(x:int?):int {if(x==null){return 0;}return x+2;}}","42","run","[40]");
+        Source.run("component P {function run(x:int|string|bool):int {if(x is int && x>0){return x+2;}return 0;}}","42","run","[40]");
+        Source.run("component P {function run(x:string|null):int {return x!=null?x.length:0;}}","2","run","[\"42\"]");
+        Source.run("component P {function run(x:int|string|bool):int {if(!(x is bool)){if(x is int){return x;}}"+
+            "return 0;}}","42","run","[42]");
+        Source.run("component P {function run():int {let x:int?=40;if(x!=null){x=null;if(x==null){return 42;}}"+
+            "return 0;}}","42","run","[]");
+    }
+    function variants():void {
+        let p=Source.compile("component P {\n        function identity(x:int|string):int|string {return x;}\n"+
+            "        function run(x:int|string):bool|null|string|int {"+
+            "let y:int|string|bool|null=this.identity(x);return y;}\n    }");
+        Check.tiers(p,"run","42","[42]");
+        Check.tiers(p,"run","\"42\"","[\"42\"]");
+        Source.run("component P {function run():bool {let a:int|string=\"42\";let b:string|bool=\"42\";return a==b;}}","true","run","[]");
+        Source.run("component P {function run():bool {let a:int?|string=null;let b:int?=0;return a!=b;}}","true","run","[]");
+        Source.run("struct Cargo {value:int?}\n    component Box {@instance state {value:int?=null;}"+
+            " function set(x:int?):void {this.value=x;} function read():int?{return this.value;}}\n"+
+            "    component P {function run():int {let b=Box();let a:(int|string)[]=[40,\"x\"];let c:Cargo={"+
+            "value:a[0] as int};b.set(c.value);return (b.read()??0)+2;}}","42","run","[]");
+        Source.run("component P {function run():int {let arr:int[]?=[42];if(arr!=null){return arr[0];}return 0;}}","42","run","[]");
+    }
+    function generics():void {
+        Source.run("component Box<T> {@instance state {value:T?=null;} function put(x:T):void{this.value=x;}"+
+            "function get():T?{return this.value;}}\n    component P {function id<T>(x:T):T{return x;}\n"+
+            "    function run():int {let box=Box<int|string>();box.put(42);"+
+            "let v=this.id<int|string|null>(box.get());if(v is int){return v;}return 0;}}","42","run","[]");
+        Source.run("component P {function run():int {let x:int?=1;let set:(int?)=>void=(n)=>{x=n;};"+
+            "let read:()=>int?=()=>x;set(null);set(42);return read()??0;}}","42","run","[]");
+        Source.run("component P {state {x:int?=40;} function reset():void {this.x=null;} function run():int {"+
+            "const snapshot=this.x;if(snapshot!=null){let f=()=>snapshot+2;this.reset();return f();}return 0;"+
+            "}}","42","run","[]");
+        Source.run("component P {function run():int {let f:((int)=>int)?=(x:int)=>x+2;if(f!=null){return f(40);}"+
+            "return 0;}}","42","run","[]");
+    }
+    function rejections():void {
+        let cases=["component P {state {x:int?=42;} function reset():void{this.x=null;} function run():int {let x:int|string=false;return 0;}}",
+            "component P {state {x:int?=42;} function reset():void{this.x=null;} function run():int {let x:long|decimal=1;return 0;}}",
+            "component P {state {x:int?=42;} function reset():void{this.x=null;} function run():int {let x:int?=null;return x;}}",
+            "component P {state {x:int?=42;} function reset():void{this.x=null;} function run():int {let x:int|string=42;return x as bool;}}",
+            "component P {state {x:int?=42;} function reset():void{this.x=null;} function run():int {let x:int|string=42;let y:int|bool=x;return 0;}}",
+            "component P {state {x:int?=42;} function reset():void{this.x=null;} function run():int {let x:int?=42;if(x!=null){x=null;return x;}return 0;}}",
+            "component P {state {x:int?=42;} function reset():void{this.x=null;} function run():int {let x:int?=42;if(x!=null){if(true){x=null;}return x;}return 0;}}",
+            "component P {state {x:int?=42;} function reset():void{this.x=null;} function run():int {let x:int?=42;if(x!=null){while(true){x=null;break;}return x;}return 0;}}",
+            "component P {state {x:int?=42;} function reset():void{this.x=null;} function run():int {if(this.x!=null){this.reset();return this.x;}return 0;}}",
+            "component P {state {x:int?=42;} function reset():void{this.x=null;} function run():int {let x:int?=42;let set:()=>void=()=>{x=null;};if(x!=null){set();return x;}return 0;}}",
+            "component P {state {x:int?=42;} function reset():void{this.x=null;} function run():int {let x:int?=42;if(x!=null){try{x=null;}finally{}return x;}return 0;}}"];
+        for(src of cases){Source.reject(src);}
+        let s=Runtime.open(Source.compile("component P {function run(x:int|decimal):int {return x as int;}}"),2,0,0,2);
+        try{Check.invalidCall(s,"run","[42]");}finally{Runtime.close(s);}
+    }
+    function reload():void {
+        let text="component P {\n       state {value:int|string|null=null;}\n       function run():int {"+
+            "return (this.value as int)+2;}\n       function set(x:int|string|null):void {this.value=x;}\n"+
+            "       function fail():int {this.value=\"bad\";return this.value as int;}\n    }";
+        let p=Source.compile(text);
+        for(tier in 0..2){
+            let s=Runtime.open(p,2,tier,0,2);
+            try{
+                Check.value(s,"set","","[40]");Check.value(s,"run","42");
+                Check.text(Check.call(s,"fail").error,"union variant mismatch","checked cast rollback");
+                Check.value(s,"run","42");
+                let next=Reload.replace(s,Source.compile(StringUtils.replace(text,"+2","+3")));
+                try{
+                    Check.value(next,"run","43");
+                    let updated=StringUtils.replace(text,"int|string|null","int|string|bool|null");
+                    ReloadTests.reject(next,Source.compile(updated));
+                    Check.value(next,"run","43");
+                }finally{Runtime.close(next);}
+            }finally{Runtime.close(s);}
+        }
+    }
+    function loops():void {
+        let p=Source.compile("component P{\n        state {saved:int?=null;}\n        function run(n:int,fail:bool):int {\n"+
+            "            let value:int?=null;let i:int=0;\n            while(i<n){value=(value??0)+i;i=i+1;}\n"+
+            "            this.saved=value;\n            if(fail){let bad:int?=null;return bad as int;}\n"+
+            "            return value??42;\n        }\n        function snapshot():int?{return this.saved;}\n"+
+            "    }");
+        Check.boundaries(p,"run","[5,false]",260,true,"snapshot");
+        Check.boundaries(p,"run","[5,true]",260,true,"snapshot");
+    }
+    function nominal():void {
+        Source.run("struct A{value:int} struct B{value:int}\n    component P {function run():int {let item:A={"+
+            "value:42};let u:B|A=item;if(u is B){return 0;}if(u is A){return u.value;}return 0;}}","42","run","[]");
+        Source.run("component G<T> {@instance state {x:int=42;} function value():int{return this.x;}}\n"+
+            "    component P {function consume(g:G<string|int?>):int{return g.value();}\n"+
+            "    function run():int{let g=G<int|null|string>();return this.consume(g);}}","42","run","[]");
+        Source.reject("struct A{value:int} struct B{value:int} component P{function run():int{let x:A|B={value:42};"+
+            "return 0;}}");
+        Source.run("component P{function run():int{return 1<16>>3?42:0;}}","42","run","[]");
+    }
+    function run():void {
+        let mark=Arena.mark();
+        this.original();Arena.release(mark);
+        this.lazy();Arena.release(mark);
+        this.narrowing();Arena.release(mark);
+        this.variants();Arena.release(mark);
+        this.generics();Arena.release(mark);
+        this.rejections();Arena.release(mark);
+        this.reload();Arena.release(mark);
+        this.loops();Arena.release(mark);
+        this.nominal();Arena.release(mark);
+    }
+}
+export {SumTests}

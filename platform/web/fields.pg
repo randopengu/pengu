@@ -1,0 +1,35 @@
+import {Reflection,Shape} from "packages/layout";
+import {Fs,IO} from "packages/node";
+import {Page} from "./page.pg";
+
+// Describe scalars from the portable record. Skip arrays such as vertex commands.
+component FrameFields {
+    function fields(out:int[],types:Shape[],kind:int,base:int,prefix:string,depth:int):void {
+        if(depth>8){return;}
+        for(col of types[kind].fields){
+            if(col.count!=0){continue;}
+            let key=prefix+IO.decode(col.name);
+            let pos=base+col.pos;
+            if(col.kind<0){
+                Page.text(out,",[");
+                Page.quoted(out,key);
+                Page.text(out,","+pos+"]");
+            }else{this.fields(out,types,col.kind,pos,key+".",depth+1);}
+        }
+    }
+    function emit(out:int[],file:string):void {
+        Page.text(out,"const PENGU_FRAME=[");
+        if(Fs.file(file)){
+            let types=Reflection.read(IO.readWords(file));
+            for(let i=0;i<types.length;i++){
+                if(Reflection.same(types[i].name,"Frame")){
+                    Page.text(out,""+types[i].size);
+                    this.fields(out,types,i,0,"",0);
+                    break;
+                }
+            }
+        }
+        Page.text(out,"];\n");
+    }
+}
+export {FrameFields}

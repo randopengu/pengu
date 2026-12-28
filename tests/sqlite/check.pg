@@ -1,0 +1,99 @@
+import {SQLite,Database,Statement} from "packages/db/sqlite";
+import {Expect} from "./assert.pg";
+
+component Checks {
+    function numbers(db:Database):void {
+        let s=SQLite.prepare(db,"SELECT ?, ?, ?, ?, ?, ?, ?");
+        let high=bridgeI64Bits(2147483647,-1);
+        let low=bridgeI64Bits(-2147483647-1,0);
+        SQLite.bindLong(s,1,high);
+        SQLite.bindLong(s,2,low);
+        SQLite.bindInt(s,3,-97125);
+        SQLite.bindReal(s,4,-3.141592653589793);
+        SQLite.bindNull(s,5);
+        SQLite.bindBlob(s,6,[]);
+        SQLite.bind(s,7,"");
+        Expect.ok(SQLite.step(s) && SQLite.columns(s)==7,"Expected seven columns");
+        Expect.ok(SQLite.columnLong(s,0)==high && SQLite.columnLong(s,1)==low,"Int64 extrema");
+        Expect.fails(()=>{SQLite.columnInt(s,0);},"No integer truncation");
+        Expect.ok(SQLite.columnInt(s,2)== -97125,"Sign extension");
+        Expect.ok(SQLite.columnReal(s,3)== -3.141592653589793,"Binary64");
+        Expect.ok(SQLite.isNull(s,4) && SQLite.columnType(s,4)=="null","Null");
+        Expect.ok(SQLite.columnType(s,5)=="blob" && SQLite.columnBlob(s,5).length==0,"Empty blob");
+        Expect.ok(SQLite.columnType(s,6)=="text" && SQLite.columnText(s,6)=="","Empty text");
+        Expect.fails(()=>{SQLite.columnText(s,4);},"Do not coerce NULL to text");
+        Expect.fails(()=>{SQLite.columnLong(s,7);},"Column bounds");
+        Expect.fails(()=>{SQLite.bindNull(s,2);},"No binding while on a row");
+        Expect.ok(!SQLite.step(s),"One row only");
+        Expect.fails(()=>{SQLite.step(s);},"DONE does not auto-repeat");
+        SQLite.reset(s);
+        Expect.ok(SQLite.step(s) && SQLite.columnLong(s,0)==high,"Retain bindings after reset");
+        SQLite.reset(s);
+        SQLite.clearBindings(s);
+        Expect.ok(SQLite.step(s) && SQLite.isNull(s,0),"Clear bindings");
+        SQLite.finalize(s);
+        Expect.fails(()=>{SQLite.step(s);},"Stale statement");
+    }
+    function errors(db:Database):void {
+        Expect.fails(()=>{SQLite.prepare(db,"SELECT * FROM missing");},"Unknown table");
+        Expect.fails(()=>{SQLite.prepare(db,"SELECT 1; SELECT 2");},"Trailing SQL");
+        Expect.fails(()=>{SQLite.prepare(db,"   ");},"Empty SQL");
+        let s=SQLite.prepare(db,"SELECT ? AS a, ? AS a;");
+        Expect.ok(SQLite.columnName(s,0)=="a","Name before step");
+        Expect.fails(()=>{SQLite.columnInt(s,0);},"No current row");
+        Expect.fails(()=>{SQLite.bindInt(s,0,8);},"Parameter zero");
+        Expect.fails(()=>{SQLite.bindBlob(s,1,[255,256]);},"Bad blob");
+        Expect.fails(()=>{SQLite.close(db);},"Active statement");
+        SQLite.bindInt(s,1,41);
+        SQLite.bindInt(s,2,42);
+        Expect.ok(SQLite.step(s) && SQLite.columnInt(s,1)==42,"Duplicate aliases");
+        SQLite.finalize(s);
+    }
+    function rollback(db:Database):void {
+        SQLite.exec(db,"CREATE TABLE names(x TEXT UNIQUE)");
+        Expect.fails(()=>{
+            SQLite.transaction(db,()=>{
+                SQLite.exec(db,"INSERT INTO names VALUES ('a')");
+                SQLite.exec(db,"INSERT INTO names VALUES ('a')");
+            });
+        },"Unique constraint");
+        Expect.fails(()=>{
+            SQLite.transaction(db,()=>{
+                SQLite.exec(db,"INSERT INTO names VALUES ('b')");
+                throw "cancel";
+            });
+        },"Exception in transaction");
+        SQLite.begin(db);
+        SQLite.exec(db,"INSERT INTO names VALUES ('c')");
+        SQLite.rollback(db);
+        SQLite.begin(db);
+        SQLite.exec(db,"INSERT INTO names VALUES ('d')");
+        SQLite.commit(db);
+        let q=SQLite.prepare(db,"SELECT x FROM names ORDER BY x");
+        Expect.ok(SQLite.step(q) && SQLite.columnText(q,0)=="d" && !SQLite.step(q),"Rollback and commit");
+        SQLite.finalize(q);
+    }
+    function large(db:Database):void {
+        let s=SQLite.prepare(db,"SELECT ?1, length(?1)");
+        let value=StringUtils.fromUnits(arrayFill(32767,65))+"🐧Ж";
+        SQLite.bind(s,1,value);
+        Expect.ok(SQLite.step(s),"Large text row missing");
+        Expect.ok(SQLite.columnText(s,0)==value && SQLite.columnInt(s,1)==32769,"Large Unicode value");
+        SQLite.finalize(s);
+    }
+    function main():int {
+        let db=SQLite.open(":memory:");
+        this.numbers(db);
+        this.large(db);
+        this.errors(db);
+        this.rollback(db);
+        SQLite.close(db);
+        Expect.fails(()=>{SQLite.close(db);},"Stale database");
+        let a:int[]=[65,55357,56359];
+        a.push(1046);
+        let copied=StringUtils.fromUnits(a);
+        a[0]=90;
+        Expect.ok(copied=="A🐧Ж","UTF-16 copy");
+        return 42;
+    }
+}

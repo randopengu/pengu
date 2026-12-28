@@ -1,0 +1,75 @@
+import {Json} from "./json.pg";
+
+struct Result {status:int,stdout:string,stderr:string}
+
+component Process {
+    wasm function node():string;
+    wasm function args():string[];
+    // File paths are relative to the caller. Empty names inherit standard descriptors.
+    wasm function launch(program:string,args:string[],cwd:string,env:string[],input:string,output:string,errors:string,timeout:int):int;
+    wasm function capture(command:string,argv:string[],input:string,timeoutMs:int):int;
+    wasm function captureFile(command:string,argv:string[],path:string,timeoutMs:int):int;
+    wasm function captureAt(command:string,argv:string[],dir:string,clean:bool,input:string,timeoutMs:int):int;
+    wasm function captureLines(command:string,argv:string[],lines:string[],timeoutMs:int):int;
+    wasm function captureBytes(command:string,argv:string[],input:int[],timeoutMs:int):int;
+    wasm function status(id:int):int;
+    wasm function stdout(id:int):string;
+    wasm function stderr(id:int):string;
+    wasm function close(id:int):void;
+    function run(command:string,argv:string[],input:string="",timeoutMs:int=30000):Result {
+        return this.result(this.capture(command,argv,input,timeoutMs));
+    }
+    function fromFile(command:string,argv:string[],path:string,timeoutMs:int=30000):Result {
+        return this.result(this.captureFile(command,argv,path,timeoutMs));
+    }
+    function at(command:string,argv:string[],dir:string,clean:bool=false,input:string="",timeoutMs:int=30000):Result {
+        return this.result(this.captureAt(command,argv,dir,clean,input,timeoutMs));
+    }
+    function lines(command:string,argv:string[],data:string[],timeoutMs:int=30000):Result {
+        return this.result(this.captureLines(command,argv,data,timeoutMs));
+    }
+    function result(id:int):Result {
+        let result:Result={status:this.status(id),stdout:this.stdout(id),stderr:this.stderr(id)};
+        this.close(id);
+        return result;
+    }
+}
+
+// Process output can stay on the host. Pass the capture handle and a byte offset.
+component Bytes {
+    wasm function size(id:int):int;
+    wasm function word(id:int,offset:int):int;
+    wasm function read(id:int,offset:int,count:int):int[];
+    wasm function readWords(id:int,offset:int,dst:int[]):void;
+    wasm function same(a:int,b:int):bool;
+}
+
+component Digest {
+    wasm function begin():int;
+    wasm function update(hash:int,id:int,offset:int,count:int):void;
+    wasm function bytes(hash:int,data:int[]):void;
+    wasm function end(hash:int):string;
+    function sha256(data:int[]):string {
+        let id=this.begin();
+        this.bytes(id,data);
+        return this.end(id);
+    }
+}
+
+component JsonData {
+    function field(data:string,path:string):int {
+        let value=Json.parse(data);
+        for(key of path.split(".")){
+            value=Json.get(value,key);
+            if(value==0){return 0;}
+        }
+        return value;
+    }
+    function integer(data:string,path:string):int {return Json.number(this.field(data,path));}
+    function text(data:string,path:string):string {return Json.text(this.field(data,path));}
+    function strings(data:string,path:string):string[] {return Json.strings(this.field(data,path));}
+    function has(data:string,path:string):bool {return this.field(data,path)!=0;}
+    function array(text:string):int[] {return Json.ints(Json.parse(text));}
+    function equal(a:string,b:string):bool {return Json.same(Json.parse(a),Json.parse(b));}
+}
+export {Process,Result,Bytes,Digest,JsonData}

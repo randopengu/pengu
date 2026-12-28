@@ -1,0 +1,63 @@
+import {C, Context} from "./context.pg";
+import {Expr} from "./expr.pg";
+import {Types} from "./types.pg";
+import {Locals} from "./locals.pg";
+import {Write} from "./write.pg";
+import {Boxing} from "./boxing.pg";
+import {Tasks} from "./tasks.pg";
+import {Mutations} from "./mutations.pg";
+import {Propagate} from "./propagate.pg";
+component Simple {
+    function local(c:C):void {
+        let writable=Context.take(c)==202;
+        let mode=Context.mode(c);
+        let key=Context.peek(c)==219?Context.take(c):Context.name(c);
+        let ty=0;
+        if(Context.eat(c,58)){ty=Types.read(c,false);}
+        Context.need(c,61);
+        let actual=0;
+        if(Context.eat(c,237)){actual=Propagate.read(c,ty);}
+        else{actual=Expr.read(c,ty);}
+        if(actual>=60000){Tasks.bind(c,key,actual);return;}
+        this.bind(c,key,actual,writable,mode);
+    }
+    function bind(c:C,key:int,actual:int,writable:bool,mode:int):void {
+        let localType=Boxing.wrap(c,key,actual,writable && mode==0);
+        let slot=Locals.bind(c,key,localType,writable && mode==0);
+        c.modes[slot]=mode;
+        Write.one(c,4,slot);
+    }
+    function assign(c:C,ty:int):void {
+        let k=Context.take(c);
+        let t=Mutations.target(c,k!=61);
+        if(k==61){Expr.read(c,ty);Mutations.store(c,t);return;}
+        let rhs=Expr.read(c,ty==8?8:0);
+        Mutations.update(c,t,k/256,ty,rhs);
+    }
+    function effect(tag:int):bool {return tag==17 || tag==28 || tag==41 || tag==6;}
+    function eval(c:C):void {
+        if(Context.peek(c)==202 || Context.peek(c)==203){this.local(c);return;}
+        // Discard results of standalone postfix updates, including a for step.
+        let ty=Expr.parsed(c,-1);
+        if(c.last==-2){return;}
+        if(c.last==-3){Write.op(c,20);return;}
+        if(c.last<0){Context.fail(c,171);}
+        if(Mutations.assignment(Context.peek(c))){this.assign(c,ty);return;}
+        let tag=c.code[c.last];
+        if(!this.effect(tag)){Context.fail(c,173);}
+        if(ty!=3){Write.op(c,20);}
+    }
+    function give(c:C):void {
+        let f=c.methods[c.current];
+        if(f.res!=3){Expr.read(c,f.res);}
+        Context.need(c,59);
+    }
+    function raise(c:C):void {
+        c.throwing=true;
+        Expr.read(c,4);
+        Context.need(c,59);
+        Write.one(c,29,c.catcher);
+        if(c.catcher!=-1){c.catcher=c.used-1;}
+    }
+}
+export {Simple}

@@ -1,0 +1,63 @@
+import layout "./frame.pgl";
+import {Events} from "./events.pg";
+import {Slabs} from "./slabs.pg";
+import {Fixed} from "packages/p3d/math/fixed.pg";
+
+// Relay 09. The approach opens after the Warden. Ground, transfer bridge
+// and extraction are connected by jumps, including recovery from either side.
+component Relay {
+    function approach(game:Frame):void {
+        game.relayOffset=game.solidEnd;
+        Slabs.add(game,-385,0,5580,385,475,5645,10);
+        Slabs.add(game,-385,-120,5740,385,0,6300,1);
+        Slabs.add(game,-510,0,5740,-385,680,6300,2);
+        Slabs.add(game,385,0,5740,510,680,6300,2);
+        Slabs.add(game,-385,475,5740,385,680,6300,3);
+    }
+    function load(game:Frame):void {
+        this.approach(game);
+        Slabs.add(game,-2150,-150,6300,2150,0,10540,1);
+        Slabs.add(game,-2150,0,6160,-385,1370,6300,2);
+        Slabs.add(game,385,0,6160,2150,1370,6300,2);
+        Slabs.add(game,-2150,0,6300,-2016,1510,10540,2);
+        Slabs.add(game,2016,0,6300,2150,1510,10540,2);
+        Slabs.add(game,-2016,0,10400,2016,1650,10540,2);
+        Slabs.add(game,-2016,330,7570,2016,400,8580,9);
+        Slabs.add(game,-992,0,9340,992,810,10400,9);
+        this.flanks(game);
+    }
+    function flanks(game:Frame):void {
+        for(let s= -1;s<=1;s=s+2){
+            let x=1050*s;
+            Slabs.add(game,x-90,0,7645,x+90,330,7860,5);
+            Slabs.add(game,x-90,0,8320,x+90,330,8535,5);
+            Slabs.add(game,x-132,400,7830,x+132,624,8060,4);
+            Slabs.add(game,x-120,0,6400,x+120,222,6640,4);
+            let j=694*s;
+            Slabs.add(game,j-97,0,7100,j+97,507,7320,5);
+            Slabs.add(game,j-107,810,9770,j+107,985,9980,4);
+            let k=1640*s;
+            Slabs.add(game,k-141,0,9940,k+141,515,10200,4);
+        }
+    }
+    function progress(game:Frame):void {
+        if(game.objective<3){return;}
+        if(game.relayLift<480){game.relayLift=Slabs.lift(game,game.relayOffset,game.relayLift);}
+        if(game.player.z>6100 && game.objective==3){
+            game.objective=4;
+            Events.note(game,11);
+        }
+        if(game.rivals==0 && game.objective==4){
+            game.objective=5;
+            Events.note(game,12);
+            Events.sound(game,1024);
+        }
+        this.extract(game);
+    }
+    function extract(game:Frame):void {
+        if(game.objective==5 && game.player.z>=10020 && game.player.y>=810 && Fixed.abs(game.player.x)<300){
+            game.mode=5;game.restartDelay=0;Events.sound(game,8192);
+        }
+    }
+}
+export {Relay}

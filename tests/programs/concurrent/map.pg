@@ -1,0 +1,10 @@
+component Probe {
+    @worker pool[4]
+    function square(x:int):int{return x*x;}
+    function run():int{
+        let a:int[]=[3,1,4,2,6,5];
+        let b:int[]=a.map(square);
+        return b[0]*1000+b[1]*100+b[2]+b[5];
+    }
+    function sum():int{return parallelMapReduce(square,[1,2,3,4],12,4);}
+}

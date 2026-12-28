@@ -1,0 +1,121 @@
+// Canonical, typed execution model. Instruction tags and type numbers retain
+// their PGW4 values. The verifier owns stack heights and operand counts.
+struct FieldList { name:string, names:string[], types:int[], opaque:bool }
+struct Initial { kind:int, ty:int, bits:long, text:string, fields:string[], items:Initial[] }
+struct Global { name:string, ty:int, value:Initial }
+struct Op {
+    tag:int, x:int, y:int, z:int, bits:long, text:string,
+    sp:int, arity:int, block:bool
+}
+struct Func {
+    name:string, alias:string, visibility:int, result:int, params:int, line:int,
+    pre:int, post:int, names:string[], code:Op[], locals:int[], defaults:Initial[],
+    owner:int, factory:bool, derived:bool, tasks:bool,
+    slots:int[], modes:int[], bindings:string[], lines:int[],
+    edges:int[], kernel:bool, bound:int
+}
+struct Signature { types:int[], result:int }
+struct Closure { ty:int, target:int, captures:int[] }
+struct Effect { slot:int, target:int }
+struct Program {
+    version:int, strict:bool, records:FieldList[], globals:Global[], methods:Func[],
+    enums:FieldList[], sums:int[][], signatures:Signature[], closures:Closure[],
+    lifecycle:int[], effects:Effect[], entries:string[], publicIds:int[]
+}
+component Model {
+    function program():Program {
+        let p:Program={version:4,strict:false,records:[],globals:[],methods:[],enums:[],
+            sums:[],signatures:[],closures:[],lifecycle:[],effects:[],entries:[],publicIds:[]};
+        return p;
+    }
+    function fields(name:string):FieldList {
+        let v:FieldList={name:name,names:[],types:[],opaque:false};return v;
+    }
+    function method(name:string):Func {
+        let f:Func={name:name,alias:"",visibility:0,result:3,params:0,line:0,
+            pre:0,post:0,names:[],code:[],locals:[],defaults:[],owner:0,
+            factory:false,derived:false,tasks:false,slots:[],modes:[],bindings:[],
+            lines:[],edges:[],kernel:false,bound:0};
+        return f;
+    }
+    function op(tag:int):Op {
+        let q:Op={tag:tag,x:0,y:0,z:0,bits:0,text:"",sp:-1,arity:0,block:false};return q;
+    }
+    function initial(kind:int):Initial {
+        let v:Initial={kind:kind,ty:0,bits:0,text:"",fields:[],items:[]};return v;
+    }
+    function alias(name:string):string {
+        let at= -1;
+        for(i in 1..name.length){if(name[i-1]==58 && name[i]==58){at=i+1;}}
+        if(at<0 || at>=name.length){throw "invalid PGW1 function name";}
+        return StringUtils.substring(name,at,name.length);
+    }
+    function exists(list:string[],key:string):bool {
+        for(s of list){if(s==key){return true;}}
+        return false;
+    }
+    function expose(p:Program,id:int,name:string):void {
+        if(!bridgeU32Lt(id,p.methods.length)){throw "invalid image entry";}
+        let f=p.methods[id];
+        if(f.visibility==0 || f.alias!=name || this.exists(p.entries,name)){
+            throw "invalid or duplicate public image name";
+        }
+        p.entries.push(name);p.publicIds.push(id);
+    }
+    function resolve(p:Program,name:string):int {
+        let suffix="."+name;let matches=0;let id= -1;
+        for(i in 0..p.entries.length){
+            let s=p.entries[i];
+            if(s==name){return p.publicIds[i];}
+            if(StringUtils.endsWith(s,suffix)){matches++;id=p.publicIds[i];}
+        }
+        if(matches>1){throw "ambiguous public function "+name;}
+        if(id<0){throw "unknown public function "+name;}
+        return id;
+    }
+}
+component Ty {
+    function rank(t:int):int {return t%10000/1000;}
+    function base(t:int):int {return t-this.rank(t)*1000;}
+    function vector(t:int):bool {return this.rank(t)>0;}
+    // Compact images use page zero. Version-one JSON retains all 4096
+    // nominal IDs per family, with each page preserving the PGW rank field.
+    function nominal(family:int,id:int):int {
+        let width=family==100?900:1000;
+        return family+id%width+50000*(id/width);
+    }
+    function ordinal(t:int):int {
+        let page=t/50000;
+        if(this.record(t)){return page*900+t%1000-100;}
+        return page*1000+t%1000;
+    }
+    function record(t:int):bool {return bridgeU32Lt((t%50000)-100,900);}
+    function enumeration(t:int):bool {return bridgeU32Lt((t%50000)-20000,1000);}
+    function sum(t:int):bool {return bridgeU32Lt((t%50000)-30000,1000);}
+    function callable(t:int):bool {return bridgeU32Lt((t%50000)-40000,1000);}
+    function number(t:int):bool {return t==1 || t==5 || t==6 || t==8;}
+    function scalar(t:int):bool {return this.number(t) || t==2 || t==7 || this.enumeration(t);}
+    function known(p:Program,t:int):bool {
+        let b=this.base(t);
+        if(this.record(b)){return this.ordinal(b)<p.records.length;}
+        if(this.enumeration(b)){return this.ordinal(b)<p.enums.length;}
+        if(this.sum(b)){return this.ordinal(b)<p.sums.length;}
+        if(this.callable(b)){return this.ordinal(b)<p.signatures.length;}
+        return b>=1 && b<=9 && (b!=3 || t==3);
+    }
+    function opaque(p:Program,t:int):bool {
+        return this.record(t) && this.known(p,t) && p.records[this.ordinal(t)].opaque;
+    }
+    function name(t:int):string {
+        let b=this.base(t);
+        let s="";
+        if(b<=9){let prim=["?","int","bool","void","string","long","decimal","null","f32","rust_string"];s=prim[b];}
+        else if(this.record(b)){s="record:"+(this.ordinal(b));}
+        else if(this.enumeration(b)){s="enum:"+(this.ordinal(b));}
+        else if(this.sum(b)){s="sum:"+(this.ordinal(b));}
+        else{s="fn:"+(this.ordinal(b));}
+        for(i in 0..this.rank(t)){s+="[]";}
+        return s;
+    }
+}
+export {FieldList,Initial,Global,Op,Func,Signature,Closure,Effect,Program,Model,Ty}

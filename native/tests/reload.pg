@@ -1,0 +1,118 @@
+import {Runtime,Session} from "../vm/runtime.pg";
+import {Reload} from "../vm/reload.pg";
+import {Program} from "../image/model.pg";
+import {Check} from "./check.pg";
+import {Source} from "./source.pg";
+import {Arena} from "../sys/memory.pg";
+
+component ReloadTests {
+    function reject(s:Session,p:Program):void {
+        try{Runtime.close(Reload.replace(s,p));}
+        catch(e){Check.ok(StringUtils.contains(e,"schema changed"),e);return;}
+        throw "accepted incompatible reload";
+    }
+    function repeated(text:string,multiplier:int):void {
+        let p=Source.compile(text);
+        for(tier in 0..2){
+            let s=Runtime.open(p,2,tier,0,2);
+            try{this.exercise(s,multiplier);}
+            finally{Runtime.close(s);}
+        }
+    }
+    function exercise(s:Session,multiplier:int):void {
+        let m=Arena.mark();
+        for(i in 1..81){
+            Check.value(s,"step",StringUtils.intToString(i),"[1]");
+            Check.number(Check.call(s,"bad").status,2,"failed transaction");
+            Check.number(Check.call(s,"step","[999]",1).status,1,"budget rollback");
+            Check.invalidCall(s,"step","[\"bad\"]");
+            Check.value(s,"now",StringUtils.intToString(i*multiplier));
+            Arena.release(m);
+        }
+    }
+    function transactions():void {
+        this.repeated("component P{state{n:int=0;}function step(x:int):int{this.n=this.n+x;return this.n;}"+
+            "function bad():int{this.n=900;return 1/0;}function now():int{return this.n;}}",1);
+        this.repeated("component P{state{a:int[]=[0];b:int[]=[0];}constructor(){this.b=this.a;}"+
+            "function step(x:int):int{this.a[0]=this.a[0]+x;return this.b[0];}function bad():int{"+
+            "this.b[0]=900;return 1/0;}function now():int{return this.a[0]+this.b[0];}}",2);
+        let src="component P{state{n:int=0;}function step(x:int=1):int{this.n=this.n+x;return this.n;}"+
+            "function now():int{return this.n;}}";
+        let s=Runtime.open(Source.compile(src),2,1,0,2);
+        try{
+            Check.value(s,"step","1");
+            let next=Reload.replace(s,Source.compile(StringUtils.replace(src,"x:int=1","x:int=2")));
+            try{
+                Check.value(next,"step","3");
+                Check.invalidCall(next,"step","[1,2]");
+                Check.value(next,"now","3");
+            }finally{Runtime.close(next);}
+        }finally{Runtime.close(s);}
+    }
+    function selective():void {
+        let first="component P{state{n:int=20;}function run():int{this.n=this.n+1;return this.n;}"+
+            "function other():int{return 7;}}";
+        let updated=StringUtils.replace(first,"this.n+1","this.n+2");
+        let invalid="component P{state{n:long=0;}function run():long{return this.n;}function other():int{return 7;}}";
+        let s=Runtime.open(Source.compile(first),2,1,0,2);
+        try{
+            Check.value(s,"run","21");Check.value(s,"other","7");
+            let next=Reload.replace(s,Source.compile(updated));
+            try{
+                Check.number(next.counters.reused,1,"unchanged method");
+                Check.number(next.counters.invalidated,1,"changed method");
+                Check.value(next,"run","23");
+                this.reject(next,Source.compile(invalid));
+                Check.value(next,"run","25");
+            }finally{Runtime.close(next);}
+        }finally{Runtime.close(s);}
+    }
+    function objects():void {
+        let first="component Depot{@instance state{n:int=10;}constructor(x:int){this.n=this.n+x;}"+
+            "function add(x:int):int{this.n=this.n+x;return this.n;}function count():int{return this.n;}"+
+            "function self():Depot{return this;}}component P{state{ds:Depot[]=[];}constructor(){"+
+            "this.ds=[Depot(1),Depot(21)];}function run():int{return this.ds[0].count()+this.ds[1].count();}"+
+            "function add():int{return this.ds[0].add(5);}function same():bool{"+
+            "return this.ds[0].self()==this.ds[0];}function fresh():int{let a=Depot(1);return a.count();}"+
+            "function other():int{return 7;}}";
+        let body=StringUtils.replace(first,"this.n=this.n+x;return","this.n=this.n+x+1;return");
+        let updated=StringUtils.replace(body,"constructor(x:int){this.n=this.n+x;}","constructor(x:int){this.n=this.n+x+100;}");
+        let s=Runtime.open(Source.compile(first),2,1,0,2);
+        try{
+            Check.value(s,"run","42");Check.value(s,"add","16");Check.value(s,"other","7");
+            let next=Reload.replace(s,Source.compile(updated));
+            try{
+                Check.ok(next.counters.reused>0 && next.counters.invalidated>0,"incremental object code");
+                Check.value(next,"run","47");Check.value(next,"same","true");
+                Check.value(next,"fresh","111");Check.value(next,"add","22");
+                this.reject(next,Source.compile(StringUtils.replace(updated,"n:int=10;","n:int=10;extra:int=0;")));
+                Check.value(next,"run","53");
+            }finally{Runtime.close(next);}
+        }finally{Runtime.close(s);}
+    }
+    function osr():void {
+        let p="function sum(n:int):int{let k=0;for(i in 0..n){k+=i;}return k;}";
+        let s=Runtime.open(Source.compile(p),2,1000,1,2);
+        try{
+            Check.text(Check.value(s,"sum","45","[10]").tier,"osr","first loop tier");
+            let next=Reload.replace(s,Source.compile(p));
+            try{
+                Check.number(next.loops.reused,1,"OSR migration");
+                Check.value(next,"sum","10","[5]");
+                let changed=Reload.replace(next,Source.compile(StringUtils.replace(p,"k+=i","k+=1")));
+                try{
+                    Check.number(changed.loops.invalidated,1,"OSR invalidation");
+                    Check.value(changed,"sum","5","[5]");
+                }finally{Runtime.close(changed);}
+            }finally{Runtime.close(next);}
+        }finally{Runtime.close(s);}
+    }
+    function run():void {
+        let mark=Arena.mark();
+        this.transactions();Arena.release(mark);
+        this.selective();Arena.release(mark);
+        this.objects();Arena.release(mark);
+        this.osr();
+    }
+}
+export {ReloadTests}

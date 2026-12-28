@@ -1,0 +1,85 @@
+import {Memory} from "./memory.pg";
+
+// Text is counted in UTF-16 code units. Null never denotes a valid string.
+component Text {
+    function textAlloc(n:int):int {
+        Memory.limit(n,4);
+        let p=Memory.alloc(4+n*4);
+        Memory.store(p,n);
+        return p;
+    }
+    function units(p:int):int {return Memory.load(p);}
+    function unit(p:int,i:int):int {
+        if(i<0 || i>=Memory.load(p)){return 0;}
+        return Memory.load(p+4+4*i);
+    }
+    function concat(a:int,b:int):int {
+        let left=Memory.load(a);
+        let right=Memory.load(b);
+        let p=this.textAlloc(left+right);
+        Memory.copy(p+4,a+4,left*4);
+        Memory.copy(p+4+4*left,b+4,right*4);
+        return p;
+    }
+    function begins(a:int,b:int,i:int):bool {
+        let n=Memory.load(b);
+        if(i<0 || i+n>Memory.load(a)){return false;}
+        let j=0;
+        while(j<n){
+            if(Memory.load(a+4+4*(i+j))!=Memory.load(b+4+4*j)){return false;}
+            j=j+1;
+        }
+        return true;
+    }
+    function equal(a:int,b:int):bool {
+        return a==b || (Memory.load(a)==Memory.load(b) && this.begins(a,b,0));
+    }
+    function different(a:int,b:int):bool {return !this.equal(a,b);}
+    function empty(a:int):bool {return Memory.load(a)==0;}
+    function prefix(a:int,b:int):bool {return this.begins(a,b,0);}
+    function suffix(a:int,b:int):bool {return this.begins(a,b,Memory.load(a)-Memory.load(b));}
+    function findFrom(a:int,b:int,fromIndex:int):int {
+        let i=fromIndex;
+        let last=Memory.load(a)-Memory.load(b);
+        while(i<=last){
+            if(this.begins(a,b,i)){return i;}
+            i=i+1;
+        }
+        return -1;
+    }
+    function findText(a:int,b:int):int {return this.findFrom(a,b,0);}
+    function contains(a:int,b:int):bool {return this.findText(a,b)>=0;}
+    function substring(p:int,first:int,end:int):int {
+        let i=first;
+        let j=end;
+        if(i<0){i=0;}
+        if(j>Memory.load(p)){j=Memory.load(p);}
+        if(j<=i){return this.textAlloc(0);}
+        let out=this.textAlloc(j-i);
+        Memory.copy(out+4,p+4+4*i,4*(j-i));
+        let a=Memory.load(out+4);
+        let b=Memory.load(out+4*(j-i));
+        if(a>=56320 && a<57344){Memory.store(out+4,65533);}
+        if(b>=55296 && b<56320){Memory.store(out+4*(j-i),65533);}
+        return out;
+    }
+    function longText(number:long):int {
+        let v=number;
+        if(v>0){v= -v;}
+        let q=v;
+        let count=1;
+        while(q<= -10){count=count+1;q=q/10;}
+        if(number<0){count=count+1;}
+        let p=this.textAlloc(count);
+        let i=count;
+        while(i>0){
+            Memory.store(p+4*i,48-bridgeNarrow(v%10));
+            v=v/10;
+            i=i-1;
+        }
+        if(number<0){Memory.store(p+4,45);}
+        return p;
+    }
+    function intText(i:int):int {return this.longText(i);}
+}
+export {Text}

@@ -1,0 +1,89 @@
+import {SqlitePort} from "./port.pg";
+
+struct Database {id:int}
+struct Statement {id:int}
+
+component SQLite {
+    function open(path:string):Database {
+        let db:Database={id:SqlitePort.text(1,0,0,path)};
+        try{this.exec(db,"PRAGMA foreign_keys = ON");}
+        catch(e){this.close(db);throw e;}
+        return db;
+    }
+    function close(db:Database):void {SqlitePort.call(2,db.id);}
+    function prepare(db:Database,sql:string):Statement {
+        return {id:SqlitePort.text(3,db.id,0,sql)};
+    }
+    function finalize(s:Statement):void {SqlitePort.call(4,s.id);}
+    function reset(s:Statement):void {SqlitePort.call(5,s.id);}
+    function clearBindings(s:Statement):void {SqlitePort.call(6,s.id);}
+
+    // Binding is one-based. Column access is zero-based.
+    function bindNull(s:Statement,i:int):void {SqlitePort.call(7,s.id,i);}
+    function bindLong(s:Statement,i:int,v:long):void {
+        SqlitePort.number(8,s.id,i,bridgeNarrow(v>>32),bridgeNarrow(v));
+    }
+    function bindInt(s:Statement,i:int,v:int):void {this.bindLong(s,i,bridgeSignExtend(v));}
+    function bindReal(s:Statement,i:int,v:decimal):void {
+        SqlitePort.number(9,s.id,i,bridgeF64Hi(v),bridgeF64Lo(v));
+    }
+    function bind(s:Statement,i:int,v:string):void {SqlitePort.text(10,s.id,i,v);}
+    function bindBlob(s:Statement,i:int,v:int[]):void {SqlitePort.blob(s.id,i,v);}
+    function step(s:Statement):bool {return SqlitePort.call(12,s.id)==1;}
+    function columns(s:Statement):int {return SqlitePort.call(13,s.id);}
+    function columnName(s:Statement,i:int):string {
+        return StringUtils.fromUnits(SqlitePort.read(14,s.id,i));
+    }
+    function columnType(s:Statement,i:int):string {
+        let names:string[]=["","integer","real","text","blob","null"];
+        return names[SqlitePort.call(15,s.id,i)];
+    }
+    function isNull(s:Statement,i:int):bool {return SqlitePort.call(15,s.id,i)==5;}
+    function columnLong(s:Statement,i:int):long {
+        let b=SqlitePort.pair(16,s.id,i);
+        return bridgeI64Bits(b[3],b[4]);
+    }
+    function columnInt(s:Statement,i:int):int {
+        let v=this.columnLong(s,i);
+        let n=bridgeNarrow(v);
+        if(bridgeSignExtend(n)!=v){throw "SQLite integer exceeds int range. Use columnLong";}
+        return n;
+    }
+    function columnReal(s:Statement,i:int):decimal {
+        let b=SqlitePort.pair(17,s.id,i);
+        return bridgeF64Bits(b[3],b[4]);
+    }
+    function columnText(s:Statement,i:int):string {
+        return StringUtils.fromUnits(SqlitePort.read(18,s.id,i));
+    }
+    function columnBlob(s:Statement,i:int):int[] {return SqlitePort.read(19,s.id,i);}
+
+    function withDatabase(path:string,body:(Database)=>void):void {
+        let db=this.open(path);
+        try{body(db);}finally{this.close(db);}
+    }
+    function withStatement(db:Database,sql:string,body:(Statement)=>void):void {
+        let s=this.prepare(db,sql);
+        try{body(s);}finally{this.finalize(s);}
+    }
+    function exec(db:Database,sql:string):void {
+        let s=this.prepare(db,sql);
+        try{while(this.step(s)){}}
+        finally{this.finalize(s);}
+    }
+    function begin(db:Database):void {this.exec(db,"BEGIN");}
+    function commit(db:Database):void {this.exec(db,"COMMIT");}
+    function rollback(db:Database):void {this.exec(db,"ROLLBACK");}
+    function transaction(db:Database,body:()=>void):void {
+        this.begin(db);
+        try{
+            body();
+            this.commit(db);
+        }catch(e){
+            // SQLite can already have rolled back after ON CONFLICT ROLLBACK.
+            try{this.rollback(db);}catch(ignored){}
+            throw e;
+        }
+    }
+}
+export {SQLite,Database,Statement}

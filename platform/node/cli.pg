@@ -1,0 +1,61 @@
+
+import {Json,Path,System,Process,Fs,IO} from "packages/node";
+import {Portable} from "./portable.pg";
+import {Launch} from "./launch.pg";
+
+component Launcher {
+    function application(args:string[]):int {
+        let usage="Usage: pengu node FILE.pg|FILE.wasm [Component_main] [--stats] [--root DIR] [--out DIR] [-- args...]";
+        if(args.length==0){Launch.limit(usage);}
+        let name=args.shift();
+        if(name=="--media"){return Launch.media(args);}
+        if(name=="--help"){IO.print(usage);return 0;}
+        if(!name.endsWith(".pg") && !name.endsWith(".wasm")){Launch.limit(usage);}
+        return this.options(Path.absolute(name),args,usage);
+    }
+    function directory(args:string[],usage:string):string {
+        if(args.length==0 || args[0]==""){Launch.limit(usage);}
+        return Path.absolute(args.shift());
+    }
+    function options(file:string,args:string[],usage:string):int {
+        let options=Launch.request("program",file,[]);
+        Json.set(options,"base",Path.parent(file));Json.put(options,"print",Json.flag(true));
+        let entry="";
+        while(args.length>0){
+            let arg=args.shift();
+            if(arg=="--"){Json.put(options,"args",Json.list(args));break;}
+            if(arg=="--stats"){Json.put(options,"stats",Json.flag(true));}
+            else if(["--root","--out"].includes(arg)){
+                Json.set(options,arg=="--root"?"base":"out",this.directory(args,usage));
+            }else if(entry=="" && !arg.startsWith("-") && arg!=""){entry=arg;}
+            else{Launch.limit(usage);}
+        }
+        if(entry!=""){Json.set(options,"entry",entry);}
+        return options;
+    }
+    function select(args:string[]):int {
+        let installed=args.length>0 && args[0]=="--installed";
+        if(installed){args.shift();}
+        let command=args.length>0?args.shift():"";
+        return this.dispatch(command,args,installed);
+    }
+    function dispatch(command:string,args:string[],installed:bool):int {
+        if(command=="make"){return Launch.request("program",Path.absolute("build.pg"),args);}
+        if(command=="test"){return Launch.command("tools/tests.pg",args);}
+        if(command=="web"){return Launch.command("platform/web/build.pg",args);}
+        if(command=="node"){return this.application(args);}
+        if(["demo","play"].includes(command)){
+            let demo=System.sdk()+"/demos/run.pg";
+            if(!Fs.file(demo)){Launch.limit("The demos directory is not installed.");}
+            return Launch.request("delegate",demo,args);
+        }
+        if(["self-test","wasm","bytecode"].includes(command)){return Portable.run(command,args);}
+        if(installed){return Launch.command("integration/cli.pg",command==""?args:[command].concat(args));}
+        return Portable.run(command,args);
+    }
+    function request():string {
+        let task=this.select(Process.args());
+        return task==0?"null":Json.dump(task);
+    }
+}
+export {Launcher}

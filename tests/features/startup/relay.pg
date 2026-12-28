@@ -1,0 +1,2 @@
+import {Rules} from "./rules.pg";
+export {Rules}

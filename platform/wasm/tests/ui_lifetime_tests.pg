@@ -1,0 +1,119 @@
+import {Buffer,IO} from "../../../native/sys/io.pg";
+import {Arena,Memory} from "../../../native/sys/memory.pg";
+import {Utf} from "../../../native/sys/utf8.pg";
+import {Engine} from "../engine.pg";
+import {Call,Imports} from "../call.pg";
+import {Store} from "../store.pg";
+import {Session} from "../session.pg";
+import {Blocks} from "../heap.pg";
+import {Linear} from "../memory.pg";
+import {UI} from "../ui_session.pg";
+import {Frame} from "../ui.pg";
+import {Build} from "./fixture.pg";
+import {Check} from "./assert.pg";
+
+component Lifetime {
+    function doc(version:int,roots:string,events:string):string {
+        return "\"ui\":{\"version\":"+version+",\"render\":\"__pengu_ui_render\","+
+            "\"allocateInput\":\"__pengu_ui_allocate_input\",\"stringRoots\":"+roots+",\"events\":"+events+"}";
+    }
+    function program():Buffer {
+        let f=Build.begin();
+        Build.env(f,"__pengu_malloc","i","i");
+        Build.env(f,"__pengu_str_concat","ii","i");
+        Build.env(f,"__pengu_ui_node","iiii","");
+        Build.env(f,"__pengu_ui_string","iii","");
+        Build.globalWord(f,4096);Build.globalWord(f,4096);
+        Build.fn(f,"get_Test_name","","i",[35,0]);
+        Build.fn(f,"get_Test_saved","","i",[35,1]);
+        Build.fn(f,"__pengu_ui_allocate_input","i","i",[32,0,16,0]);
+        Build.fn(f,"__pengu_ui_event_1","i","",[32,0,36,0]);
+        Build.fn(f,"__pengu_ui_event_2","","",[35,0,36,1]);
+        // column(input(value=name), text("Guest"+name), button())
+        Build.fn(f,"__pengu_ui_render","","",[
+            65,1,65,0,65,1,65,0,16,2,
+            65,2,65,1,65,5,65,1,16,2,
+            65,2,65,1,35,0,16,3,
+            65,3,65,1,65,3,65,0,16,2,
+            65,3,65,0,65,128,32,35,0,16,1,16,3,
+            65,4,65,1,65,4,65,2,16,2]);
+        let events="[{\"id\":1,\"kind\":\"input\",\"export\":\"__pengu_ui_event_1\"},"+
+            "{\"id\":2,\"kind\":\"click\",\"export\":\"__pengu_ui_event_2\"}]";
+        return Build.pack(f,"\"strings\":[{\"offset\":4096,\"value\":\"Guest\"}],"+
+            this.doc(2,"[\"get_Test_name\",\"get_Test_saved\"]",events));
+    }
+    function input(s:Store,value:string,seq:int):Frame {
+        UI.event(s,1,true,value,1000000);return UI.render(s,seq,1000000);
+    }
+    function soak(s:Store):void {
+        UI.render(s,0,1000000);
+        for(i in 1..10001){
+            let mark=Arena.mark();
+            let value=StringUtils.fromUnits(arrayFill(1+(i*7919)%65536,120));
+            let frame=this.input(s,value,i);
+            Check.ok(frame.nodes[1].value==value,"UI input round trip");
+            Check.equal(s.heap.strings,1,"managed string count");
+            Check.ok(s.heap.top-s.heap.base<=4*65544,"bounded heap span");
+            Check.ok(Linear.size(s)<=2097152,"bounded linear memory");
+            Arena.release(mark);
+        }
+    }
+    function alias(s:Store):void {
+        UI.render(s,0,100000);this.input(s,"kept 🐧",1);
+        UI.event(s,2,false,"",100000);UI.render(s,2,100000);
+        let saved=Memory.get32(Call.invoke(s.machine,"get_Test_saved",[]).data+8);
+        this.input(s,"replacement",3);
+        Check.ok(Blocks.isString(s.heap,saved),"alias survives replacement");
+        Check.equal(s.heap.strings,2,"two retained roots");
+        Check.ok(Utf.decode(Linear.range(s,saved,9),9)=="kept 🐧","alias bytes");
+        UI.event(s,2,false,"",100000);UI.render(s,4,100000);
+        Check.ok(!Blocks.isString(s.heap,saved),"release alias");
+        Check.equal(s.heap.strings,1,"single retained root");
+    }
+    function repeated(s:Store):void {
+        for(i in 0..1000){
+            let mark=Arena.mark();UI.render(s,i,100000);
+            Check.equal(s.heap.live.length,0,"render temporaries collected");
+            Arena.release(mark);
+        }
+    }
+    function scenario(imports:Imports,which:int):void {
+        let mark=Arena.mark();let p=Session.load(this.program(),imports,true);
+        let s=Session.open(p,1000000);
+        try{
+            UI.initialize(s);
+            if(which==0){this.repeated(s);}
+            if(which==1){this.alias(s);}
+            if(which==2){this.soak(s);}
+        }finally{Engine.close(s.machine);Session.unload(p);}
+        Arena.release(mark);
+    }
+    function invalid(imports:Imports,version:int,roots:string,message:string):void {
+        let b=Build.pack(Build.begin(),"\"strings\":[],"+this.doc(version,roots,"[]"));
+        try{
+            let p=Session.load(b,imports,true);let s=Session.open(p,1000);
+            try{UI.initialize(s);}finally{Engine.close(s.machine);Session.unload(p);}
+        }catch(e){Check.contains(e,message);return;}
+        throw "invalid UI metadata accepted";
+    }
+    function outputBudget(imports:Imports):void {
+        let f=Build.begin();
+        Build.env(f,"__console_log_int","i","");
+        Build.fn(f,"main","","",[65,42,16,0]);
+        let p=Session.load(Build.normal(f),imports,false);let s=Session.open(p,1000);s.logLeft=0;
+        try{Call.lifecycle(s.machine,"main",true);}
+        catch(e){Check.contains(e,"console output budget");return;}
+        finally{Engine.close(s.machine);Session.unload(p);}
+        throw "exhausted log budget accepted";
+    }
+    function run(imports:Imports):void {
+        this.invalid(imports,2,"[\"get_missing\"]","string root");
+        this.invalid(imports,1,"[]","unsupported native UI ABI");
+        this.outputBudget(imports);
+        this.scenario(imports,0);this.scenario(imports,1);
+        IO.out("UI roots, aliases, repeated renders and output budget passed");
+        this.scenario(imports,2);
+        IO.out("10,000 UI input and render cycles passed");
+    }
+}
+export {Lifetime}

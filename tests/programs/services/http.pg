@@ -1,0 +1,25 @@
+import {Http} from "packages/http";
+import {ByteText} from "packages/binary";
+import {PortableJson} from "packages/json";
+
+component HttpExample {
+    function main():int {
+        let web=Http();
+        try{
+            let server=web.listen();
+            let url="http://127.0.0.1:"+server.port+"/echo?q=1";
+            let id=web.start("POST",url,["X-Client","pengu"],[0,255,42]);
+            let req=web.accept(server);
+            if(req.method!="POST" || req.path!="/echo?q=1" || req.body[1]!=255){return 1;}
+            if(web.header(req.fields,"x-client")!="pengu"){return 2;}
+            let text="{\"id\":9007199254740993}";
+            web.respond(req,201,["Content-Type","application/json"],ByteText.encode(text));
+            let res=web.receive(id);
+            web.stop(server);
+            if(res.status!=201 || web.header(res.fields,"content-type")!="application/json"){return 3;}
+            if(PortableJson.stringify(web.json(res.body))!=text){return 4;}
+            return 42;
+        }finally{web.dispose();}
+    }
+}
+export {HttpExample}

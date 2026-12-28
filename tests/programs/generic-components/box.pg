@@ -1,0 +1,8 @@
+component Box<T> {
+    @instance state { values:T[]=[]; }
+    constructor(value:T){this.values=[value];}
+    function get():T{return this.values[0];}
+    function put(value:T):void{this.values[0]=value;}
+    function identity<U>(value:U):U{return value;}
+}
+export { Box }

@@ -1,0 +1,41 @@
+import layout "./frame.pgl";
+import {Events} from "./events.pg";
+import {Fixed} from "packages/p3d/math/fixed.pg";
+
+component Pads {
+    function place(game:Frame,i:int,x:int,y:int,z:int,launch:int):void {
+        game.pads[i].x=x;game.pads[i].y=y;
+        game.pads[i].z=z;game.pads[i].launch=launch;
+    }
+    function load(game:Frame):void {
+        this.place(game,0,-1520,0,-735,28);
+        this.place(game,1,1520,0,-735,28);
+        this.place(game,2,0,0,6870,19);
+        this.place(game,3,0,400,8380,21);
+        this.place(game,4,-1570,0,6870,21);
+        this.place(game,5,1570,0,6870,21);
+        this.place(game,6,-1460,0,9340,-21);
+        this.place(game,7,1460,0,9340,-21);
+    }
+    function contact(game:Frame,x:int,y:int,z:int):int {
+        for(let i=0;i<game.pads.length;i=i+1){
+            if(game.pads[i].y==y && Fixed.near(x-game.pads[i].x,0,z-game.pads[i].z,119)){
+                return game.pads[i].launch;
+            }
+        }
+        return 0;
+    }
+    // An impulse keeps its forward speed during takeoff. Air strafing stays live.
+    function boost(game:Frame):void {
+        if(game.player.grounded==0){game.boost=Fixed.max(0,game.boost-1);return;}
+        game.boost=0;
+        let launch=this.contact(game,game.player.x,game.player.y,game.player.z);
+        if(launch==0){return;}
+        game.boost=54;game.boosts=game.boosts+1;
+        game.launch=launch;game.player.vz=launch;
+        game.player.vy=36;game.player.grounded=0;
+        game.camera.landing=12;
+        Events.sound(game,16384);
+    }
+}
+export {Pads}

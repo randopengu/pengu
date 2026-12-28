@@ -1,0 +1,63 @@
+
+struct Face {
+    data:int[],em:int,cmap:int,hmtx:int,metrics:int,loca:int,wide:bool,glyf:int
+}
+function u16(d:int[],p:int):int {return (d[p]<<8)|d[p+1];}
+function i16(d:int[],p:int):int {return (u16(d,p)<<16)>>16;}
+function u32(d:int[],p:int):int {return (u16(d,p)<<16)|u16(d,p+2);}
+
+// Read only tables needed for the bundled upright and italic Latin glyphs.
+component TrueType {
+    function table(data:int[],tag:string):int {
+        let want=(tag[0]<<24)|(tag[1]<<16)|(tag[2]<<8)|tag[3];
+        let n=u16(data,4);
+        for(let i=0;i<n;i=i+1){
+            let p=12+i*16;
+            if(u32(data,p)==want){return u32(data,p+8);}
+        }
+        throw "Font lacks "+tag;
+    }
+    function map(d:int[]):int {
+        let base=this.table(d,"cmap");
+        let n=u16(d,base+2);
+        for(let i=0;i<n;i=i+1){
+            let record=base+4+i*8;
+            let start=base+u32(d,record+4);
+            if(u16(d,record)==3 && u16(d,start)==4){return start;}
+        }
+        throw "Missing Unicode format 4 character map";
+    }
+    function face(d:int[]):Face {
+        let h=this.table(d,"head");
+        let f:Face={data:d,em:u16(d,h+18),cmap:this.map(d),
+            hmtx:this.table(d,"hmtx"),metrics:u16(d,this.table(d,"hhea")+34),
+            loca:this.table(d,"loca"),wide:u16(d,h+50)==1,glyf:this.table(d,"glyf")};
+        return f;
+    }
+    function id(f:Face,ch:int):int {
+        let d=f.data;
+        let step=u16(d,f.cmap+6);
+        let base=f.cmap+14;
+        for(let i=base;i<base+step;i=i+2){
+            if(ch>u16(d,i)){continue;}
+            let start=u16(d,i+step+2);
+            if(ch<start){break;}
+            let delta=i16(d,i+2*step+2);
+            let p=i+3*step+2;
+            let off=u16(d,p);
+            if(off==0){return (ch+delta)&65535;}
+            let glyph=u16(d,p+off+(ch-start)*2);
+            if(glyph!=0){return (glyph+delta)&65535;}
+            break;
+        }
+        throw "Unsupported character "+StringUtils.intToString(ch);
+    }
+    function advance(f:Face,glyph:int):int {
+        return u16(f.data,f.hmtx+(glyph<f.metrics?glyph:f.metrics-1)*4);
+    }
+    function position(f:Face,id:int):int {
+        if(f.wide){return f.glyf+u32(f.data,f.loca+4*id);}
+        return f.glyf+2*u16(f.data,f.loca+2*id);
+    }
+}
+export {TrueType,Face,u16,i16,u32}

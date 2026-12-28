@@ -1,0 +1,18 @@
+import { TariffAccount } from "./tariff-account.pg";
+// Common ledger behavior; each implementation supplies a concrete tariff.
+abstract component LedgerPolicy {
+    abstract function tierCost(units:int,reserve:bool):long;
+    function stockValue(units:int,standardLimit:int=100):long
+        where input: units>=0,standardLimit>=0 {
+        let account:TariffAccount=TariffAccount(standardLimit);
+        let regular:int=account.regularUnits(units);
+        let reserve:int=units-regular;
+        return this.tierCost(regular,false)+this.tierCost(reserve,true);
+    }
+    function compareLimits(a:int,b:int):int {
+        let first:TariffAccount=TariffAccount(a);
+        let second:TariffAccount=TariffAccount(b);
+        return first.limit()-second.limit();
+    }
+}
+export { LedgerPolicy };

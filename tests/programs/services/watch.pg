@@ -1,0 +1,20 @@
+import {FileWatch} from "packages/watch";
+import {Fs} from "packages/node";
+
+component WatchExample {
+    function main():int {
+        let dir=Fs.temp("");
+        let watch=FileWatch();
+        try{
+            let id=watch.open(dir);
+            Fs.write(dir+"/input.txt","42");
+            let event=watch.next(id,3000);
+            watch.close(id);
+            if(event.kind!="rename" && event.kind!="change"){return 1;}
+            if(event.name!="" && event.name!="input.txt"){return 2;}
+            if(Fs.utf8(dir+"/input.txt")!="42"){return 3;}
+            return 42;
+        }finally{watch.dispose();}
+    }
+}
+export {WatchExample}

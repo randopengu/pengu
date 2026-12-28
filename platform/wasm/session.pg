@@ -1,0 +1,43 @@
+import {Buffer} from "../../native/sys/io.pg";
+import {Wamr} from "./api.pg";
+import {Engine,Machine} from "./engine.pg";
+import {Binary,Image} from "./binary.pg";
+import {Store,State} from "./store.pg";
+import {Linear} from "./memory.pg";
+import {Call,Link,Imports} from "./call.pg";
+import {Manifest,Metadata} from "./manifest.pg";
+
+struct Program { module:long,image:Image,meta:Manifest,kernels:long[] }
+component Session {
+    function load(bytes:Buffer,imports:Imports,ui:bool):Program {
+        let image=Binary.scan(bytes);let meta=Metadata.read(image);
+        if(ui!=meta.ui){throw ui?"module has no native UI":"UI module requires --ui";}
+        let module=Engine.compile(Binary.prepare(image,meta.pages,false));
+        try{
+            Link.verify(module,imports);
+            let p:Program={module:module,image:image,meta:meta,kernels:arrayFill(meta.mappers.length,0)};
+            return p;
+        }catch(e){Wamr.wasm_runtime_unload(module);throw e;}
+    }
+    function unload(p:Program):void {
+        for(k of p.kernels){if(k!=0){Wamr.wasm_runtime_unload(k);}}
+        Wamr.wasm_runtime_unload(p.module);
+    }
+    function open(p:Program,fuel:int):Store {
+        let m=Engine.open(p.module,fuel);
+        try{
+            let s=State.open(m,p.meta);
+            for(name of p.meta.mappers){
+                let fn=Call.lookup(m,name);
+                if(fn==0){throw "missing parallel mapper export "+name;}
+                if(!Call.typed(m,fn,1,1)){throw "parallel mapper must have signature (i32) -> i32: "+name;}
+            }
+            Linear.initialize(s);Linear.restoreData(s,p.image.segments);
+            return s;
+        }catch(e){Engine.close(m);throw e;}
+    }
+    function initialize(s:Store):void {
+        for(name of s.meta.init){Call.lifecycle(s.machine,name,true);}
+    }
+}
+export {Program,Session}

@@ -1,0 +1,66 @@
+import {Messages} from "./messages.pg";
+
+// All compiler backends report a six-word problem. Offsets refer to the
+// concatenated source, while line and column numbers start at 1 in each file.
+component Problems {
+    function label(code:int):string {
+        if(code>=301 && code<=309){return "PGL1001";}
+        if(code==1105){return "PGN1005";}
+        if(code>=1001 && code<=1008){return "PGO"+code;}
+        return "PGB"+code;
+    }
+    function effect(key:int,size:int,src:int[]):string {
+        if(key==-236){return "log";}
+        if(key==-240){return "state";}
+        if(key==-257){return "host";}
+        if(key==-290){return "change";}
+        if(key==-291){return "async";}
+        return StringUtils.fromUnits(src.slice(key-1,key-1+size));
+    }
+    function typeName(ty:int):string {
+        let names=["unknown","int","bool","void","string","long","decimal","null","f32"];
+        if(ty>=0 && ty<names.length){return names[ty];}
+        if(ty>=30000 && ty<31000){return "union";}
+        return "type #"+ty;
+    }
+    function detail(code:int,want:int,got:int,src:int[]):string {
+        if(code==397){return " ("+this.effect(want,got,src)+")";}
+        if(code==393){return " (selected "+this.typeName(want)+")";}
+        if(code==394){return " (cannot return "+this.typeName(got)+" as "+this.typeName(want)+")";}
+        if(code==398 || code==399){return " (got "+this.typeName(got)+")";}
+        if(want!=0 || got!=0){return " (expected "+want+", got "+got+")";}
+        return "";
+    }
+    function summary(result:int[],src:int[]):string {
+        let code=result[1];
+        return this.label(code)+" "+Messages.message(code)+this.detail(code,result[4],result[5],src);
+    }
+    function excerpt(src:int[],first:int,at:int,stop:int):string {
+        let start=first;
+        if(at-first>100){start=at-100;}
+        let end=at;
+        while(end<stop && end<at+100 && src[end]!=10){end++;}
+        let before=start>first?"…":"";
+        let after=end<stop && src[end]!=10?"…":"";
+        return before+StringUtils.fromUnits(src.slice(start,end))+after;
+    }
+    function format(result:int[],paths:string[],src:int[],ends:int[],snippet:bool):string {
+        let msg=this.summary(result,src);
+        let unit=result[2];
+        if(unit<0 || unit>=paths.length || unit>=ends.length){return msg;}
+        let left=unit==0?0:ends[unit-1];
+        let at=result[3];
+        if(at<left || at>ends[unit]){return paths[unit]+": "+msg;}
+        return this.position(paths[unit],msg,src,left,at,ends[unit],snippet);
+    }
+    function position(file:string,msg:string,src:int[],left:int,at:int,stop:int,snippet:bool):string {
+        let line=1;let first=left;
+        for(i in left..at){
+            if(src[i]==10){line++;first=i+1;}
+        }
+        let text=file+":"+line+":"+(at-first+1)+": "+msg;
+        if(snippet && first<stop){text+="\n"+this.excerpt(src,first,at,stop);}
+        return text;
+    }
+}
+export {Problems}

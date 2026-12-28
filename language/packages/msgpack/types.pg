@@ -1,0 +1,11 @@
+struct PackValue {
+    kind:string, text:string, integer:long, real:decimal, bytes:int[], children:int[]
+}
+struct PackDocument {nodes:PackValue[], root:int}
+
+component PackTypes {
+    function value(kind:string):PackValue {
+        return {kind:kind,text:"",integer:0,real:0.0,bytes:[],children:[]};
+    }
+}
+export {PackTypes,PackValue,PackDocument}

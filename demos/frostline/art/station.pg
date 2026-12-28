@@ -1,0 +1,58 @@
+import {MathLib} from "packages/node";
+import {Vec,v} from "packages/p3d/math/vector3.pg";
+import {Geometry} from "packages/p3d/build/mesh.pg";
+import {Geo} from "packages/p3d/build/geo.pg";
+import {Forms} from "packages/p3d/build/forms.pg";
+import {Materials} from "./material.pg";
+
+component Station {
+    function reactor():void {
+        let mat=Materials.table();
+        let cx=725;
+        Geo.box(v(-205,0,520),v(205,137,930),mat.DARK,135,68);
+        let loList1:int[]=[138,424,726,936,1350,1572];
+        let hiList1:int[]=[424,726,936,1350,1580,1700];
+        let radList1:int[]=[210,186,215,153,169,120];
+        let mList1:int[]=[mat.PLATE,mat.ICE,mat.PAINT,mat.VENT,mat.WALL,mat.DARK];
+        for(let k1=0;k1<loList1.length;k1=k1+1){
+            let lo=loList1[k1];
+            let hi=hiList1[k1];
+            let rad=radList1[k1];
+            let m=mList1[k1];
+            Forms.tube(v(0,lo-1,cx),v(0,hi,cx),rad,m,16,232);
+        }
+        let yList2:int[]=[118,380,427,722,758,923,1122,1355,1563];
+        for(let k2=0;k2<yList2.length;k2=k2+1){
+            let y=yList2[k2];
+            Forms.tube(v(0,y-16,cx),v(0,y+16,cx),234,mat.DARK,16);
+            Forms.tube(v(0,y+12,cx),v(0,y+23,cx),236,mat.TRIM,16);
+        }
+        let hList3:int[]=[104,412,730,956,1554];
+        for(let k3=0;k3<hList3.length;k3=k3+1){
+            let h=hList3[k3];
+            Forms.ring(v(0,h,cx),234,9,7,h>800?mat.FIRE:mat.ICE);
+        }
+        for(let i=0;i<12;i=i+1){
+            let t=6.283185307179586*i/12;
+            let x=MathLib.sin(t);
+            let z=MathLib.cos(t);
+            let a=x*205;
+            let b=cx+z*205;
+            Forms.tube(v(a,152,b),v(a,384,b),17,mat.COPPER,8);
+            Forms.beam(v(a,429,b),v(a,720,b),43,43,mat.GUN,7);
+            Forms.tube(v(a*0.86,945,cx+z*176),v(a*0.86,1360,cx+z*176),19,mat.TRIM,8);
+            if(i%3==0){
+                let target=v(x*237,562,cx+z*237);
+                Geometry.light(target,v(0.1,1.36,2.04),790);
+                Geometry.light(v(x*266,146,cx+z*266),v(0.08,0.37,0.51),452);
+            }
+        }
+        Geo.rect(v(0,266,504),v(187,190,28),mat.DARK,117);
+        Geo.plane(v(-85,351,488),v(170,0,0),v(0,-170,0),mat.NUM,v(0,0,-1),200,0,true);
+        for(let i= -1;i<=1;i=i+2){
+            Geo.rect(v(i*157,266,565),v(18,146,55),mat.FIRE);
+        }
+        Geometry.light(v(0,319,433),v(1.12,0.41,0.08),307);
+    }
+}
+export {Station}

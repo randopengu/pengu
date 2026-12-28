@@ -1,0 +1,5 @@
+import {plus, twice} from "./api.pg";
+component App {
+    function main():int where output:result==42 {return twice(plus(20));}
+    function identity(n:int):int {return n;}
+}

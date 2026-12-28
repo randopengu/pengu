@@ -1,0 +1,11 @@
+import {System} from "packages/node";
+import {Problems} from "../compiler/diagnostics.pg";
+
+component Diagnostics {
+    function check(result:int[],paths:string[],src:int[],ends:int[]):void {
+        if(result.length==0 || result[0]!=-1){return;}
+        System.require(result.length==6,"invalid compiler diagnostic");
+        System.fail(Problems.format(result,paths,src,ends,false));
+    }
+}
+export {Diagnostics}

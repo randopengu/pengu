@@ -1,0 +1,76 @@
+import {C, Method} from "./context.pg";
+import {Write} from "./write.pg";
+
+component Metadata {
+    function vector(c:C,values:int[]):void {
+        Write.word(c,values.length);
+        Write.data(c,values,0,values.length);
+    }
+    function flags(f:Method):int {
+        let bits=0;
+        if(f.receiver!=0){bits=1;}
+        if(f.flavor==6){bits=bits|2;}
+        if(f.flavor==1){bits=bits|4;}
+        if(f.tasks){bits=bits|8;}
+        return bits;
+    }
+    function methods(c:C):void {
+        let count=c.used;
+        Write.word(c,0);
+        let i=0;
+        while(i<c.methods.length){
+            let f=c.methods[i];
+            let flags=this.flags(f);
+            if(flags!=0){
+                c.code[count]=c.code[count]+1;
+                Write.word(c,i);Write.word(c,flags);
+                if(f.receiver!=0){Write.word(c,f.receiver);}
+            }
+            i=i+1;
+        }
+    }
+    function types(c:C):void {
+        let m=c.ext;
+        Write.word(c,m.instances.length);
+        let i=0;
+        while(i<m.instances.length){Write.word(c,m.instances[i].shape-100);i=i+1;}
+        Write.word(c,m.enums.length);
+        i=0;
+        while(i<m.enums.length){
+            let e=m.enums[i];
+            Write.full(c,e.unit,0,e.name);
+            Write.word(c,e.members.length);
+            let j=0;
+            while(j<e.members.length){Write.name(c,e.members[j]);j=j+1;}
+            i=i+1;
+        }
+        Write.word(c,m.sums.length);
+        i=0;
+        while(i<m.sums.length){this.vector(c,m.sums[i]);i=i+1;}
+    }
+    function write(c:C):void {
+        this.types(c);
+        let m=c.ext;
+        let i=0;
+        Write.word(c,m.signatures.length);
+        while(i<m.signatures.length){
+            this.vector(c,m.signatures[i].params);
+            Write.word(c,m.signatures[i].res);
+            i=i+1;
+        }
+        i=0;
+        Write.word(c,m.closures.length);
+        while(i<m.closures.length){
+            let entry=m.closures[i];
+            Write.word(c,entry.ty);
+            Write.word(c,entry.target);
+            this.vector(c,entry.captures);
+            i=i+1;
+        }
+        this.methods(c);
+        this.vector(c,m.initializers);
+        Write.word(c,m.handlers.length/2);
+        Write.data(c,m.handlers,0,m.handlers.length);
+    }
+}
+export {Metadata}

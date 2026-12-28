@@ -1,0 +1,89 @@
+import {Context} from "../context.pg";
+import {W, Bytes} from "./bytes.pg";
+import {Single} from "./single.pg";
+
+component Numbers {
+    function signed64(w:W,value:long):void {
+        let v=value;
+        while(v< -64 || v>63){
+            w.out.push((bridgeNarrow(v)&127)|128);
+            v=v>>7;
+        }
+        w.out.push(bridgeNarrow(v)&127);
+    }
+    function raw32(dst:int[],n:int):void {
+        dst.push(n&255);
+        dst.push((n>>8)&255);
+        dst.push((n>>16)&255);
+        dst.push((n>>24)&255);
+    }
+    function real(w:W,number:decimal):void {
+        w.out.push(68);
+        this.raw32(w.out,bridgeF64Lo(number));
+        this.raw32(w.out,bridgeF64Hi(number));
+    }
+    function integer(w:W,p:int,n:int):long {
+        let s=w.c.code;
+        let i=p;
+        let neg=s[i]==45;
+        if(neg){i=i+1;}
+        let v:long=0;
+        let limit:long= -922337203;
+        limit=limit*1000000000-685477580;
+        let last=7;
+        if(neg){last=8;}
+        while(i<p+n){
+            let digit=s[i]-48;
+            if(v<limit || (v==limit && digit>last)){
+                Context.fail(w.c,161);
+            }
+            v=v*10-digit;
+            i=i+1;
+        }
+        if(neg){return v;}
+        return -v;
+    }
+    function fraction(w:W,p:int,n:int):decimal {
+        let i=p;
+        let s=w.c.code;
+        let neg=s[i]==45;
+        if(neg){i=i+1;}
+        let frac=false;
+        let d:decimal=1.0;
+        let v:decimal=0.0;
+        while(i<p+n){
+            if(s[i]==46){frac=true;}
+            else{
+                v=v*10.0+(s[i]-48);
+                if(frac){d=d*10.0;}
+            }
+            i=i+1;
+        }
+        if(neg){return -v/d;}
+        return v/d;
+    }
+    function literal(w:W,ty:int,p:int):void {
+        let n=w.c.code[p];
+        if(ty==6){this.real(w,this.fraction(w,p+1,n));return;}
+        if(ty==8){w.out.push(67);this.raw32(w.out,Single.bits(w.c.code,p+1,n));return;}
+        if(ty==2){Bytes.val(w,w.c.code[p+1]==116?1:0);return;}
+        let v=this.integer(w,p+1,n);
+        if(ty==5){w.out.push(66);this.signed64(w,v);}
+        else{Bytes.val(w,bridgeNarrow(v));}
+    }
+    function zero(w:W,ty:int):void {
+        if(ty==6){this.real(w,0.0);}
+        else if(ty==8){w.out.push(67);this.raw32(w.out,0);}
+        else if(ty==5){Bytes.arg(w,66,0);}
+        else if(ty!=3){Bytes.val(w,0);}
+    }
+    function text(w:W,at:int):void {
+        let n=w.c.code[at];
+        let p=64+w.data.length;
+        this.raw32(w.data,n);
+        let i=0;
+        while(i<n){this.raw32(w.data,w.c.code[at+i+1]);i=i+1;}
+        Bytes.val(w,p);
+    }
+}
+export {Numbers}

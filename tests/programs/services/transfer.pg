@@ -1,0 +1,24 @@
+import {Streams} from "packages/streams";
+
+// Reuse one block for writing and reading. Increasing the number of
+// transfers should only affect the amount of I/O and the execution budget.
+component Transfer {
+    function run(path:string,blocks:int):int {
+        let f=Streams.open(path,"wx+",2048);
+        let data=arrayFill(2048,42);
+        try{
+            for(i in 0..blocks){
+                data[0]=i&255;
+                f.write(data);
+            }
+            f.seek(0);
+            for(i in 0..blocks){
+                let length=f.readInto(data);
+                if(length!=2048 || data[0]!=(i&255) || data[2047]!=42){return 1;}
+            }
+            if(f.size()!=2048*blocks || f.readInto(data)!=0){return 2;}
+            return 42;
+        }finally{f.close();}
+    }
+}
+export {Transfer}

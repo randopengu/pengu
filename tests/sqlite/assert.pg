@@ -1,0 +1,15 @@
+component Expect {
+    function ok(pass:bool,label:string):void {
+        if(!pass){log(label);throw label;}
+    }
+    function fails(action:()=>void,label:string):void {
+        try{action();}
+        catch(e){
+            this.ok(e.length>0,"Empty error message");
+            return;
+        }
+        log(label);
+        throw label;
+    }
+}
+export {Expect}

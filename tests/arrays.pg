@@ -1,0 +1,45 @@
+import {IO,Json,Service,System} from "packages/node";
+import {Wasm} from "packages/test/wasm.pg";
+import {Assert} from "packages/test";
+
+component ArrayChecks {
+    function vector(id:int,name:string,n:int):int[] {
+        return Wasm.array(id,Wasm.integer(id,"Vectors_"+name,[n]));
+    }
+    function compare(file:string):void {
+        let id=Wasm.standalone(file);
+        Assert.array(this.vector(id,"create",2),[4,4]);
+        Assert.array(this.vector(id,"mutate",4),[42,4,-7,-7]);
+        Assert.array(this.vector(id,"mutate",1),[42]);
+        let many=this.vector(id,"mutate",20000);
+        Assert.equal(many.length,20000);Assert.equal(many[0],42);
+        for(i in 1..many.length){Assert.equal(many[i],-7);}
+        Assert.equal(Wasm.length(id,Wasm.integer(id,"get_Vectors_active",[])),20000);
+        for(n of [2,3,10,257,16384]){
+            let expected=arrayFill(n,13);expected[0]=17;expected[1]=2;
+            Assert.array(this.vector(id,"aliasing",n),expected);
+        }
+        Wasm.expect(id,"Vectors_matrix",[],42);
+        Assert.isTrue(Json.numeric(Wasm.zero(id,"Vectors_wide"))==5.75);
+        Assert.equal(Json.text(Wasm.zero(id,"Vectors_longTest")),"-9123456789");
+        Wasm.expect(id,"Vectors_branches",[8],20);
+        for(n of [-1,2147483647]){
+            Wasm.rejects(id,"Vectors_mutate",[n],"RuntimeError");
+            Assert.equal(Wasm.length(id,Wasm.integer(id,"get_Vectors_active",[])),20000);
+        }
+        Wasm.close(id);
+        IO.print("WebAssembly arrays passed growth, shrink, aliases, record, matrix, i64, f64 and traps.");
+    }
+    function binary32(file:string):void {
+        let id=Wasm.standalone(file);
+        let ptr=Wasm.integer(id,"__pengu_array",[2,4]);
+        Wasm.write(id,"f32",ptr+4,Json.parse("[0.1,16777216]"));
+        let result=Wasm.integer(id,"Binary32_signal",[ptr,1]);
+        Assert.notEqual(ptr,result);Assert.equal(Wasm.length(id,result),2);
+        let src=Wasm.read(id,"f32",ptr+4,2);let out=Wasm.read(id,"f32",result+4,2);
+        Assert.equal(Json.dump(src),"[0.10000000149011612,16777216]");
+        Assert.equal(Json.dump(out),"[1.100000023841858,16777216]");
+        Wasm.expect(id,"Binary32_step",[16777217],0);Wasm.close(id);
+    }
+}
+export {ArrayChecks}

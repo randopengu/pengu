@@ -1,0 +1,43 @@
+import {Build} from "packages/build";
+import {NativeBuild} from "../../tools/build/system.pg";
+import {Guest} from "packages/node/instance.pg";
+import {Fs,Project,IO} from "packages/node";
+
+component ChatBuild {
+    function modules(names:string[]):void {
+        let root="demos/qwen-chat";let out=root+"/dist";
+        let available=["rows","main","jobs"];
+        let files=names.length==0?available:names;
+        for(name of files){
+            if(!available.includes(name)){Build.usage("Expected a Qwen module: "+available.join(", "));}
+        }
+        let stage=Build.stage(out);
+        let id=Guest.service();
+        for(name of files){
+            let file=name+".wasm";
+            Fs.binary(stage+"/"+file,Project.compile(root,name+".pg",false));
+            Guest.load(id,stage+"/"+file);
+        }
+        Guest.close(id);
+        for(name of files){
+            let file=name+".wasm";
+            Build.publish(stage+"/"+file,out+"/"+file);
+            IO.print("Built "+out+"/"+file);
+        }
+    }
+    function nativeHost():void {
+        let root="demos/qwen-chat";
+        let stage=Build.stage(root+"/dist");
+        let assets:string[]=[];
+        for(name of ["jobs","terminal"]){
+            let file=stage+"/"+name+".pgi";
+            Build.pengu(["build",root+"/"+name+".pg","--target","native","-o",file]);
+            Build.run("bin/pengu-native",[file,"--check"]);
+            assets.push(name+"="+file);
+        }
+        NativeBuild.compile(root+"/native/main.pg",stage+"/qwen-chat",true,Build.none(),Build.none(),assets,root+"/native");
+        Build.run(stage+"/qwen-chat",["--help"]);
+        for(out of ["jobs.pgi","terminal.pgi","qwen-chat"]){Build.publish(stage+"/"+out,root+"/dist/"+out);}
+    }
+}
+export {ChatBuild}

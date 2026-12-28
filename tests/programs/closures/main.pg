@@ -1,0 +1,23 @@
+component Probe {
+    function make(base:int):(int)=>int {
+        return (x:int)=>base+x;
+    }
+    function twice(f:(int)=>int,x:int):int {
+        return f(f(x));
+    }
+    function inc(x:int):int {return x+1;}
+    function run():int {
+        let f=this.make(20);
+        return f(22);
+    }
+    function shared():int {
+        let n:int=0;
+        let add:(int)=>int=(x:int)=>{n=n+x;return n;};
+        let read:()=>int=()=>n;
+        add(20);
+        n=n+1;
+        add(21);
+        return read();
+    }
+    function reference():int {return this.twice(inc,40);}
+}

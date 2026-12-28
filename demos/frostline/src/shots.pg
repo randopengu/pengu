@@ -1,0 +1,90 @@
+import layout "./frame.pgl";
+import {Events} from "./events.pg";
+import { Damage } from "./damage.pg";
+import {Fixed} from "packages/p3d/math/fixed.pg";
+import { Trace } from "./trace.pg";
+// 24 swept bolts. A ray fixes the maximum flight distance at launch.
+component Shots {
+    function launch(game:Frame,kind:int,x:int,y:int,z:int,dx:int,dy:int,dz:int):void {
+        let i:int=game.nextShot%game.shots.length;
+        game.nextShot=game.nextShot+1;
+        let speed:int=25;
+        if(kind==2){speed=34;}
+        if(kind==3){speed=65;}
+        if(kind==4){speed=51;}
+        game.shots[i].kind=kind;game.shots[i].x=x;game.shots[i].y=y;game.shots[i].z=z;
+        game.shots[i].vx=dx*speed/1024;game.shots[i].vy=dy*speed/1024;game.shots[i].vz=dz*speed/1024;
+        let step:int=Fixed.divisor(game.shots[i].vx,game.shots[i].vy,game.shots[i].vz);
+        game.shots[i].remaining=Trace.wall(game,x,y,z,game.shots[i].vx*1024/step,game.shots[i].vy*1024/step,game.shots[i].vz*1024/step,6000);
+    }
+    function atPlayer(game:Frame,i:int):bool {
+        if(Fixed.abs(game.shots[i].y-game.player.y-88)>92){return false;}
+        return Fixed.near(game.shots[i].x-game.player.x,0,game.shots[i].z-game.player.z,44);
+    }
+    function nearUnit(game:Frame,i:int):bool {
+        let n:int=0;
+        while(n<game.robots.length){
+            if(game.robots[n].kind!=0){
+                let r:int=88;
+                if(game.robots[n].kind==3){r=183;}
+                if(Fixed.near(game.robots[n].x-game.shots[i].x,game.robots[n].y-game.shots[i].y,game.robots[n].z-game.shots[i].z,r)){return true;}
+            }
+            n=n+1;
+        }
+        return false;
+    }
+    function splash(game:Frame,n:int,x:int,y:int,z:int):void {
+        let a:int=game.robots[n].x-x;
+        let b:int=game.robots[n].y-y;
+        let c:int=game.robots[n].z-z;
+        let d:int=Fixed.divisor(a,b,c);
+        if(d>369){return;}
+        let hit:int=Trace.wall(game,x,y,z,a*1024/d,b*1024/d,c*1024/d,d);
+        if(hit>=d-4){Damage.target(game,n,195-d*45/100);}
+    }
+    function blast(game:Frame,x:int,y:int,z:int):void {
+        let n:int=0;
+        while(n<game.robots.length){
+            if(game.robots[n].kind!=0){this.splash(game,n,x,y,z);}
+            n=n+1;
+        }
+        Damage.spark(game,3,x,y,z);
+        Events.sound(game,8);
+        game.camera.shake=7;
+    }
+    function advance(game:Frame,i:int):void {
+        let step:int=Fixed.divisor(game.shots[i].vx,game.shots[i].vy,game.shots[i].vz);
+        let dist:int=Fixed.min(step,Fixed.max(0,game.shots[i].remaining-5));
+        game.shots[i].x=game.shots[i].x+game.shots[i].vx*dist/step;
+        game.shots[i].y=game.shots[i].y+game.shots[i].vy*dist/step;
+        game.shots[i].z=game.shots[i].z+game.shots[i].vz*dist/step;
+        game.shots[i].remaining=game.shots[i].remaining-step;
+    }
+    function enemy(game:Frame,i:int):void {
+        if(this.atPlayer(game,i)){
+            let amount=game.shots[i].kind*7+3;
+            if(game.shots[i].kind==4){amount=7;}
+            Damage.player(game,amount);
+            game.shots[i].remaining=0;
+        }
+        if(game.shots[i].remaining<=5){Damage.spark(game,1,game.shots[i].x,game.shots[i].y,game.shots[i].z);game.shots[i].kind=0;}
+    }
+    function tick(game:Frame):void {
+        let i:int=0;
+        while(i<game.shots.length){
+            if(game.shots[i].kind!=0){
+                this.advance(game,i);
+                if(game.shots[i].kind!=3){this.enemy(game,i);}
+                else{this.rocket(game,i);}
+            }
+            i=i+1;
+        }
+    }
+    function rocket(game:Frame,i:int):void {
+        if(game.shots[i].remaining<=5 || this.nearUnit(game,i)){
+            this.blast(game,game.shots[i].x,game.shots[i].y,game.shots[i].z);
+            game.shots[i].kind=0;
+        }
+    }
+}
+export {Shots}

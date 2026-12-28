@@ -1,0 +1,78 @@
+import {Pixels} from "../math/pixels.pg";
+import {Ink} from "./ink.pg";
+
+// Even-odd fill. Four vertical samples per pixel, analytic coverage in X.
+// One edge buffer is recycled across polygons and quadratic glyph outlines.
+component Raster {
+    state {
+        edges:decimal[]=[]; xs:decimal[]=[]; row:decimal[]=[];
+        x:decimal=0;y:decimal=0;
+        l:int=0;t:int=0;r:int=0;b:int=0;
+    }
+    function begin():void {
+        this.edges.resize(0,0.0);
+        this.l=Ink.width();this.t=Ink.height();this.r=0;this.b=0;
+    }
+    function point(x:decimal,y:decimal):void {
+        this.x=x;this.y=y;
+        if(x<this.l){this.l=Pixels.floor(Pixels.max(0,x));}
+        if(y<this.t){this.t=Pixels.floor(Pixels.max(0,y));}
+        if(x>this.r){this.r=Pixels.ceil(Pixels.min(Ink.width(),x));}
+        if(y>this.b){this.b=Pixels.ceil(Pixels.min(Ink.height(),y));}
+    }
+    function line(x:decimal,y:decimal):void {
+        if(y!=this.y){
+            this.edges.push(this.x);this.edges.push(this.y);
+            this.edges.push(y);this.edges.push((x-this.x)/(y-this.y));
+        }
+        this.point(x,y);
+    }
+    function quad(cx:decimal,cy:decimal,x:decimal,y:decimal):void {
+        let x0=this.x;let y0=this.y;
+        let n=Pixels.ceil(bridgeF64Sqrt(bridgeF64Abs(x0-2*cx+x)+bridgeF64Abs(y0-2*cy+y))+1.0);
+        for(let i=1;i<=n;i=i+1){
+            let t=i*1.0/n;
+            let a=1.0-t;
+            this.line(a*a*x0+2*a*t*cx+t*t*x,a*a*y0+2*a*t*cy+t*t*y);
+        }
+    }
+    function insert(x:decimal):void {
+        let a=this.xs;
+        let n=a.length;
+        a.push(x);
+        while(n>0 && a[n-1]>x){a[n]=a[n-1];n=n-1;}
+        a[n]=x;
+    }
+    function sample(y:decimal):void {
+        let a=this.xs;
+        let e=this.edges;
+        a.resize(0,0.0);
+        for(let i=0;i<e.length;i=i+4){
+            let h=e[i+1];
+            if((h>y)!=(e[i+2]>y)){this.insert(e[i]+(y-h)*e[i+3]);}
+        }
+        for(let k=1;k<a.length;k=k+2){
+            let lo=Pixels.max(0,a[k-1]);
+            let hi=Pixels.min(Ink.width(),a[k]);
+            for(let x=Pixels.floor(lo);x<hi;x=x+1){
+                this.row[x]=this.row[x]+Pixels.min(hi,x+1)-Pixels.max(lo,x);
+            }
+        }
+    }
+    function fill(c:int):void {
+        this.row.resize(Ink.width(),0.0);
+        for(let y=this.t;y<this.b;y=y+1){
+            for(let i=0;i<4;i=i+1){this.sample(y+(i+0.5)*0.25);}
+            for(let x=this.l;x<this.r;x=x+1){
+                Ink.paint(x,y,c,this.row[x]*0.25);
+                this.row[x]=0.0;
+            }
+        }
+    }
+    function polygon(a:int[],ink:int):void {
+        this.begin();this.point(a[a.length-2],a[a.length-1]);
+        for(let i=0;i<a.length;i=i+2){this.line(a[i],a[i+1]);}
+        this.fill(ink);
+    }
+}
+export {Raster}

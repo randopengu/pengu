@@ -1,0 +1,85 @@
+import {StringUtils} from "packages/stdlib/strings.pg";
+import {Source,Scan} from "packages/source";
+
+// Keep selectors, custom properties, strings and values intact. Only property
+// names are converted. A colon in a URL, media query or pseudo-class is data.
+component Styles {
+    function property(name:string):string {
+        if(name.startsWith("--")){return name;}
+        let out:int[]=[];
+        for(i in 0..name.length){
+            let c=name[i];
+            if(c>=65 && c<=90){out.push(45);c+=32;}
+            out.push(c);
+        }
+        return StringUtils.fromUnits(out);
+    }
+    function trivia(s:Source):string {
+        let begin=s.at;Scan.space(s);
+        while(Scan.starts(s,"/*")){
+            s.at+=2;Scan.through(s,"*/");Scan.space(s);
+        }
+        return Scan.since(s,begin);
+    }
+    function step(s:Source,c:int,stack:int[]):void {
+        if(c==34 || c==39){Scan.quote(s);}
+        else if(Scan.starts(s,"/*")){s.at+=2;Scan.through(s,"*/");}
+        else if(c==92){s.at++;Scan.advance(s);}
+        else if(c==40 || c==91){stack.push(c==40?41:93);s.at++;}
+        else{
+            if(c==41 || c==93){this.close(s,c,stack);}
+            s.at++;
+        }
+    }
+    function close(s:Source,c:int,stack:int[]):void {
+        if(stack.length==0 || stack.pop()!=c){Scan.fail(s,"Unbalanced style expression");}
+    }
+    function part(s:Source,selector:bool):string {
+        let begin=s.at;let stack:int[]=[];
+        while(true){
+            let c=Scan.peek(s);
+            if(c<0){Scan.fail(s,"Unclosed style block");}
+            if(c==123 || c==125 || (c==59 && stack.length==0)){break;}
+            this.step(s,c,stack);
+        }
+        if(s.at==begin || stack.length!=0){Scan.fail(s,selector?"Invalid selector":"Invalid property value");}
+        return Scan.since(s,begin);
+    }
+    function fields(s:Source,out:string[]):void {
+        while(true){
+            out.push(this.trivia(s));
+            if(Scan.match(s,125)){out.push("}");return;}
+            let name=Scan.name(s,true);
+            out.push(this.property(name));out.push(this.trivia(s));
+            Scan.want(s,58);out.push(":");out.push(this.trivia(s));
+            out.push(this.part(s,false));
+            if(Scan.match(s,59)){out.push(";");}
+            else if(Scan.peek(s)!=125){Scan.fail(s,"Expected ';' or '}' after property");}
+        }
+    }
+    function rules(s:Source,out:string[],depth:int):void {
+        if(depth>32){Scan.fail(s,"Too many nested rules");}
+        while(true){
+            out.push(this.trivia(s));
+            if(Scan.match(s,125)){return;}
+            let selector=this.part(s,true);
+            out.push(selector);
+            if(selector.startsWith("@") && Scan.match(s,59)){out.push(";");}
+            else{
+                Scan.want(s,123);out.push("{");
+                if(selector.startsWith("@") && !selector.startsWith("@font-face") && !selector.startsWith("@page")){
+                    this.rules(s,out,depth+1);out.push("}");
+                }else{this.fields(s,out);}
+            }
+        }
+    }
+    function block(s:Source):string {
+        Scan.want(s,123);Scan.line(s);
+        let out:string[]=[];
+        this.rules(s,out,0);
+        let css=out.join("");
+        if(StringUtils.contains(StringUtils.toLowerCase(css),"</style")){Scan.fail(s,"Unexpected style closing tag");}
+        return css;
+    }
+}
+export {Styles}

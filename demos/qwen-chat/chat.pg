@@ -1,0 +1,101 @@
+import {Arguments,Options} from "./native/arguments.pg";
+import {Guest} from "packages/node/instance.pg";
+import {Process,System,Json,IO,Fs,Path} from "packages/node";
+import {Generate,Answer} from "./generate.pg";
+import {Session} from "./session.pg";
+
+component Chat {
+    function help():void {
+        IO.print("pengu demo qwen-chat --node MODEL [QUESTION] [-n 64] [--context 1024] [--workers N] [--json] [--stats] [--raw | --console]");
+        IO.print("Omit QUESTION for interactive chat or to read standard input. Use /reset and /exit to control chat.");
+        IO.print("To save scores, pass --ids '[1,2]' --dump-logits NEW_FILE.");
+    }
+    function receive(line:bool):int[] {
+        let data:int[]=[];
+        while(true){
+            let chunk=System.readInput(line?1:4096);
+            if(chunk.length==0){
+                if(line && data.length==0){return IO.utf8("/exit");}
+                break;
+            }
+            if(line && chunk[0]==10){break;}
+            this.append(data,chunk);
+            if(this.full(line,data.length)){break;}
+        }
+        return data;
+    }
+    function full(line:bool,n:int):bool {return !line && n>4096;}
+    function append(data:int[],chunk:int[]):void {
+        for(b of chunk){if(data.length<4097){data.push(b);}}
+    }
+    function input(line:bool):string {
+        let data=this.receive(line);
+        if(data.length>4096){throw "Input exceeds 4096 UTF-8 bytes";}
+        if(line && data.length>0 && data[data.length-1]==13){data.pop();}
+        return IO.decode(data);
+    }
+    function reply(id:int,o:Options,text:string):Answer {
+        let ids=Generate.tokens(id,text,o.mode);
+        let remaining=o.context-Session.call(id,"position",[])-Guest.array(id,ids).length;
+        if(remaining<1){throw "Context is full. Use /reset or a shorter message.";}
+        let n=o.limit<remaining?o.limit:remaining;
+        return Generate.run(id,ids,n,o.interactive,!o.json);
+    }
+    function dialog(id:int,o:Options):void {
+        IO.print("Qwen Chat  /  Pengu   ·   CPU   ·   "+o.workers+" workers   ·   /reset   /exit");
+        while(true){
+            System.print("You  › ");
+            try{
+                let line=this.input(true);
+                if(line=="/exit"){return;}
+                if(line=="/reset"){Session.action(id,"reset",[]);continue;}
+                if(line==""){continue;}
+                System.print("Qwen Chat › ");this.reply(id,o,line);
+            }catch(why){
+                if(!why.startsWith("Context is full") && !why.startsWith("Input exceeds")){throw why;}
+                System.error(why+"\n");
+            }
+        }
+    }
+    function save(id:int,o:Options):void {
+        let ids=Json.ints(Json.parse(o.ids));
+        if(ids.length==0 || ids.length>o.context){throw "invalid --ids input";}
+        let file=Fs.temp("")+"/scores.bin";let dst=Guest.allocate(id,248320);
+        for(i in 0..ids.length){
+            Session.action(id,"step",[ids[i],1]);Session.action(id,"logits",[dst]);
+            Guest.save(id,file,dst+4,248320*4,i>0);
+        }
+        if(Fs.file(o.dump)){throw "Output already exists: "+o.dump;}
+        Fs.copy(file,o.dump);
+    }
+    function summary(r:Answer,o:Options,width:int,start:long):void {
+        if(o.json){IO.print(Json.dump(Generate.json(r,width,o.workers)));}
+        let prompt="Prompt "+Generate.millis(r.prefill)+" ms | ";
+        if(o.stats){
+            let total=Generate.millis(System.now()-start);
+            System.error(prompt+"Decode "+Generate.millis(r.decode)+" ms | Total "+total+" ms\n");
+        }else if(!o.json){
+            System.error(prompt+"Generated "+r.output.length+" tokens | "+(r.ended?"EOS":"limit")+"\n");
+        }
+    }
+    function execute(id:int,o:Options,start:long):void {
+        let width=Session.call(id,"initModel",[]);
+        Session.action(id,"begin",[o.context]);
+        if(o.stats){System.error("WebAssembly SIMD | initialized in "+Generate.millis(System.now()-start)+" ms\n");}
+        if(o.mode==3){this.save(id,o);return;}
+        if(o.interactive){this.dialog(id,o);return;}
+        let query=o.query.length==0?this.input(false):o.query.join(" ");
+        this.summary(this.reply(id,o,query),o,width,start);
+    }
+    function run(args:string[]):void {
+        let o=Arguments.parse(args,System.cores(),System.isTTY());
+        if(o.help){this.help();return;}
+        let start=System.now();let id=Session.open(o.file,o.workers);
+        try{this.execute(id,o,start);}catch(why){Guest.close(id);throw why;}
+        Guest.close(id);
+    }
+    function main():void {
+        try{this.run(Process.args());}catch(why){System.fail("Qwen Chat: "+why);}
+    }
+}
+export {Chat}

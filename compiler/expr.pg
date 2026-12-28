@@ -1,0 +1,299 @@
+import {Series} from "./series.pg";
+import {Construct} from "./construct.pg";
+import {Receivers} from "./receivers.pg";
+import {Guards} from "./guards.pg";
+import {Branches} from "./branches.pg";
+import {C, Context} from "./context.pg";
+import {Types} from "./types.pg";
+import {Write} from "./write.pg";
+import {Operators} from "./operators.pg";
+import {Locals} from "./locals.pg";
+// Recursive descent and precedence climbing share the same typed emitter.
+import {Tasks} from "./tasks.pg";
+import {Mapping} from "./mapping.pg";
+import {Values} from "./values.pg";
+import {Packed} from "./packed.pg";
+import {Intrinsics} from "./intrinsics.pg";
+import {Members} from "./members.pg";
+import {Unions} from "./unions.pg";
+import {ModelTable} from "./model.pg";
+import {Generics} from "./generics.pg";
+import {Lambda} from "./lambda.pg";
+import {Callable} from "./callable.pg";
+import {Mutations} from "./mutations.pg";
+component Expr {
+    function lambda(c:C,want:int,infer:bool):int {
+        let f=Lambda.header(c,want);
+        if(infer && f.flavor==7){f.res=0;}
+        if(f.res==0){
+            if(f.flavor!=7){Context.fail(c,371);}
+            let old=c.base;let live=c.live;let next=c.next;
+            let used=c.used;let pc=c.pc;let last=c.last;let marks=c.marks.length;let decisions=c.decisions;
+            Lambda.bind(c,f);
+            f.res=this.read(c,0);
+            c.base=old;c.live=live;c.next=next;
+            c.used=used;c.pc=pc;c.last=last;c.marks.resize(marks,0);c.decisions=decisions;
+        }
+        return Lambda.finish(c,f);
+    }
+    function vector(c:C,want:int):int {
+        Context.need(c,91);
+        let el=Construct.element(want);
+        let n=0;
+        while(!Context.eat(c,93)){
+            el=this.read(c,el);
+            if(el==3){Context.fail(c,164);}
+            n=n+1;
+            if(Context.peek(c)!=93){Context.need(c,44);}
+        }
+        return Construct.vector(c,el,n);
+    }
+    function object(c:C,want:int):int {
+        let slots=Construct.fields(c,want);
+        while(!Context.eat(c,125)){
+            let key=Construct.field(c,want,slots);
+            let ty=this.read(c,c.shapes[want-100].fields[key].ty);
+            Construct.assign(c,slots,key,ty);
+        }
+        return Members.finish(c,want,slots);
+    }
+    function fill(c:C,want:int):int {
+        let named=Construct.start(c);
+        this.read(c,1);
+        let el=this.read(c,Construct.value(c,want,named));
+        return Construct.filled(c,want,el);
+    }
+    function invoke(c:C,id:int):int {
+        let f=Types.descriptor(c,id);
+        let args=Generics.arguments(c,id);
+        Context.need(c,40);
+        let n=f.receiver!=0 && f.flavor!=6?1:0;
+        while(!Context.eat(c,41)){
+            if(n>=f.types.length){Context.fail(c,166);}
+            let got=this.read(c,Generics.want(c,f.types[n],args));
+            Generics.infer(c,f.types[n],got,args);
+            n=n+1;
+            if(Context.peek(c)!=41){Context.need(c,44);}
+        }
+        return Tasks.invoke(c,id,args,n);
+    }
+    function named(c:C):int {
+        let id=Members.value(c);
+        if(id<0){return -id;}
+        return this.invoke(c,id);
+    }
+    // A receiver already occupies the first argument slot. Use the same
+    // signature, type checks and opcode as the functional spelling.
+    function builtin(c:C,id:int,receiver:int):int {
+        let types=Receivers.arguments(c,id,receiver);
+        let first=receiver==0?0:1;
+        if(first==1){Types.need(c,types[0],receiver);}
+        Context.need(c,40);
+        if(id==123 && Context.eat(c,41)){Write.two(c,5,1004,1);return 1004;}
+        let i=first;
+        while(i<types.length){
+            if(first==1 && Context.peek(c)==41 && Receivers.omitted(c,id,i)){i=i+1;continue;}
+            if(i!=first){Context.need(c,44);}
+            this.read(c,types[i]);
+            i=i+1;
+        }
+        Context.need(c,41);
+        return Receivers.result(c,id,receiver);
+    }
+    function atom(c:C,want:int):int {
+        let k=Context.peek(c);
+        if(Lambda.starts(c)){return this.lambda(c,want,false);}
+        if(k==91){return this.vector(c,want);}
+        if(k==123){return this.object(c,want);}
+        if(Intrinsics.supported(k)){
+            if(k==285 && Members.extension(c)){return this.named(c);}
+            return this.builtin(c,Intrinsics.resolve(c,Context.take(c)),0);
+        }
+        return this.primary(c,k,want);
+    }
+    function primary(c:C,k:int,want:int):int {
+        if(k==219){if(Locals.find(c,k)>=0){return this.named(c);}return this.fill(c,want);}
+        if(Construct.array(c)){return this.fill(c,want);}
+        if(Context.identifier(k) || k==214){return this.named(c);}
+        if(Context.eat(c,40)){
+            let ty=this.parsed(c,want==8?8:0);
+            Context.need(c,41);
+            return ty;
+        }
+        return Values.primitive(c,k,want);
+    }
+    function argument(c:C,key:int=0):void {
+        if(key!=0 && !Packed.hasIndex(key)){return;}
+        Context.need(c,40);this.read(c,1);Context.need(c,41);
+    }
+    function packed(c:C,ty:int):int {
+        if(Context.eat(c,252)){this.argument(c);Packed.clear(c);return 3;}
+        let kind=ty;
+        let offset=0;
+        let dynamic=false;
+        while(kind!=1){
+            let item=Packed.field(c,kind);
+            offset=offset+item.start;
+            if(item.count>0){
+                if(Context.eat(c,46)){
+                    let key=Packed.property(c,dynamic);
+                    this.argument(c,key);
+                    Packed.metadata(c,key,item,offset);return 1;
+                }
+                if(!Context.eat(c,91)){Context.fail(c,307);}
+                let at=Packed.literal(c,item);
+                if(at<0){this.read(c,1);Packed.checked(c,item,dynamic);dynamic=true;}
+                else{offset=offset+at;}
+                Context.need(c,93);
+            }
+            kind=item.kind;
+            if(kind!=1){Context.need(c,46);}
+        }
+        Write.one(c,1,offset);
+        if(dynamic){Write.two(c,15,43,1);}
+        Write.one(c,8,1001);
+        return 1;
+    }
+
+    function concat(c:C,ty:int):int {
+        let parts=[Locals.save(c,ty)];
+        while(!Context.eat(c,41)){
+            let value=this.parsed(c,Series.hint(c,ty));
+            parts.push(Series.part(c,ty,value));
+            if(Context.peek(c)!=41){Context.need(c,44);}
+        }
+        return Series.concat(c,ty,parts);
+    }
+    function serial(c:C,ty:int,kind:int):int {
+        Context.need(c,40);
+        if(kind==3){return this.concat(c,ty);}
+        let fn=0;
+        if(Lambda.starts(c)){fn=this.lambda(c,Series.signature(c,ty,kind),kind==2);}
+        else{fn=this.read(c,0);}
+        return Series.apply(c,ty,kind,fn);
+    }
+    function arrayCall(c:C,ty:int,k:int):int {
+        let kind=Series.kind(c,k);
+        if(kind!=0){return this.serial(c,ty,kind);}
+        if(k==304){return Mapping.map(c,ty);}
+        let op=Operators.arrayMethod(k);
+        if(op==0){Context.fail(c,170);}
+        Context.need(c,40);
+        if(op>=3){this.read(c,1);}
+        if(op==3 || op==5){Context.need(c,44);}
+        if(op%2==1){this.read(c,ty-1000);}
+        Context.need(c,41);
+        Write.two(c,6,ty,op);
+        return op%2==0?ty-1000:3;
+    }
+    function member(c:C,ty:int):int {
+        if(ModelTable.packed(ty)){return this.packed(c,ty);}
+        let k=Context.take(c);
+        if(k==220 && ModelTable.vector(ty)){Write.one(c,7,ty);return 1;}
+        let op=Receivers.lookup(c,ty,k);
+        if(op>=0){return this.builtin(c,op,ty);}
+        if(ModelTable.vector(ty)){return this.arrayCall(c,ty,k);}
+        let id=Members.resolve(c,ty,k);
+        if(id>=0 && Generics.invocation(c)){return this.invoke(c,id);}
+        return Members.project(c,ty,k,id);
+    }
+    function prefix(c:C,want:int):int {
+        let k=Context.peek(c);
+        if(Context.eat(c,292)){
+            if(Tasks.direct(c)){return Tasks.wait(c,this.named(c));}
+            return Tasks.join(c);
+        }
+        if(Context.eat(c,303)){
+            let id=Mapping.start(c);
+            this.read(c,1001);Context.need(c,44);this.read(c,1);
+            return Mapping.reduce(c,id);
+        }
+        if(k==45 && c.tok[c.pos+1]==1){return this.continueWith(c,Values.number(c,want),false);}
+        if(Mutations.adjacent(c)){
+            Context.take(c);Context.take(c);
+            let ty=this.prefix(c,0);
+            return Mutations.before(c,k,ty,want== -1);
+        }
+        if(Operators.unarySign(k)){
+            Context.take(c);
+            return Operators.unary(c,k,this.prefix(c,want==8?8:0));
+        }
+        return this.continueWith(c,this.atom(c,want),want== -1);
+    }
+    function continueWith(c:C,first:int,discard:bool):int {
+        let ty=first;
+        let more=true;
+        while(more){
+            if(ModelTable.callable(ty) && Context.peek(c)==40){ty=this.builtin(c,ty,0);}
+            else if(Context.eat(c,91)){this.read(c,1);ty=Members.element(c,ty);}
+            else if(Context.eat(c,46)){ty=this.member(c,ty);}
+            else if(Context.eat(c,301)){Unions.convert(c,ty,Types.single(c,false),38);ty=2;}
+            else if(Context.eat(c,306)){ty=Values.cast(c,ty);}
+            else if(Mutations.postfix(c)){return Mutations.increment(c,ty,discard);}
+            else{more=false;}
+        }
+        return ty;
+    }
+    function logic(c:C,level:int,left:int):int {
+        Locals.decision(c);
+        Types.need(c,2,left);
+        let guard=Guards.current(c);
+        let skip=Branches.begin(c,2);
+        if(level==3){
+            Guards.select(c,guard);
+            Types.need(c,2,this.binary(c,level+1,2));
+        }else{Write.one(c,2,1);}
+        let end=Branches.otherwise(c,skip);
+        if(level==2){
+            Guards.select(c,-guard);
+            Types.need(c,2,this.binary(c,level+1,2));
+        }else{Write.one(c,2,0);}
+        Branches.close(c,end);
+        Guards.clear(c,guard);
+        if(level==3){Guards.conjunction(c,guard);}
+        return 2;
+    }
+    function binary(c:C,min:int,want:int):int {
+        let ty=this.prefix(c,want);
+        let level=Operators.priority(Context.peek(c));
+        while(level>=min){
+            let k=Context.take(c);
+            if(level<=3){ty=this.logic(c,level,ty);}
+            else{
+                let rhs=this.binary(c,level+1,ty==8?8:0);
+                ty=Operators.binary(c,k,ty,rhs);
+            }
+            level=Operators.priority(Context.peek(c));
+        }
+        return ty;
+    }
+    function choice(c:C,want:int,ty:int):int {
+        Locals.decision(c);
+        Types.need(c,2,ty);
+        let guard=Guards.current(c);Guards.select(c,guard);
+        let mark=Write.mark(c,4,0);
+        let no=Write.branch(c,19);
+        let t=this.read(c,want);
+        if(mark>=0){c.marks[mark]=t;}
+        let end=Branches.otherwise(c,no);
+        Context.need(c,58);
+        Guards.select(c,-guard);
+        this.read(c,t);
+        Guards.clear(c,guard);Branches.close(c,end);return t;
+    }
+    function fallbackValue(c:C,ty:int):int {
+        let t=Unions.nonNull(c,ty);
+        let end=Branches.fallback(c,ty,t);
+        this.read(c,t);
+        Branches.close(c,end);
+        return t;
+    }
+    function parsed(c:C,want:int):int {
+        let ty=this.binary(c,2,want);
+        if(Context.eat(c,16191)){ty=this.fallbackValue(c,ty);}
+        if(Context.eat(c,63)){ty=this.choice(c,want<0?0:want,ty);}
+        return ty;
+    }
+    function read(c:C,want:int):int {return Operators.widen(c,want,this.parsed(c,want));}
+}
+export {Expr}

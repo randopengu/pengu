@@ -1,0 +1,19 @@
+import {McpServer} from "packages/mcp";
+import {McpStdio} from "packages/mcp/stdio.pg";
+import {PortableJson} from "packages/json";
+
+component McpExample {
+    function invoke(name:string,args:string):string {
+        let doc=PortableJson.parse(args);
+        let id=PortableJson.get(doc,doc.root,"text");
+        if(id<0 || doc.nodes[id].kind!="string"){throw "Expected text";}
+        return doc.nodes[id].text;
+    }
+    function main():void {
+        let server=McpServer("pengu-echo","1.0.0");
+        server.tool("echo","Return the supplied text",
+            "{\"type\":\"object\",\"properties\":{\"text\":{\"type\":\"string\"}},\"required\":[\"text\"]}");
+        McpStdio.serve(server,(name,args)=>this.invoke(name,args));
+    }
+}
+export {McpExample}

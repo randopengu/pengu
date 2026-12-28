@@ -1,0 +1,425 @@
+// Integer 3D graphics library (Q12 fixed-point, scale = 4096)
+// Features: interpolated trig, full rotation, vector3 ops, perspective,
+// Bresenham lines, scanline triangle fill, directional lighting, isqrt.
+
+export component Graphics3D {
+    const Q: int = 4096;
+
+    // === TRIG: 24-point sin table, linearly interpolated for 1° accuracy ===
+    function sin24(i: int): int {
+        if (i == 0) { return 0; }
+        if (i == 1) { return 1060; }
+        if (i == 2) { return 2048; }
+        if (i == 3) { return 2896; }
+        if (i == 4) { return 3547; }
+        if (i == 5) { return 3956; }
+        if (i == 6) { return 4096; }
+        if (i == 7) { return 3956; }
+        if (i == 8) { return 3547; }
+        if (i == 9) { return 2896; }
+        if (i == 10) { return 2048; }
+        if (i == 11) { return 1060; }
+        if (i == 12) { return 0; }
+        if (i == 13) { return -1060; }
+        if (i == 14) { return -2048; }
+        if (i == 15) { return -2896; }
+        if (i == 16) { return -3547; }
+        if (i == 17) { return -3956; }
+        if (i == 18) { return -4096; }
+        if (i == 19) { return -3956; }
+        if (i == 20) { return -3547; }
+        if (i == 21) { return -2896; }
+        if (i == 22) { return -2048; }
+        if (i == 23) { return -1060; }
+        return 0;
+    }
+
+    // Interpolated sin: degree input, Q12 output
+    function sinQ(deg: int): int {
+        let d: int = deg % 360;
+        if (d < 0) { d = d + 360; }
+        let idx: int = d / 15;
+        let frac: int = d - idx * 15;
+        let v0: int = this.sin24(idx);
+        let next: int = idx + 1;
+        if (next >= 24) { next = 0; }
+        let v1: int = this.sin24(next);
+        return v0 + (v1 - v0) * frac / 15;
+    }
+
+    // Interpolated cos: degree input, Q12 output
+    function cosQ(deg: int): int {
+        return this.sinQ(deg + 90);
+    }
+
+    // === INTEGER SQRT (Babylonian) ===
+    function isqrt(n: int): int {
+        if (n <= 0) { return 0; }
+        if (n < 2) { return n; }
+        let x: int = n;
+        let y: int = (x + 1) / 2;
+        while (y < x) { x = y; y = (x + n / x) / 2; }
+        return x;
+    }
+
+    function abs(v: int): int { if (v < 0) { return -v; } return v; }
+    function min(a: int, b: int): int { if (a < b) { return a; } return b; }
+    function max(a: int, b: int): int { if (a > b) { return a; } return b; }
+    function clamp(v: int, lo: int, hi: int): int {
+        if (v < lo) { return lo; } if (v > hi) { return hi; } return v;
+    }
+
+    // === VECTOR3 (stored as 3 ints at memory ptr: [x, y, z] each 4 bytes) ===
+    function v3set(ptr: int, x: int, y: int, z: int): void {
+        memStore(ptr, x); memStore(ptr + 4, y); memStore(ptr + 8, z);
+    }
+    function v3x(ptr: int): int { return memLoad(ptr); }
+    function v3y(ptr: int): int { return memLoad(ptr + 4); }
+    function v3z(ptr: int): int { return memLoad(ptr + 8); }
+
+    function v3add(dst: int, a: int, b: int): void {
+        memStore(dst, memLoad(a) + memLoad(b));
+        memStore(dst + 4, memLoad(a + 4) + memLoad(b + 4));
+        memStore(dst + 8, memLoad(a + 8) + memLoad(b + 8));
+    }
+    function v3sub(dst: int, a: int, b: int): void {
+        memStore(dst, memLoad(a) - memLoad(b));
+        memStore(dst + 4, memLoad(a + 4) - memLoad(b + 4));
+        memStore(dst + 8, memLoad(a + 8) - memLoad(b + 8));
+    }
+    function v3scale(dst: int, src: int, s: int): void {
+        memStore(dst, memLoad(src) * s / Q);
+        memStore(dst + 4, memLoad(src + 4) * s / Q);
+        memStore(dst + 8, memLoad(src + 8) * s / Q);
+    }
+    function v3dot(a: int, b: int): int {
+        let ax: int = memLoad(a); let ay: int = memLoad(a + 4); let az: int = memLoad(a + 8);
+        let bx: int = memLoad(b); let by: int = memLoad(b + 4); let bz: int = memLoad(b + 8);
+        return (ax * bx + ay * by + az * bz) / Q;
+    }
+    function v3cross(dst: int, a: int, b: int): void {
+        let ax: int = memLoad(a); let ay: int = memLoad(a + 4); let az: int = memLoad(a + 8);
+        let bx: int = memLoad(b); let by: int = memLoad(b + 4); let bz: int = memLoad(b + 8);
+        memStore(dst, (ay * bz - az * by) / Q);
+        memStore(dst + 4, (az * bx - ax * bz) / Q);
+        memStore(dst + 8, (ax * by - ay * bx) / Q);
+    }
+    function v3len(ptr: int): int {
+        let x: int = memLoad(ptr); let y: int = memLoad(ptr + 4); let z: int = memLoad(ptr + 8);
+        return this.isqrt(x * x / Q + y * y / Q + z * z / Q) * 64;
+    }
+    function v3norm(dst: int, src: int): void {
+        let len: int = this.v3len(src);
+        if (len < 1) { len = 1; }
+        memStore(dst, memLoad(src) * Q / len);
+        memStore(dst + 4, memLoad(src + 4) * Q / len);
+        memStore(dst + 8, memLoad(src + 8) * Q / len);
+    }
+
+    // === ROTATION (degree input, operates on Q12 coords) ===
+    function rotX_y(wy: int, wz: int, deg: int): int {
+        let c: int = this.cosQ(deg); let s: int = this.sinQ(deg);
+        return (wy * c - wz * s) / Q;
+    }
+    function rotX_z(wy: int, wz: int, deg: int): int {
+        let c: int = this.cosQ(deg); let s: int = this.sinQ(deg);
+        return (wy * s + wz * c) / Q;
+    }
+    function rotY_x(wx: int, wz: int, deg: int): int {
+        let c: int = this.cosQ(deg); let s: int = this.sinQ(deg);
+        return (wx * c + wz * s) / Q;
+    }
+    function rotY_z(wx: int, wz: int, deg: int): int {
+        let c: int = this.cosQ(deg); let s: int = this.sinQ(deg);
+        let nx: int = 0 - wx;
+        return nx * s / Q + wz * c / Q;
+    }
+    function rotZ_x(wx: int, wy: int, deg: int): int {
+        let c: int = this.cosQ(deg); let s: int = this.sinQ(deg);
+        return (wx * c - wy * s) / Q;
+    }
+    function rotZ_y(wx: int, wy: int, deg: int): int {
+        let c: int = this.cosQ(deg); let s: int = this.sinQ(deg);
+        return (wx * s + wy * c) / Q;
+    }
+
+    // Rotate vec3 at src around X axis, write to dst
+    function rotXv(dst: int, src: int, deg: int): void {
+        let x: int = memLoad(src); let y: int = memLoad(src + 4); let z: int = memLoad(src + 8);
+        memStore(dst, x);
+        memStore(dst + 4, this.rotX_y(y, z, deg));
+        memStore(dst + 8, this.rotX_z(y, z, deg));
+    }
+    // Rotate vec3 around Y axis
+    function rotYv(dst: int, src: int, deg: int): void {
+        let x: int = memLoad(src); let y: int = memLoad(src + 4); let z: int = memLoad(src + 8);
+        memStore(dst, this.rotY_x(x, z, deg));
+        memStore(dst + 4, y);
+        memStore(dst + 8, this.rotY_z(x, z, deg));
+    }
+    // Rotate vec3 around Z axis
+    function rotZv(dst: int, src: int, deg: int): void {
+        let x: int = memLoad(src); let y: int = memLoad(src + 4); let z: int = memLoad(src + 8);
+        memStore(dst, this.rotZ_x(x, y, deg));
+        memStore(dst + 4, this.rotZ_y(x, y, deg));
+        memStore(dst + 8, z);
+    }
+
+    // === PERSPECTIVE PROJECTION ===
+    // Returns screen X given world coords, camera yaw (degrees), distance (Q12), center, scale
+    function perspX(wx: int, wy: int, wz: int, yawDeg: int, camDist: int, cx: int, scale: int): int {
+        let xr: int = this.rotY_x(wx, wz, yawDeg);
+        let zr: int = this.rotY_z(wx, wz, yawDeg);
+        let d: int = zr + camDist;
+        if (d < 614) { d = 614; }
+        return cx + scale * xr / d;
+    }
+    function perspY(wx: int, wy: int, wz: int, yawDeg: int, camDist: int, cy: int, scale: int): int {
+        let zr: int = this.rotY_z(wx, wz, yawDeg);
+        let d: int = zr + camDist;
+        if (d < 614) { d = 614; }
+        return cy - scale * wy / d;
+    }
+    // Depth value (higher = farther) for painter's algorithm sorting
+    function perspZ(wx: int, wy: int, wz: int, yawDeg: int, camDist: int): int {
+        return this.rotY_z(wx, wz, yawDeg) + camDist;
+    }
+    // Scale factor at depth (Q12): how large objects appear
+    function perspScale(wz: int, yawDeg: int, camDist: int, baseScale: int): int {
+        let zr: int = wz + camDist;
+        if (zr < 614) { zr = 614; }
+        return baseScale * camDist / zr;
+    }
+
+    // Full camera transform: pitch + yaw rotation then project
+    function camProjX(wx: int, wy: int, wz: int, yawDeg: int, pitchDeg: int, camDist: int, cx: int, scale: int): int {
+        let ry: int = this.rotX_y(wy, wz, pitchDeg);
+        let rz: int = this.rotX_z(wy, wz, pitchDeg);
+        return this.perspX(wx, ry, rz, yawDeg, camDist, cx, scale);
+    }
+    function camProjY(wx: int, wy: int, wz: int, yawDeg: int, pitchDeg: int, camDist: int, cy: int, scale: int): int {
+        let ry: int = this.rotX_y(wy, wz, pitchDeg);
+        let rz: int = this.rotX_z(wy, wz, pitchDeg);
+        return this.perspY(wx, ry, rz, yawDeg, camDist, cy, scale);
+    }
+
+    // === BRESENHAM LINE DRAWING ===
+    function drawLine(x0: int, y0: int, x1: int, y1: int, r: int, g: int, b: int): void {
+        canvasColor(r, g, b);
+        let dx: int = this.abs(x1 - x0);
+        let dy: int = this.abs(y1 - y0);
+        let sx: int = 1; if (x0 > x1) { sx = -1; }
+        let sy: int = 1; if (y0 > y1) { sy = -1; }
+        let err: int = dx - dy;
+        let cx: int = x0;
+        let cy: int = y0;
+        let steps: int = 0;
+        let maxSteps: int = dx + dy + 1;
+        while (steps < maxSteps) {
+            canvasRect(cx, cy, 1, 1);
+            if (cx == x1 && cy == y1) { steps = maxSteps; }
+            else {
+                let e2: int = err * 2;
+                if (e2 > 0 - dy) { err = err - dy; cx = cx + sx; }
+                if (e2 < dx) { err = err + dx; cy = cy + sy; }
+            }
+            steps += 1;
+        }
+    }
+
+    // Draw a thick line (width in pixels)
+    function drawLineThick(x0: int, y0: int, x1: int, y1: int, w: int, r: int, g: int, b: int): void {
+        canvasColor(r, g, b);
+        let dx: int = this.abs(x1 - x0);
+        let dy: int = this.abs(y1 - y0);
+        let sx: int = 1; if (x0 > x1) { sx = -1; }
+        let sy: int = 1; if (y0 > y1) { sy = -1; }
+        let err: int = dx - dy;
+        let cx: int = x0;
+        let cy: int = y0;
+        let hw: int = w / 2;
+        let steps: int = 0;
+        let maxSteps: int = dx + dy + 1;
+        while (steps < maxSteps) {
+            canvasRect(cx - hw, cy - hw, w, w);
+            if (cx == x1 && cy == y1) { steps = maxSteps; }
+            else {
+                let e2: int = err * 2;
+                if (e2 > 0 - dy) { err = err - dy; cx = cx + sx; }
+                if (e2 < dx) { err = err + dx; cy = cy + sy; }
+            }
+            steps += 1;
+        }
+    }
+
+    // 3D line: project both endpoints then draw
+    function drawLine3d(ax: int, ay: int, az: int, bx: int, by: int, bz: int,
+                        yawDeg: int, camDist: int, cx: int, cy: int, scale: int,
+                        r: int, g: int, b: int): void {
+        let sx0: int = this.perspX(ax, ay, az, yawDeg, camDist, cx, scale);
+        let sy0: int = this.perspY(ax, ay, az, yawDeg, camDist, cy, scale);
+        let sx1: int = this.perspX(bx, by, bz, yawDeg, camDist, cx, scale);
+        let sy1: int = this.perspY(bx, by, bz, yawDeg, camDist, cy, scale);
+        this.drawLine(sx0, sy0, sx1, sy1, r, g, b);
+    }
+
+    // === SCANLINE TRIANGLE FILL ===
+    function fillTriangle(x0: int, y0: int, x1: int, y1: int, x2: int, y2: int,
+                          r: int, g: int, b: int): void {
+        canvasColor(r, g, b);
+        // Sort vertices by y: t0.y <= t1.y <= t2.y
+        let tx0: int = x0; let ty0: int = y0;
+        let tx1: int = x1; let ty1: int = y1;
+        let tx2: int = x2; let ty2: int = y2;
+        let tmp: int = 0;
+        if (ty0 > ty1) { tmp=tx0; tx0=tx1; tx1=tmp; tmp=ty0; ty0=ty1; ty1=tmp; }
+        if (ty1 > ty2) { tmp=tx1; tx1=tx2; tx2=tmp; tmp=ty1; ty1=ty2; ty2=tmp; }
+        if (ty0 > ty1) { tmp=tx0; tx0=tx1; tx1=tmp; tmp=ty0; ty0=ty1; ty1=tmp; }
+
+        let totalH: int = ty2 - ty0;
+        if (totalH == 0) { return; }
+        let y: int = ty0;
+        while (y <= ty2) {
+            let second: int = 0;
+            if (y > ty1 || ty1 == ty0) { second = 1; }
+            let segH: int = 0;
+            if (second == 1) { segH = ty2 - ty1; } else { segH = ty1 - ty0; }
+            if (segH == 0) { segH = 1; }
+            let alpha: int = (y - ty0) * Q / totalH;
+            let beta: int = 0;
+            if (second == 1) { beta = (y - ty1) * Q / segH; }
+            else { beta = (y - ty0) * Q / segH; }
+            let xa: int = tx0 + (tx2 - tx0) * alpha / Q;
+            let xb: int = 0;
+            if (second == 1) { xb = tx1 + (tx2 - tx1) * beta / Q; }
+            else { xb = tx0 + (tx1 - tx0) * beta / Q; }
+            if (xa > xb) { tmp = xa; xa = xb; xb = tmp; }
+            canvasRect(xa, y, xb - xa + 1, 1);
+            y += 1;
+        }
+    }
+
+    // Filled 3D triangle: project 3 world vertices, fill on screen
+    function fillTri3d(ax: int, ay: int, az: int, bx: int, by: int, bz: int,
+                       cx: int, cy: int, cz: int,
+                       yawDeg: int, camDist: int, scrCx: int, scrCy: int, scale: int,
+                       r: int, g: int, b: int): void {
+        let sx0: int = this.perspX(ax, ay, az, yawDeg, camDist, scrCx, scale);
+        let sy0: int = this.perspY(ax, ay, az, yawDeg, camDist, scrCy, scale);
+        let sx1: int = this.perspX(bx, by, bz, yawDeg, camDist, scrCx, scale);
+        let sy1: int = this.perspY(bx, by, bz, yawDeg, camDist, scrCy, scale);
+        let sx2: int = this.perspX(cx, cy, cz, yawDeg, camDist, scrCx, scale);
+        let sy2: int = this.perspY(cx, cy, cz, yawDeg, camDist, scrCy, scale);
+        this.fillTriangle(sx0, sy0, sx1, sy1, sx2, sy2, r, g, b);
+    }
+
+    // === LIGHTING ===
+    // Compute face normal from 3 vertices (stored at memory ptrs), write to dst
+    function faceNormal(dst: int, v0: int, v1: int, v2: int, tmp1: int, tmp2: int): void {
+        this.v3sub(tmp1, v1, v0);
+        this.v3sub(tmp2, v2, v0);
+        this.v3cross(dst, tmp1, tmp2);
+        this.v3norm(dst, dst);
+    }
+
+    // Dot product of normal and light direction (both Q12 unit vectors)
+    // Returns 0..Q (clamped, no negative light)
+    function lightDot(nx: int, ny: int, nz: int, lx: int, ly: int, lz: int): int {
+        let d: int = (nx * lx + ny * ly + nz * lz) / Q;
+        if (d < 0) { d = 0; }
+        if (d > Q) { d = Q; }
+        return d;
+    }
+
+    // Shade a base color by intensity (0..Q) with ambient floor (0..Q)
+    function shade(base: int, intensity: int, ambient: int): int {
+        let light: int = ambient + (Q - ambient) * intensity / Q;
+        return base * light / Q;
+    }
+
+    // Compute lit color for a face: normal ptr, light dir ptr, base RGB, ambient (0..Q)
+    // Writes result RGB to rOut, gOut, bOut memory addresses
+    function litColor(normalPtr: int, lightPtr: int,
+                      baseR: int, baseG: int, baseB: int, ambient: int,
+                      rOut: int, gOut: int, bOut: int): void {
+        let nx: int = memLoad(normalPtr); let ny: int = memLoad(normalPtr + 4); let nz: int = memLoad(normalPtr + 8);
+        let lx: int = memLoad(lightPtr); let ly: int = memLoad(lightPtr + 4); let lz: int = memLoad(lightPtr + 8);
+        let intensity: int = this.lightDot(nx, ny, nz, lx, ly, lz);
+        memStore(rOut, this.shade(baseR, intensity, ambient));
+        memStore(gOut, this.shade(baseG, intensity, ambient));
+        memStore(bOut, this.shade(baseB, intensity, ambient));
+    }
+
+    // === CIRCLE (Midpoint algorithm) ===
+    function drawCircle(cx: int, cy: int, radius: int, r: int, g: int, b: int): void {
+        canvasColor(r, g, b);
+        let x: int = radius;
+        let y: int = 0;
+        let d: int = 1 - radius;
+        while (x >= y) {
+            canvasRect(cx + x, cy + y, 1, 1); canvasRect(cx - x, cy + y, 1, 1);
+            canvasRect(cx + x, cy - y, 1, 1); canvasRect(cx - x, cy - y, 1, 1);
+            canvasRect(cx + y, cy + x, 1, 1); canvasRect(cx - y, cy + x, 1, 1);
+            canvasRect(cx + y, cy - x, 1, 1); canvasRect(cx - y, cy - x, 1, 1);
+            y += 1;
+            if (d <= 0) { d = d + 2 * y + 1; }
+            else { x -= 1; d = d + 2 * (y - x) + 1; }
+        }
+    }
+
+    // Filled circle
+    function fillCircle(cx: int, cy: int, radius: int, r: int, g: int, b: int): void {
+        canvasColor(r, g, b);
+        let x: int = radius;
+        let y: int = 0;
+        let d: int = 1 - radius;
+        while (x >= y) {
+            canvasRect(cx - x, cy + y, x * 2 + 1, 1);
+            canvasRect(cx - x, cy - y, x * 2 + 1, 1);
+            canvasRect(cx - y, cy + x, y * 2 + 1, 1);
+            canvasRect(cx - y, cy - x, y * 2 + 1, 1);
+            y += 1;
+            if (d <= 0) { d = d + 2 * y + 1; }
+            else { x -= 1; d = d + 2 * (y - x) + 1; }
+        }
+    }
+
+    // === WIREFRAME BOX (axis-aligned, 12 edges) ===
+    function drawBox(x0: int, y0: int, z0: int, x1: int, y1: int, z1: int,
+                     yawDeg: int, camDist: int, cx: int, cy: int, scale: int,
+                     r: int, g: int, b: int): void {
+        // 4 bottom edges
+        this.drawLine3d(x0,y0,z0, x1,y0,z0, yawDeg,camDist,cx,cy,scale, r,g,b);
+        this.drawLine3d(x1,y0,z0, x1,y0,z1, yawDeg,camDist,cx,cy,scale, r,g,b);
+        this.drawLine3d(x1,y0,z1, x0,y0,z1, yawDeg,camDist,cx,cy,scale, r,g,b);
+        this.drawLine3d(x0,y0,z1, x0,y0,z0, yawDeg,camDist,cx,cy,scale, r,g,b);
+        // 4 top edges
+        this.drawLine3d(x0,y1,z0, x1,y1,z0, yawDeg,camDist,cx,cy,scale, r,g,b);
+        this.drawLine3d(x1,y1,z0, x1,y1,z1, yawDeg,camDist,cx,cy,scale, r,g,b);
+        this.drawLine3d(x1,y1,z1, x0,y1,z1, yawDeg,camDist,cx,cy,scale, r,g,b);
+        this.drawLine3d(x0,y1,z1, x0,y1,z0, yawDeg,camDist,cx,cy,scale, r,g,b);
+        // 4 vertical edges
+        this.drawLine3d(x0,y0,z0, x0,y1,z0, yawDeg,camDist,cx,cy,scale, r,g,b);
+        this.drawLine3d(x1,y0,z0, x1,y1,z0, yawDeg,camDist,cx,cy,scale, r,g,b);
+        this.drawLine3d(x1,y0,z1, x1,y1,z1, yawDeg,camDist,cx,cy,scale, r,g,b);
+        this.drawLine3d(x0,y0,z1, x0,y1,z1, yawDeg,camDist,cx,cy,scale, r,g,b);
+    }
+
+    // === GROUND GRID (XZ plane at y=0) ===
+    function drawGroundGrid(halfSize: int, step: int, yawDeg: int, camDist: int,
+                            cx: int, cy: int, scale: int, r: int, g: int, b: int): void {
+        let i: int = 0 - halfSize;
+        while (i <= halfSize) {
+            this.drawLine3d(i, 0, 0-halfSize, i, 0, halfSize, yawDeg, camDist, cx, cy, scale, r, g, b);
+            this.drawLine3d(0-halfSize, 0, i, halfSize, 0, i, yawDeg, camDist, cx, cy, scale, r, g, b);
+            i += step;
+        }
+    }
+
+    // === 3D AXES ===
+    function drawAxes(len: int, yawDeg: int, camDist: int, cx: int, cy: int, scale: int): void {
+        this.drawLine3d(0,0,0, len,0,0, yawDeg,camDist,cx,cy,scale, 255,50,50);
+        this.drawLine3d(0,0,0, 0,len,0, yawDeg,camDist,cx,cy,scale, 50,255,50);
+        this.drawLine3d(0,0,0, 0,0,len, yawDeg,camDist,cx,cy,scale, 50,50,255);
+    }
+}

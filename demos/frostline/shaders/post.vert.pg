@@ -1,0 +1,7 @@
+shader vertex Post {
+output uv:vec2;
+function main():void{
+    uv=vec2((gpu.vertexId<<1)&2,gpu.vertexId&2);
+    gpu.position=vec4(uv*2.-1.,0.,1.);
+}
+}

@@ -1,0 +1,84 @@
+import {Json,JsonData,Process,Result,Path,System} from "packages/node";
+import {Tools} from "../integration/common.pg";
+import {Config} from "./config.pg";
+import {Diagnostic} from "./diagnostic.pg";
+
+struct Outcome {kind:string,output:string,fault:int}
+
+component Oracle {
+    function same(a:int,b:int):bool {
+        if(a==0 || b==0){return a==b;}
+        return JsonData.equal(Json.dump(a),Json.dump(b));
+    }
+    function invoke(file:string,root:string,c:Config,fn:string,tier:string,input:int):Result {
+        let source=Path.extension(file)==".pg";
+        let check=c.mode=="compile";
+        let exe=source?Tools.file("bin/pengu"):Tools.native();
+        let args:string[]=[];
+        if(source){args.push(check?"check":"run");}
+        args.push(file);
+        if(!check){args.push(fn);}
+        if(source){
+            args.push("--root");args.push(root);
+            if(c.owned){args.push("--ownership");}
+        }
+        if(!check){args=args.concat("--args-stdin","--failure-site","--fuel",""+c.fuel,"--"+tier);}
+        return Process.run(exe,args,check?"":Json.dump(input),8000);
+    }
+    function execute(file:string,root:string,c:Config,fn:string,tier:string,input:int):Outcome {
+        let p=this.invoke(file,root,c,fn,tier,input);
+        let result:Outcome={kind:"success",output:p.stdout,fault:0};
+        if(p.status==0){return result;}
+        result.kind="invalid";
+        for(line of StringUtils.split(p.stderr,"\n")){
+            if(!StringUtils.startsWith(line,"{\"failure\":")){continue;}
+            result.fault=Json.parse(line);result.kind="trap";
+            let site=Json.get(result.fault,"site");
+            if(Json.kind(site)=="object"){Json.erase(site,"pc");}
+            break;
+        }
+        return result;
+    }
+    function trap(file:string,root:string,c:Config,input:int,out:Outcome):int {
+        if(out.kind!="trap"){return 0;}
+        let fault=out.fault;
+        if(c.tier=="jit"){
+            let vm=this.execute(file,root,c,c.fn,"vm",input);
+            if(vm.kind!="trap" || Json.str(vm.fault,"failure")!=Json.str(fault,"failure")){return 0;}
+            fault=vm.fault;
+        }
+        if(Json.kind(Json.get(fault,"site"))!="object"){return 0;}
+        Json.set(fault,"class","trap");return fault;
+    }
+    function shape(result:Outcome):string {
+        return result.kind=="trap"?Json.str(result.fault,"failure"):"success";
+    }
+    function compare(c:Config,a:Outcome,b:Outcome):int {
+        if(b.kind=="invalid"){return 0;}
+        let result=Json.object();Json.set(result,"class",c.mode);
+        if(a.kind=="success" && b.kind=="success" && a.output!=b.output){
+            Json.set(result,"failure","outputs differ");return result;
+        }
+        if(c.mode=="differential" && this.shape(a)!=this.shape(b)){
+            Json.set(result,"vm",this.shape(a));Json.set(result,"jit",this.shape(b));return result;
+        }
+        return 0;
+    }
+    function observe(file:string,root:string,c:Config,input:int):int {
+        if(c.mode=="compile"){return Diagnostic.signature(this.invoke(file,root,c,"","",0),root);}
+        let a=this.execute(file,root,c,c.fn,c.tier,input);
+        if(a.kind=="invalid"){return 0;}
+        if(c.mode=="trap"){return this.trap(file,root,c,input,a);}
+        if(c.mode=="property"){
+            let lines=StringUtils.split(Tools.trim(a.output),"\n");
+            if(a.kind=="success" && lines.length>0 && lines[lines.length-1]=="false"){
+                return Json.parse("{\"class\":\"property\",\"value\":false}");
+            }
+            return 0;
+        }
+        let other=c.against==""?c.fn:c.against;
+        let tier=c.mode=="differential"?"jit":c.tier;
+        return this.compare(c,a,this.execute(file,root,c,other,tier,input));
+    }
+}
+export {Oracle}

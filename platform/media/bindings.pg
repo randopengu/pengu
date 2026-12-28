@@ -1,0 +1,53 @@
+import {Utf} from "../../native/sys/utf8.pg";
+import {Memory} from "../../native/sys/memory.pg";
+import {Parse} from "../../native/sys/parse.pg";
+import {Sys} from "./sys.pg";
+
+// The native launcher and Node-API addon consume the same declarations the
+// Pengu compiler uses for web imports. Slot zero is reserved for configure.
+struct Method {name:string,arity:int}
+component Embedded {host function mediaApi():long;}
+component Bindings {
+    function parameters(s:string):int {
+        if(s==""){return 0;}
+        let args=StringUtils.split(s,",");
+        if(args.length>5){throw "media arity limit";}
+        for(arg of args){
+            let p=StringUtils.split(arg,":");
+            if(p.length!=2 || !Sys.name(p[0]) || p[1]!="int"){throw "invalid media parameter";}
+        }
+        return args.length;
+    }
+    function declare(line:string,methods:Method[]):void {
+        let parts=StringUtils.split(line,") function ");
+        if(parts.length!=2 || !StringUtils.endsWith(parts[1],"):int;")){throw "invalid media declaration";}
+        let id=Parse.i32(StringUtils.substring(parts[0],5,parts[0].length));
+        if(id!=methods.length){throw "unordered media capability";}
+        let sig=parts[1];
+        let start=StringUtils.indexOf(sig,"(");
+        if(start<=0 || start+7>sig.length){throw "invalid media signature";}
+        let name=StringUtils.substring(sig,0,start);
+        if(!Sys.name(name)){throw "invalid media slot";}
+        for(m of methods){if(m.name==name){throw "duplicate media slot";}}
+        let n=this.parameters(StringUtils.substring(sig,start+1,sig.length-6));
+        let m:Method={name:name,arity:n};
+        methods.push(m);
+    }
+    function register():Method[] {
+        let source=Embedded.mediaApi();
+        let text=Utf.decode(source+8,bridgeNarrow(Memory.get64(source)));
+        let reserved:Method={name:"configure",arity:1};
+        let methods=[reserved];
+        for(raw of StringUtils.split(text,"\n")){
+            let i=0;
+            while(i<raw.length && raw[i]<=32){i++;}
+            let end=raw.length;
+            while(end>i && raw[end-1]<=32){end--;}
+            let line=StringUtils.substring(raw,i,end);
+            if(StringUtils.startsWith(line,"host(")){this.declare(line,methods);}
+        }
+        if(methods.length==1){throw "missing media declarations";}
+        return methods;
+    }
+}
+export {Bindings,Method}

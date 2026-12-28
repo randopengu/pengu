@@ -1,0 +1,5 @@
+// Pure module-level business calculation. No component state.
+export function servicePercent(delivered:int,requested:int):int
+    where input: delivered>=0, requested>0, delivered<=requested {
+    return delivered*100/requested;
+}

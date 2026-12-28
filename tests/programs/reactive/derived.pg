@@ -1,0 +1,8 @@
+component Economy {
+    state { stock:int=10; price:int=2; tax:int=1; other:int=0; }
+    relation subtotal():int {this.stock*this.price}
+    relation total():int {this.subtotal+this.tax}
+    function run():int{return this.total+this.total;}
+    function setStock(n:int):int{this.stock=n;return this.total;}
+    function setOther(n:int):void{this.other=n;}
+}

@@ -1,0 +1,20 @@
+import {Assert,TestRunner} from "packages/test";
+import {FuzzyExample} from "./programs/packages/fuzzy.pg";
+import {Fuzzy} from "packages/fuzzy";
+
+component FuzzyTests {
+    function main():void {
+        let suite=TestRunner.suite("Fuzzy");
+        TestRunner.test(suite,"example",()=>{Assert.equal(FuzzyExample.main(),42);});
+        TestRunner.test(suite,"optimal alignment and original indices",()=>{
+            let match=Fuzzy.match("cat","c_xxx/cat");
+            Assert.array(match.positions,[6,7,8]);
+            Assert.equal(Fuzzy.match("cat","cta").index,-1);
+            let hits=Fuzzy.rank("P",["a","🐧p","🐧p"]);
+            Assert.array(hits[0].positions,[2]);Assert.equal(hits[1].index,2);
+            Assert.equal(Fuzzy.rank("",["b","a"])[0].path,"b");
+        });
+        TestRunner.finish(suite);
+    }
+}
+export {FuzzyTests}

@@ -1,0 +1,13 @@
+component Limits {
+    function add(n:int):int effects()
+        input(n>=0) input(n<4)
+        output(result>0) output(result<3) {
+        return n+1;
+    }
+    function call(n:int):int effects() input(n>=0) input(n<5) {
+        return this.add(n);
+    }
+    function main():int effects() where output:result==42 {
+        return this.add(4);
+    }
+}

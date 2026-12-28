@@ -1,0 +1,72 @@
+import {ArrayOps} from "./arrayOps.pg";
+import {Operators} from "./operators.pg";
+import {Callable} from "./callable.pg";
+import {C,Context} from "./context.pg";
+import {Names} from "./names.pg";
+import {ModelTable} from "./model.pg";
+import {Intrinsics} from "./intrinsics.pg";
+import {Write} from "./write.pg";
+import {TextRange} from "./textRange.pg";
+
+// Receiver-only operations start after the 18 StringUtils operations.
+// Existing opcodes keep the same meaning in a PGW4 image.
+component Receivers {
+    function text(c:C,k:int):int {
+        if(Names.isKey(c,k,"includes")){return 115;}
+        if(Names.isKey(c,k,"slice")){return 118;}
+        if(Names.isKey(c,k,"trim")){return 119;}
+        if(Names.isKey(c,k,"substring")){return 120;}
+        if(Names.isKey(c,k,"toString")){return 121;}
+        if(Names.isKey(c,k,"charCodeAt")){return 104;}
+        if(Names.isKey(c,k,"charAt")){return 122;}
+        if(Names.isKey(c,k,"split")){return 123;}
+        return Intrinsics.text(c,k);
+    }
+    function lookup(c:C,ty:int,k:int):int {
+        if(k==220){return -1;}
+        if(ty==4){return this.text(c,k);}
+        if((ty==1 || ty==5) && Names.isKey(c,k,"toString")){return ty==1?110:111;}
+        if(ty==2 && Names.isKey(c,k,"toString")){return 129;}
+        if(ModelTable.vector(ty)){return this.array(c,k,ty);}
+        return -1;
+    }
+    function array(c:C,k:int,ty:int):int {
+        if(Names.isKey(c,k,"join")){return ty==1004?109:128;}
+        if(Names.isKey(c,k,"slice")){return 124;}
+        if(Names.isKey(c,k,"includes")){return 125;}
+        if(Names.isKey(c,k,"indexOf")){return 126;}
+        if(Names.isKey(c,k,"shift")){return 127;}
+        return -1;
+    }
+    function arguments(c:C,id:int,ty:int):int[] {
+        if(ModelTable.callable(id)){return c.ext.signatures[id-40000].params;}
+        if(id>=124){return ArrayOps.arguments(id,ty);}
+        if(id==118 || id==120){return [4,1,1];}
+        if(id==119 || id==121){return [4];}
+        if(id==122){return [4,1];}
+        if(id==123){return [4,4];}
+        return Intrinsics.arguments(id);
+    }
+    function defaultIndex(id:int,i:int):bool {
+        if(id==122 || id==104){return true;}
+        return i==2 && (id==125 || id==126);
+    }
+    function omitted(c:C,id:int,i:int):bool {
+        if(id==109 || id==128){Write.two(c,10,1,44);return true;}
+        if(id==118 || id==120 || id==124){Write.one(c,1,i==1?0:2147483647);return true;}
+        if(this.defaultIndex(id,i)){Write.one(c,1,0);return true;}
+        return false;
+    }
+    function result(c:C,id:int,ty:int):int {
+        if(ModelTable.callable(id)){return Callable.invoke(c,id);}
+        if(id==129){Operators.convert(c,ty,4);return 4;}
+        if(id>=124){return ArrayOps.result(c,id,ty);}
+        if(id==118 || id==120){return TextRange.range(c,id==118);}
+        if(id==119){return TextRange.trim(c);}
+        if(id==121){return 4;}
+        if(id==122){return TextRange.charAt(c);}
+        if(id==123){return Intrinsics.result(c,108);}
+        return Intrinsics.result(c,id);
+    }
+}
+export {Receivers}

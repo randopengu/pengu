@@ -1,0 +1,16 @@
+import {Json} from "packages/node";
+
+// Browser KeyboardEvent.code and SDL use physical keys, independent of locale.
+component Keyboard {
+    function table():string {
+        let map=Json.object();
+        for(i in 0..26){Json.setInt(map,"Key"+StringUtils.fromUnits([65+i]),4+i);}
+        for(n in 0..10){Json.setInt(map,"Digit"+n,30+(n+9)%10);}
+        let keys=["Enter","Escape","Backspace","Tab","Space","ArrowRight","ArrowLeft","ArrowDown","ArrowUp",
+                  "ControlLeft","ShiftLeft","ControlRight","ShiftRight"];
+        let codes=[40,41,42,43,44,79,80,81,82,224,225,228,229];
+        for(i in 0..keys.length){Json.setInt(map,keys[i],codes[i]);}
+        return Json.dump(map);
+    }
+}
+export {Keyboard}

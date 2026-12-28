@@ -1,0 +1,22 @@
+// Count jobs locally on each worker, including empty ranges. Replaying a
+// notification or missing a batch will shift all subsequent results.
+component Jobs {
+    host(1) function wait():int;
+    host(2) function field(index:int):int;
+    host(301) function reply(values:decimal[]):int;
+
+    function boundary(rows:int,lane:int,total:int):int {return rows*lane/total;}
+    function worker():int {
+        let seen=0;
+        let out=arrayFill(17,0.0);
+        while(this.wait()!=0){
+            seen++;
+            let first=this.field(0);
+            let last=this.field(1);
+            for(i in first..last){out[i-first]=32.0*seen+i;}
+            this.reply(out);
+        }
+        return 0;
+    }
+}
+export {Jobs}

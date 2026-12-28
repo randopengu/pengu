@@ -1,0 +1,24 @@
+import {Wamr} from "./api.pg";
+import {Machine} from "./engine.pg";
+import {Manifest} from "./manifest.pg";
+import {Blocks,GuestHeap} from "./heap.pg";
+
+struct Store { machine:Machine,meta:Manifest,heap:GuestHeap,logLeft:int,extra:long,frame:long }
+component Pointer {
+    host function address(s:Store):long;
+    host function store(p:long):Store;
+}
+component State {
+    function open(m:Machine,doc:Manifest):Store {
+        let s:Store={machine:m,meta:doc,heap:Blocks.open(doc.base,67108864),logLeft:1048576,extra:0,frame:0};
+        Wamr.wasm_runtime_set_custom_data(m.instance,Pointer.address(s));
+        return s;
+    }
+    function get(env:long):Store {
+        let instance=Wamr.wasm_runtime_get_module_inst(env);
+        let p=Wamr.wasm_runtime_get_custom_data(instance);
+        if(p==0){throw "uninitialized guest state";}
+        return Pointer.store(p);
+    }
+}
+export {State,Store}

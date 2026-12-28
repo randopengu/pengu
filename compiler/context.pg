@@ -1,0 +1,119 @@
+import {Model, ModelTable} from "./model.pg";
+// The compiler operates on ordinary Pengu records, arrays and UTF-16 units.
+struct Part { name:int, kind:int, start:int, stride:int, count:int }
+struct Layout { name:int, unit:int, base:int, size:int, fields:Part[] }
+struct Symbol { unit:int, name:int, category:int, target:int, exposed:bool, start:int }
+struct Cell { unit:int, owner:int, name:int, ty:int, slot:int, initAt:int, payload:int }
+struct Field { name:int, ty:int }
+struct Shape { unit:int, name:int, fields:Field[] }
+struct Method {
+    effectAt:int, allows:int[],
+    futureCount:int, pool:int, modelId:int, vars:int[], actuals:int[],
+    unit:int, owner:int, name:int, res:int, hidden:bool, params:int[], types:int[], defaults:int[], modes:int[],
+    receiver:int, tasks:bool, aux:int, flavor:int, host:int, ops:int, size:int, slots:int, start:int, clause:int, post:int, preCount:int, postCount:int, line:int
+}
+struct C {
+    src:int[], ends:int[], paths:int[][], links:int[][], keys:string[],
+    tok:int[], at:int[], intern:int[], first:int[], count:int, pos:int, unit:int,
+    error:int, offset:int, expected:int, actual:int,
+    ext:Model, web:bool, throwing:bool, systemUnit:int, profile:int, marks:int[], layouts:Layout[], included:int[][], layoutFile:bool[],
+    vars:int[], actuals:int[], templates:Method[], symbols:Symbol[], shapes:Shape[], methods:Method[], cells:Cell[], stateCount:int,
+    code:int[], used:int, pc:int, last:int, current:int, owner:int,
+    ids:int[], types:int[], writable:bool[], slots:int[], live:int, next:int, base:int,
+    catcher:int, breaks:int, continues:int, loops:int, switches:int, depth:int, decisions:int,
+    profileMap:int[], strict:bool, modes:int[], lines:int[], freeAt:bool[]
+}
+component Context {
+    function create(src:int[], ends:int[], paths:int[][], links:int[][]):C {
+        let cap:int=src.length+ends.length+8;
+        let c:C={
+            src:src, ends:ends, paths:paths, links:links,
+            keys:["component","function","let","const","if","else","while","return","true","false",
+                  "int","bool","void","string","this","import","from","export","struct","arrayFill",
+                  "length","resize","push","pop","for","break","continue","private","where","input",
+                  "output","result","long","decimal","insert","remove","log","try","catch","throw",
+                  "state","switch","case","default","borrow","borrowMut","own","hostInvoke",
+                  "layout","extends","words","create","clear","start","stride","offset","index","host","wasm",
+                  "relation","render",
+                  "bridgeF32Bits","bridgeF64Bits","bridgeI64Bits","bridgeSignExtend","bridgeZeroExtend",
+                  "bridgeNarrow","bridgeRoundF32","bridgeF32Sqrt","bridgeF64Sqrt","bridgeF64Abs",
+                  "bridgeF32ToBits","bridgeF64Hi","bridgeF64Lo","bridgeF32Add","bridgeF32Sub",
+                  "bridgeF32Mul","bridgeF32Div","bridgeU32Div","bridgeU32Rem","bridgeU32Shr",
+                  "bridgeU32Lt","bridgeU32Le","bridgeU32Gt","bridgeU32Ge","StringUtils",
+                  "constructor","init","effects","on","change","async","await","worker","instance","static",
+                  "abstract","protected","super","enum","null","is","finally","parallelMapReduce","map","__pg_factory","as","interface","implements"],
+            tok:arrayFill(cap,0), at:arrayFill(cap,0), intern:arrayFill(4096,0),
+            first:arrayFill(ends.length,0), count:0, pos:0, unit:0,
+            error:0, offset:0, expected:0, actual:0,
+            ext:ModelTable.empty(),web:false, throwing:false, systemUnit:-1, profile:0, marks:[], layouts:[], included:[], layoutFile:arrayFill(ends.length,false),
+            vars:[], actuals:[], templates:[], symbols:[], shapes:[], methods:[], cells:[], stateCount:0,
+            code:arrayFill(src.length*2+2048,0), used:0, pc:0, last:-1, current:0, owner:0,
+            ids:arrayFill(256,0), types:arrayFill(256,0), writable:arrayFill(256,false),
+            slots:arrayFill(256,0), live:0, next:0, base:0,
+            catcher:-1, breaks:-1, continues:-1, loops:0, switches:0, depth:0, decisions:1,
+            profileMap:[], strict:false, modes:arrayFill(256,0), lines:[], freeAt:[]
+        };
+        return c;
+    }
+    function boundFree(c:C):bool {
+        return c.freeAt.length>0 && c.pos>0 && c.freeAt[c.at[c.pos-1]];
+    }
+    function failAt(c:C, id:int, at:int):void {
+        c.error=id;
+        c.offset=at;
+        throw "compiler error";
+    }
+    function fail(c:C, id:int):void {
+        this.failAt(c,id,c.at[c.pos]);
+    }
+    function mismatch(c:C, id:int, want:int, got:int):void {
+        c.expected=want;
+        c.actual=got;
+        this.fail(c,id);
+    }
+    function peek(c:C):int {return c.tok[c.pos];}
+    function take(c:C):int {
+        let k=c.tok[c.pos];
+        if(k==0){this.fail(c,101);}
+        c.pos=c.pos+1;
+        return k;
+    }
+    function eat(c:C, k:int):bool {
+        if (c.tok[c.pos]!=k){return false;}
+        c.pos=c.pos+1;
+        return true;
+    }
+    function need(c:C, k:int):void {
+        if (!this.eat(c,k)){this.mismatch(c,102,k,c.tok[c.pos]);}
+    }
+    function mode(c:C):int {
+        if(!this.eat(c,64)){return 0;}
+        if(this.eat(c,244)){return 1;}
+        if(this.eat(c,245)){return 2;}
+        this.need(c,246);
+        return 0;
+    }
+    function identifier(k:int):bool {
+        if(k>=100000 || (k>=248 && k<=260)){return true;}
+        if(k>=220 && k<=223){return true;}
+        if(k>=229 && k<=231){return true;}
+        return this.otherName(k);
+    }
+    function otherName(k:int):bool {
+        if(k>=285 && k<=308){return true;}
+        if(k==234 || k==235){return true;}
+        return k>=244 && k<=246;
+    }
+    function name(c:C):int {
+        if(!this.identifier(this.peek(c))){this.fail(c,103);}
+        return this.take(c);
+    }
+    function done(c:C):int[] {
+        c.code.resize(c.used,0);
+        return c.code;
+    }
+    function problem(c:C):int[] {
+        return [-1,c.error,c.unit,c.offset,c.expected,c.actual];
+    }
+}
+export {Layout, Part, Symbol, Cell, Field, Shape, Method, C, Context}

@@ -1,0 +1,45 @@
+import layout "./frame.pgl";
+import {Fixed} from "packages/p3d/math/fixed.pg";
+import {Strands} from "packages/p3d/physics/strands.pg";
+
+// Coordinates are in thousandths of a cm. A gust reaches adjacent
+// clusters at different times. Air drag damps the less mobile shaft first.
+component Gust {
+    function move(app:Application,i:int,x:int,y:int,k:int):void {
+        let a=Strands.shaft(app.guides[i].x,app.guides[i].px,app.guides[i].a,x,k);
+        let b=Strands.shaft(app.guides[i].y,app.guides[i].py,app.guides[i].b,y,k);
+        let c=Strands.end(app.guides[i].a,app.guides[i].pa,app.guides[i].x,x,k);
+        let d=Strands.end(app.guides[i].b,app.guides[i].pb,app.guides[i].y,y,k);
+        app.guides[i].px=app.guides[i].x;app.guides[i].py=app.guides[i].y;app.guides[i].pa=app.guides[i].a;app.guides[i].pb=app.guides[i].b;
+        app.guides[i].x=a;app.guides[i].y=b;app.guides[i].a=c;app.guides[i].b=d;
+    }
+    function wind(app:Application,t:int):void {
+        for(let i=0;i<app.guides.length;i=i+1){
+            let wave=t*21-i*141;
+            let noise=Fixed.sine(t*109+i*1709)+Fixed.sine(t*77-i*201);
+            let gust=Fixed.sine(wave+197)+Fixed.sine(43*t-i*156+2356)/2;
+            let push= -1080-gust-noise/4-Fixed.sine(11*t+2014)/2;
+            let lift=Fixed.sine(wave+703)+Fixed.sine(81*t-i*410)/2+noise/5;
+            this.move(app,i,push,lift+480,33+(i*17)%26);
+        }
+    }
+    function start(app:Application):void {
+        for(let i=0;i<app.guides.length;i=i+1){
+            app.guides[i].x=0;app.guides[i].y=0;app.guides[i].a=0;app.guides[i].b=0;app.guides[i].px=0;app.guides[i].py=0;app.guides[i].pa=0;app.guides[i].pb=0;
+        }
+        for(let t=0;t<80;t=t+1){this.wind(app,t);}
+    }
+    function advance(app:Application,keys:int):void {
+        if(app.mode!=1 && app.mode!=0){app.intro=0;return;}
+        if((keys&8388608)!=0 && (app.buttons&8388608)==0){
+            if(app.intro>0){app.intro=0;return;}
+            this.start(app);
+            app.intro=1;
+        }
+        if(app.intro<=0){return;}
+        if((keys&512)!=0 || app.intro>720){app.intro=0;return;}
+        this.wind(app,app.intro+79);
+        app.intro=app.intro+1;
+    }
+}
+export {Gust}

@@ -1,0 +1,24 @@
+import {System,Fs,Path} from "packages/node";
+
+// Only link completed files. Undo just the links that still point to our staged files.
+component Publish {
+    function files(dir:string,paths:string[]):void {
+        for(i in 0..paths.length){
+            let path=paths[i];
+            if(!Fs.link(dir+"/"+Path.name(path),path)){
+                this.undo(dir,paths,i);
+                System.fail("cannot create output (file exists or is not writable): "+path);
+            }
+        }
+    }
+    function undo(dir:string,paths:string[],count:int):void {
+        for(i in 0..count){Fs.undoLink(dir+"/"+Path.name(paths[i]),paths[i]);}
+    }
+    function install(fromFile:string,target:string):void {
+        let temp=Fs.temp(Path.parent(target))+"/"+Path.name(target);
+        Fs.copy(fromFile,temp);
+        System.require(Fs.hash(fromFile)==Fs.hash(temp),"compiler copy failed verification");
+        Fs.rename(temp,target);
+    }
+}
+export {Publish}

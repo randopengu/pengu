@@ -1,0 +1,51 @@
+import {Rows} from "./rows.pg";
+
+// The same row code runs in WebAssembly and native workers.
+// A message describes a half-open range of fixed-stride rows.
+component Jobs {
+    host(1) function wait():int;
+    host(2) function field(n:int):int;
+    host(256) function offset():decimal;
+    host(257) function read(at:decimal,n:int,data:long[]):void;
+    host(300) function receive(values:decimal[]):int;
+    host(301) function reply(values:decimal[]):int;
+
+    function project(lo:int,to:int,stride:int,data:long[],x:decimal[],out:decimal[]):int {
+        let per=data.length*8/stride;
+        if(per==0){return 1;}
+        let start=this.offset();
+        for(let p=lo;p<to;p=p+per){
+            let n=to-p;
+            if(n>per){n=per;}
+            this.read(start+(p*1.0)*stride,n*stride,data);
+            let err=Rows.run(data,stride,n,x,out);
+            if(err!=0){return err;}
+            this.reply(out);
+        }
+        return 0;
+    }
+    function boundary(rows:int,lane:int,total:int):int {return rows*lane/total;}
+    function run():int {return this.work(32768);}
+    function worker():int {return this.work(524288);}
+    function work(cells:int):int {
+        Rows.prepare();
+        let data:long[]=arrayFill(cells,bridgeI64Bits(0,0));
+        let input:decimal[]=arrayFill(16384,0.0);
+        let out:decimal[]=arrayFill(262144,0.0);
+        while(this.wait()!=0){
+            let lo=this.field(0);
+            let to=this.field(1);
+            let stride=this.field(2);
+            this.receive(input);
+            if(stride==0){
+                Rows.dispatch(this.field(3),lo,to,this.field(4),input,out);
+                this.reply(out);
+            }else{
+                let result=this.project(lo,to,stride,data,input,out);
+                if(result!=0){return result;}
+            }
+        }
+        return 0;
+    }
+}
+export {Jobs}

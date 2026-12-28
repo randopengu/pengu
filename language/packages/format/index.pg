@@ -1,0 +1,10 @@
+// Format package index
+// Formatting utilities for numbers and strings
+
+// Import all components
+import { NumberFormatter } from './number-format';
+import { StringFormatter } from './string-format';
+
+// Export all components
+export { NumberFormatter };
+export { StringFormatter };

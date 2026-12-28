@@ -1,0 +1,62 @@
+import {Scalar} from "./scalar.pg";
+import {Work} from "./workspace.pg";
+import {Rotary} from "./rotary.pg";
+import {Project} from "./project.pg";
+
+component Attention {
+    function prepare(w:Work,base:int,cache:int):void {
+        Project.mat(w,base+1,w.norm,w.qkv,w.p.heads*512);
+        for(let h=0;h<w.p.heads;h=h+1){
+            let q=h*256;
+            for(let j=0;j<256;j=j+1){
+                w.gate[q+j]=w.qkv[q*2+256+j];
+                w.qkv[q+j]=w.qkv[q*2+j];
+            }
+            Scalar.normalize(w.qkv,w.qkv,q,256,w.params[base+2],w.p.legacy);
+            Rotary.rotate(w.qkv,q,w.pos,w.p.legacy);
+        }
+        Project.mat(w,base+3,w.norm,w.key,w.p.kv);
+        Project.mat(w,base+5,w.norm,w.value,w.p.kv);
+        for(let j=0;j<w.p.kv;j=j+256){
+            Scalar.normalize(w.key,w.key,j,256,w.params[base+4],w.p.legacy);
+            Rotary.rotate(w.key,j,w.pos,w.p.legacy);
+        }
+        let at=cache+w.pos*w.p.kv;
+        for(let j=0;j<w.p.kv;j=j+1){
+            w.cacheK[at+j]=bridgeF32ToBits(w.key[j]);
+            w.cacheV[at+j]=bridgeF32ToBits(w.value[j]);
+        }
+    }
+    function head(w:Work,cache:int,h:int):void {
+        let start=cache+(h/4)*256;
+        let q=h*256;
+        let scale=Scalar.invRoot(256,w.p.legacy);
+        for(let t=0;t<=w.pos;t=t+1){
+            let k=start+t*w.p.kv;
+            let dot=0.0;
+            for(let j=0;j<256;j=j+1){
+                dot=bridgeF32Add(dot,bridgeF32Mul(w.qkv[q+j],bridgeF32Bits(w.cacheK[k+j])));
+            }
+            w.scores[t]=bridgeF32Mul(dot,scale);
+        }
+        Scalar.softmax(w.scores,w.pos+1,w.p.legacy);
+        for(let j=0;j<256;j=j+1){w.out[q+j]=0.0;}
+        for(let t=0;t<=w.pos;t=t+1){
+            let v=start+t*w.p.kv;
+            for(let j=0;j<256;j=j+1){
+                let value=bridgeF32Bits(w.cacheV[v+j]);
+                w.out[q+j]=bridgeF32Add(w.out[q+j],bridgeF32Mul(w.scores[t],value));
+            }
+        }
+        for(let j=q;j<q+256;j=j+1){
+            w.out[j]=bridgeF32Mul(w.out[j],Scalar.sigmoid(w.gate[j],w.p.legacy));
+        }
+    }
+    function apply(w:Work,base:int,l:int):void {
+        let cache=(l/4)*w.limit*w.p.kv;
+        this.prepare(w,base,cache);
+        for(let h=0;h<w.p.heads;h=h+1){this.head(w,cache,h);}
+        Project.residual(w,base+6,w.out);
+    }
+}
+export {Attention}

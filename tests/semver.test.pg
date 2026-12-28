@@ -1,0 +1,31 @@
+import {Assert,TestRunner} from "packages/test";
+import {SemVerExample} from "./programs/packages/semver.pg";
+import {SemVer} from "packages/semver";
+
+component SemVerTests {
+    function main():void {
+        let suite=TestRunner.suite("SemVer");
+        TestRunner.test(suite,"example",()=>{Assert.equal(SemVerExample.main(),42);});
+        TestRunner.test(suite,"precedence",()=>{
+            let versions=["alpha","alpha.1","alpha.beta","beta","beta.2","beta.11","rc.1"];
+            for(i in 1..versions.length){
+                Assert.equal(SemVer.compare("1.0.0-"+versions[i-1],"1.0.0-"+versions[i]),-1);
+            }
+            Assert.equal(SemVer.compare("1.0.0+001","1.0.0+bar"),0);
+            Assert.equal(SemVer.compare("100000000000000000000.0.0","9007199254740993.0.0"),1);
+        });
+        TestRunner.test(suite,"ranges and errors",()=>{
+            Assert.isFalse(SemVer.satisfies("0.0.2","^0.0.1"));
+            Assert.isTrue(SemVer.satisfies("0.1.7","^0.1.0"));
+            Assert.isFalse(SemVer.satisfies("1.3.1","~1.2.0"));
+            Assert.isTrue(SemVer.satisfies("2.0.0","<1.0.0 || >=2.0.0"));
+            Assert.equal(SemVer.highest(["1.0.0-rc"],"*"),"");
+            for(bad of ["1.1","01.0.0","1.0.0-01","1.0.0-","1.0.0+ab_","1.0.0+build."]){
+                Assert.throws(()=>{SemVer.parse(bad);},"SemVer");
+            }
+            Assert.throws(()=>{SemVer.satisfies("1.2.3","* || ~2");},"SemVer");
+        });
+        TestRunner.finish(suite);
+    }
+}
+export {SemVerTests}

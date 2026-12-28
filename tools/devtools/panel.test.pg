@@ -1,0 +1,38 @@
+import {Assert,TestRunner} from "packages/test";
+import {Panel} from "./panel.pg";
+component PanelTests {
+    function main():void {
+        let suite=TestRunner.suite("Pengu Dev Tools");
+        TestRunner.test(suite,"initial snapshot",()=>{
+            let empty:string[]=[];
+            Assert.equal(Panel.activity(["hits","2"],empty,empty,"",empty,"5").length,0);
+        });
+        TestRunner.test(suite,"reordered keys and filter",()=>{
+            let prev=["A","0","hits","1"];
+            let current=["hits","2","A","0"];
+            Assert.equal(Panel.fields(current,prev," HIT ").join("/"),"hits/2/1");
+            Assert.equal(Panel.fields(current,prev,"0").join("/"),"A/0/");
+        });
+        TestRunner.test(suite,"one handler plus one change; no duplicates",()=>{
+            let before=["hits","0"];
+            let after=["hits","1"];
+            let e=["1","30","click","Score_hit"];
+            let empty:string[]=[];
+            let history=Panel.activity(after,before,e,"",empty,"42");
+            Assert.equal(history.join("/"),"30/event/click #1/Score_hit/42/state/hits/0 → 1");
+            Assert.equal(Panel.activity(after,after,e,"1",history,"46").join("/"),history.join("/"));
+            Assert.equal(Panel.visible(history,"score").length,4);
+            Assert.equal(Panel.activity(after,after,e,"1",empty,"50").length,0);
+        });
+        TestRunner.test(suite,"event buffer gap and bounded history",()=>{
+            let empty:string[]=[];
+            let history=Panel.activity(empty,empty,["34","45","reset","Score_reset"],"1",empty,"50");
+            Assert.equal(history[5],"gap");
+            for(let i=0;i<70;i++){history=Panel.activity(["mode","2"],["mode","1"],empty,"",history,""+i);}
+            Assert.equal(history.length,256);
+            Assert.equal(history[0],"69");
+        });
+        TestRunner.finish(suite);
+    }
+}
+export {PanelTests}

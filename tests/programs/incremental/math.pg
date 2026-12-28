@@ -1,0 +1,3 @@
+function plus(n:int, step:int=1):int {return n+step;}
+function twice(n:int):int {return n*2;}
+export {plus, twice}

@@ -1,0 +1,7 @@
+component Broken {
+    function main():int {
+        let @own source:int[]=[42];
+        let target=source;
+        return source[0]+target[0];
+    }
+}

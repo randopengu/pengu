@@ -1,0 +1,70 @@
+import {Memory} from "./memory.pg";
+import {Utf} from "./utf8.pg";
+import {Parse} from "./parse.pg";
+import {Buffer} from "./io.pg";
+
+struct Cursor { p:long, n:int, i:int, budget:int }
+component Read {
+    function fromBuffer(buf:Buffer):Cursor {
+        let c:Cursor={p:buf.data,n:buf.n,i:0,budget:524288};
+        return c;
+    }
+    function peek(c:Cursor):int {
+        if(c.i>=c.n){return -1;}
+        return Memory.get8(c.p+c.i);
+    }
+    function take(c:Cursor):int {
+        if(c.i>=c.n){throw "unexpected end of JSON";}
+        return Memory.get8(c.p+c.i++);
+    }
+    function space(c:Cursor):void {
+        while(c.i<c.n){
+            let b=this.peek(c);
+            if(b!=32 && b!=10 && b!=9 && b!=13){break;}
+            c.i++;
+        }
+    }
+    function eat(c:Cursor,b:int):bool {
+        this.space(c);
+        if(this.peek(c)!=b){return false;}
+        c.i++;
+        return true;
+    }
+    function need(c:Cursor,b:int):void {
+        if(!this.eat(c,b)){throw "invalid JSON at byte "+c.i;}
+    }
+    function finish(c:Cursor):void {
+        this.space(c);
+        if(c.i!=c.n){throw "trailing JSON data";}
+    }
+    function word(c:Cursor):int {
+        this.space(c);
+        let neg=this.peek(c)==45;
+        if(neg){c.i++;}
+        let x:long=this.take(c)-48;
+        if(x<0 || x>9){throw "expected PGW word";}
+        if(x==0){return 0;}
+        let max=neg?8:7;
+        while(Parse.digit(this.peek(c))){
+            let d=this.take(c)-48;
+            x=x*10+d;
+            if(x>2147483640+bridgeSignExtend(max)){throw "PGW word overflow";}
+        }
+        return bridgeNarrow(neg?-x:x);
+    }
+    function image(c:Cursor):int[] {
+        this.need(c,91);
+        let values:int[]=arrayFill(262144,0);
+        let n=0;
+        while(true){
+            if(n==values.length){throw "PGW1 word budget";}
+            values[n++]=this.word(c);
+            if(this.eat(c,93)){break;}
+            this.need(c,44);
+        }
+        this.finish(c);
+        values.resize(n,0);
+        return values;
+    }
+}
+export {Read,Cursor}

@@ -1,0 +1,48 @@
+import {Scan,Source} from "packages/source";
+import {Read,ShaderState,Slot} from "./state.pg";
+import {Modules} from "./modules.pg";
+import {Symbols} from "./symbols.pg";
+import {Statements} from "./statements.pg";
+
+struct Program {stage:string,name:string,code:string,ports:Slot[],files:string[]}
+component Shader {
+    function validate(c:ShaderState):void {
+        if(c.src.stage=="library"){return;}
+        let i=Symbols.find(c,"main");
+        if(i<0){Read.fail(c,"Missing shader entry function main");}
+        let f=c.funcs[i];
+        if(f.record || f.params.length!=0 || f.result!="void"){Read.fail(c,"Expected function main():void");}
+        if(c.src.stage=="vertex" && !c.wrotePosition){Read.fail(c,"Vertex shader must write gpu.position");}
+    }
+    function compile(s:Source,resolve:(string,string)=>Source):Program {
+        let m=Modules.load(s,resolve);
+        let c=Read.open(m);
+        Statements.all(c);this.validate(c);
+        let ports:Slot[]=[];
+        for(v of c.vars){if(["input","output","uniform"].includes(v.mode)){ports.push(v);}}
+        return {stage:m.stage,name:m.name,code:c.out.join(""),ports:ports,files:m.seen};
+    }
+    function translate(file:string,code:string):Program {
+        return this.compile(Scan.open(file,code),(fileName,path)=>{
+            throw fileName+": shader import needs a resolver: "+path;
+            return Scan.open(path,"");
+        });
+    }
+    function checkSlot(other:Program,port:Slot):void {
+        let wanted=port.mode=="input"?"output":"uniform";
+        for(item of other.ports){
+            if(item.name==port.name && item.mode==wanted){
+                if(item.kind!=port.kind){throw "Shader link: "+port.name+" is "+item.kind+" and "+port.kind;}
+                return;
+            }
+        }
+        if(wanted=="output"){throw "Shader link: missing vertex output "+port.name;}
+    }
+    function link(vertex:Program,fragment:Program):void {
+        if(vertex.stage!="vertex" || fragment.stage!="fragment"){throw "Expected vertex and fragment stages";}
+        for(port of fragment.ports){
+            if(port.mode!="output"){this.checkSlot(vertex,port);}
+        }
+    }
+}
+export {Shader,Program,Slot}

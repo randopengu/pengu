@@ -1,0 +1,92 @@
+component OrderedMap<K,V> {
+    @instance state {names:K[]=[]; values:V[]=[];}
+    function size():int {return this.names.length;}
+    function keys():K[] {return this.names.slice();}
+    private function less(a:K,b:K):bool {
+        let x:int|string=a;
+        let y:int|string=b;
+        if(x is int){return x<(y as int);}
+        let s=x as string;
+        let t=y as string;
+        for(let i=0;i<s.length && i<t.length;i++){
+            if(s[i]!=t[i]){return s[i]<t[i];}
+        }
+        return s.length<t.length;
+    }
+    function lowerBound(key:K):int {
+        let lo=0;let hi=this.names.length;
+        while(lo<hi){
+            let mid=lo+(hi-lo)/2;
+            if(this.less(this.names[mid],key)){lo=mid+1;}else{hi=mid;}
+        }
+        return lo;
+    }
+    function range(low:K,high:K):K[] {
+        return this.names.slice(this.lowerBound(low),this.lowerBound(high));
+    }
+    private function found(i:int,key:K):bool {return i<this.names.length && this.names[i]==key;}
+    function put(key:K,value:V):void {
+        let i=this.lowerBound(key);
+        if(this.found(i,key)){this.values[i]=value;return;}
+        this.names.insert(i,key);this.values.insert(i,value);
+    }
+    function get(key:K):V? {
+        let i=this.lowerBound(key);
+        if(this.found(i,key)){return this.values[i];}
+        return null;
+    }
+    function remove(key:K):bool {
+        let i=this.lowerBound(key);
+        if(!this.found(i,key)){return false;}
+        this.names.remove(i);this.values.remove(i);
+        return true;
+    }
+}
+
+component PriorityHeap<T> {
+    @instance state {items:T[]=[]; priorities:int[]=[]; order:int[]=[]; next:int=0;}
+    function size():int {return this.items.length;}
+    function peek():T? {
+        if(this.items.length==0){return null;}
+        return this.items[0];
+    }
+    function priority():int? {
+        if(this.items.length==0){return null;}
+        return this.priorities[0];
+    }
+    private function before(i:int,j:int):bool {
+        if(this.priorities[i]==this.priorities[j]){return this.order[i]<this.order[j];}
+        return this.priorities[i]<this.priorities[j];
+    }
+    private function swap(i:int,j:int):void {
+        let item=this.items[i];this.items[i]=this.items[j];this.items[j]=item;
+        let p=this.priorities[i];this.priorities[i]=this.priorities[j];this.priorities[j]=p;
+        let n=this.order[i];this.order[i]=this.order[j];this.order[j]=n;
+    }
+    function push(priority:int,item:T):void {
+        let i=this.items.length;
+        if(i==0){this.next=0;}
+        if(this.next==2147483647){throw "PriorityHeap insertion limit";}
+        this.items.push(item);this.priorities.push(priority);this.order.push(this.next);
+        this.next++;
+        while(i>0){
+            let parent=(i-1)/2;
+            if(!this.before(i,parent)){break;}
+            this.swap(i,parent);i=parent;
+        }
+    }
+    function pop():T? {
+        if(this.items.length==0){return null;}
+        this.swap(0,this.items.length-1);
+        let first=this.items.pop();this.priorities.pop();this.order.pop();
+        let i=0;
+        while(i*2+1<this.items.length){
+            let child=i*2+1;
+            if(child+1<this.items.length && this.before(child+1,child)){child++;}
+            if(!this.before(child,i)){break;}
+            this.swap(i,child);i=child;
+        }
+        return first;
+    }
+}
+export {OrderedMap,PriorityHeap}

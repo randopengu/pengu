@@ -1,0 +1,88 @@
+import {Context, Method} from "../context.pg";
+import {Types} from "../types.pg";
+import {W, Bytes} from "./bytes.pg";
+import {NamesWasm} from "./symbols.pg";
+
+import {ABI} from "./abi.pg";
+import {Dispatch} from "./dispatch.pg";
+component Sections {
+    function result(w:W,ty:int):void {
+        if(ty==3){w.out.push(0);return;}
+        w.out.push(1);w.out.push(Bytes.kind(ty));
+    }
+    function signature(w:W,f:Method):void {
+        w.out.push(96);
+        Bytes.u(w,f.types.length);
+        let j=0;
+        while(j<f.types.length){w.out.push(Bytes.kind(f.types[j]));j=j+1;}
+        this.result(w,f.res);
+    }
+    function types(w:W):void {
+        let at=Bytes.section(w,1);
+        let c=w.c;
+        Bytes.u(w,w.wrappers);
+        let i=0;
+        while(i<c.methods.length){this.signature(w,c.methods[i]);i=i+1;}
+        w.out.push(96);w.out.push(0);w.out.push(0);
+        i=0;
+        while(i<c.cells.length){
+            let cell=c.cells[i];
+            if(cell.slot>=0){
+                w.out.push(96);w.out.push(0);
+                this.result(w,cell.ty);
+            }
+            i=i+1;
+        }
+        Dispatch.types(w);
+        Bytes.close(w,at);
+    }
+    function imports(w:W):void {
+        let count=w.imports;
+        if(w.c.profile==2){count=count+1;}
+        if(count==0){return;}
+        let at=Bytes.section(w,2);
+        Bytes.u(w,count);
+        if(w.c.profile==2){ABI.hostMemory(w);}
+        let i=0;
+        while(i<w.c.methods.length){
+            if(NamesWasm.foreign(w.c,i)){ABI.imported(w,i);}
+            i=i+1;
+        }
+        Bytes.close(w,at);
+    }
+    function functions(w:W):void {
+        let at=Bytes.section(w,3);
+        Bytes.u(w,w.wrappers+w.visible-w.imports);
+        let i=0;
+        while(i<w.c.methods.length){
+            if(!NamesWasm.foreign(w.c,i)){Bytes.u(w,i);}
+            i=i+1;
+        }
+        while(i<w.wrappers){Bytes.u(w,i);i=i+1;}
+        i=0;
+        while(i<w.c.methods.length){
+            if(Types.visible(w.c,i)==1){Bytes.u(w,i);}
+            i=i+1;
+        }
+        Bytes.close(w,at);
+    }
+    function memory(w:W):void {
+        if(w.c.profile==2){return;}
+        let at=Bytes.section(w,5);
+        w.out.push(1);w.out.push(1);
+        Bytes.u(w,(w.data.length+128+65535)>>16);
+        Bytes.u(w,4096);
+        Bytes.close(w,at);
+    }
+    function data(w:W):void {
+        if(w.data.length==0){return;}
+        let at=Bytes.section(w,11);
+        w.out.push(1);w.out.push(0);
+        Bytes.val(w,64);w.out.push(11);
+        Bytes.u(w,w.data.length);
+        let i=0;
+        while(i<w.data.length){w.out.push(w.data[i]);i=i+1;}
+        Bytes.close(w,at);
+    }
+}
+export {Sections}

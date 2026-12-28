@@ -1,0 +1,74 @@
+import {TrueType,Face,u16,i16} from "./truetype.pg";
+import {Raster} from "./raster.pg";
+
+component Outlines {
+    state {flags:int[]=[];xs:decimal[]=[];ys:decimal[]=[];}
+    function readFlags(d:int[],start:int,count:int):int {
+        this.flags.resize(0,0);
+        let p=start;
+        while(this.flags.length<count){
+            let flag=d[p];
+            p=p+1;
+            let copies=1;
+            if((flag&8)!=0){copies=copies+d[p];p=p+1;}
+            for(let j=0;j<copies;j=j+1){this.flags.push(flag);}
+        }
+        return p;
+    }
+    function axis(d:int[],begin:int,out:decimal[],flag:int,scale:decimal,start:decimal):int {
+        let p=begin;
+        let at=0;
+        out.resize(this.flags.length,0.0);
+        for(let i=0;i<this.flags.length;i=i+1){
+            let bits=this.flags[i];
+            let same=(bits&(flag<<3))!=0;
+            if((bits&flag)!=0){at=at+(same?d[p]:-d[p]);p=p+1;}
+            else if(!same){at=at+i16(d,p);p=p+2;}
+            out[i]=start+scale*at;
+        }
+        return p;
+    }
+    function contour(lo:int,hi:int):void {
+        let xs=this.xs;let ys=this.ys;
+        let x=xs[hi];let y=ys[hi];
+        if((this.flags[hi]&1)==0){
+            x=xs[lo];y=ys[lo];
+            if((this.flags[lo]&1)==0){x=(x+xs[hi])/2;y=(y+ys[hi])/2;}
+        }
+        Raster.point(x,y);
+        let prev= -1;
+        for(let i=lo;i<=hi;i=i+1){
+            if((this.flags[i]&1)!=0){
+                if(prev<0){Raster.line(xs[i],ys[i]);}
+                else{Raster.quad(xs[prev],ys[prev],xs[i],ys[i]);}
+                prev= -1;
+            }else{
+                if(prev>=0){Raster.quad(xs[prev],ys[prev],(xs[prev]+xs[i])/2,(ys[prev]+ys[i])/2);}
+                prev=i;
+            }
+        }
+        if(prev>=0){Raster.quad(xs[prev],ys[prev],x,y);}
+        else{Raster.line(x,y);}
+    }
+    function draw(f:Face,glyph:int,x:decimal,y:decimal,scale:decimal,ink:int):void {
+        let d=f.data;
+        let start=TrueType.position(f,glyph);
+        if(start==TrueType.position(f,glyph+1)){return;}
+        let n=i16(d,start);
+        if(n<=0){throw "Unsupported compound glyph "+StringUtils.intToString(glyph);}
+        let end=start+10+n*2;
+        let count=u16(d,end-2)+1;
+        let p=this.readFlags(d,end+2+u16(d,end),count);
+        let q=this.axis(d,p,this.xs,2,scale,x);
+        this.axis(d,q,this.ys,4,-scale,y);
+        Raster.begin();
+        let lo=0;
+        for(let i=0;i<n;i=i+1){
+            let hi=u16(d,start+10+i*2);
+            this.contour(lo,hi);
+            lo=hi+1;
+        }
+        Raster.fill(ink);
+    }
+}
+export {Outlines}

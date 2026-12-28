@@ -1,0 +1,53 @@
+// Logical import names for the in-memory compiler. Only the host maps them
+// to files. A relative import may not cross a package or runtime namespace.
+struct Dependency {name:string,alternate:string,parent:int,depth:int,close:int}
+component ModulePath {
+    function file(name:string,parent:int,depth:int):Dependency {
+        return {name:name,alternate:"",parent:parent,depth:depth,close: -1};
+    }
+    function append(parts:string[],segment:string,floor:int):void {
+        if(segment=="."){return;}
+        if(segment==".."){
+            if(parts.length<=floor){throw "Import outside project";}
+            parts.pop();return;
+        }
+        if(segment==""){throw "Invalid import segment";}
+        for(ch of segment){if(ch==0 || ch==92){throw "Invalid import segment";}}
+        parts.push(segment);
+    }
+    function implicit(absolute:bool,name:string,parts:string[]):bool {
+        return !absolute && name.endsWith(".pgx") && !parts[parts.length-1].includes(".");
+    }
+    function floor(absolute:bool,name:string):int {
+        if(absolute || name.startsWith("packages/") || name.startsWith("pengu:runtime/")){return 1;}
+        return 0;
+    }
+    function resolve(name:string,request:string):string {
+        if(request=="pengu:media"){return request;}
+        let absolute=request.startsWith("packages/");
+        let parts:string[]=[];
+        if(!absolute){
+            if(!request.startsWith("./") && !request.startsWith("../")){throw "Invalid import "+request;}
+            parts=name.split("/");parts.pop();
+        }
+        let floor=this.floor(absolute,name);
+        for(part of request.split("/")){this.append(parts,part,floor);}
+        if(parts.length==0){throw "Invalid import "+request;}
+        let path=parts.join("/");
+        if(this.implicit(absolute,name,parts)){path+=".pgx";}
+        return path;
+    }
+    function target(file:string,request:string,parent:int,depth:int):Dependency {
+        let path=this.resolve(file,request);
+        let d=this.file(path,parent,depth);
+        if(path.startsWith("packages/")){
+            if(path.endsWith(".cg")){path=StringUtils.substring(path,0,path.length-3)+".pg";}
+            if(!path.endsWith(".pg")){
+                d.alternate=path+"/index.pg";path+=".pg";
+            }
+            d.name=path;
+        }
+        return d;
+    }
+}
+export {ModulePath,Dependency}

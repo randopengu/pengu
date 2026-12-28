@@ -1,0 +1,44 @@
+import layout "./frame.pgl";
+import { Frostline } from "./main.pg";
+import { ControlsMap } from "./controls.pg";
+import { Client } from "./client.pg";
+
+// One Pengu-owned session for the native engines, Node.js and the browser.
+component Session {
+    state { game:Application; }
+
+    function reset():void {
+        this.game=Application.create();
+    }
+
+    // Desktop callbacks. The window host only schedules the next call.
+    function enter():int {
+        this.reset();
+        Client.enter(this.game);
+        return 1;
+    }
+    function pump():int {
+        Client.pump(this.game);
+        return 1;
+    }
+
+    // Web callbacks. DOM events and requestAnimationFrame belong to the browser.
+    function prepare():void {Client.prepare(this.game);}
+    function step(keys:int,dx:int,dy:int):void {Client.step(this.game,keys,dx,dy);}
+    function input(kind:int,a:int,b:int):void {ControlsMap.event(this.game,kind,a,b);}
+    function active():bool {return this.game.mode==2;}
+    function advance(touch:int):void {
+        let app=this.game;
+        ControlsMap.read(app);
+        let keys=app.input.keys;
+        if(touch==1){keys=keys|131072;}
+        Client.step(app,keys,app.input.dx,app.input.dy);
+    }
+    function currentMode():int {return this.game.mode;}
+    function paint():void {Client.paint(this.game);}
+    function activateAudio():void {Client.activateAudio(this.game);}
+
+    // The replay verifier reads only the portable prefix of the session.
+    function frameSize():int {return Frame.words;}
+}
+export { Session, Frostline }

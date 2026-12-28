@@ -1,0 +1,39 @@
+import {IO,Fs,Path,Process,System} from "packages/node";
+import {Build} from "packages/build";
+
+component DatabaseChecks {
+    function exe():string {return System.sdk()+"/bin/pengu";}
+    function call(dir:string,mode:string,entry:string,expected:string):void {
+        let file=entry=="main"?"check":"file";
+        let name=entry=="main"?"Checks":"Shelf";
+        let args=["run",file+".pgi",entry,"--"+mode,"--sqlite","--fuel","5000000"];
+        if(mode=="node"){args=["node",System.sdk()+"/tests/sqlite/"+file+".pg",name+"_"+entry];}
+        let value=Build.read(this.exe(),args,dir);
+        System.require(value==expected,mode+" "+entry+" expected "+expected+", got "+value);
+    }
+    function exchange(dir:string,writer:string,append:string,reader:string):void {
+        this.call(dir,writer,"write","1");
+        let file=dir+"/shared.db";
+        System.require(IO.decode(IO.bytes(file).slice(0,15))=="SQLite format 3","unexpected file header");
+        this.call(dir,append,"append","2");
+        this.call(dir,reader,"uncommitted","3");
+        for(mode of ["vm","jit","node"]){this.call(dir,mode,"read","2");}
+        Fs.rename(file,dir+"/"+writer+".db");
+        IO.print("SQLite "+writer+" → "+append+" → "+reader+", all three readers OK");
+    }
+    function main():void {
+        let dir=Fs.temp("");
+        for(file of ["check","file"]){
+            Build.read(this.exe(),["build",Path.absolute("tests/sqlite/"+file+".pg"),"-o",file+".pgi"],dir);
+        }
+        let no=Process.at(this.exe(),["run","file.pgi","write","--vm"],dir);
+        System.require(no.status!=0 && !Fs.file(dir+"/shared.db") && (no.stderr+no.stdout).includes("--sqlite"),"SQLite access without --sqlite");
+        for(mode of ["vm","jit","node"]){this.call(dir,mode,"main","42");}
+        Build.read(this.exe(),["build",Path.absolute("tests/sqlite/check.pg"),"--target","node","-o","check.wasm"],dir);
+        System.require(Build.read(this.exe(),["node","check.wasm"],dir)=="42","standalone SQLite module");
+        this.exchange(dir,"vm","jit","node");
+        this.exchange(dir,"jit","node","vm");
+        this.exchange(dir,"node","vm","jit");
+    }
+}
+export {DatabaseChecks}

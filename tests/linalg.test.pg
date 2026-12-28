@@ -1,0 +1,28 @@
+import {Assert,TestRunner} from "packages/test";
+import {LinAlgExample} from "./programs/packages/linalg.pg";
+import {Vector,Matrix} from "packages/linalg";
+
+component LinAlgTests {
+    function main():void {
+        let suite=TestRunner.suite("LinAlg");
+        TestRunner.test(suite,"example",()=>{Assert.equal(LinAlgExample.main(),42);});
+        TestRunner.test(suite,"vector and matrix arithmetic",()=>{
+            Assert.near(Vector.norm([-3.0,4.0]),5.0,0.000001);
+            Assert.near(Vector.dot([0.5,2.0],[8.0,1.0]),6.0,0.0);
+            let a=Matrix.identity(3);let b=Matrix.scale(a,0.5);
+            let sum=Matrix.add(a,b);
+            Assert.near(sum[2][2],1.5,0.0);Assert.near(a[2][2],1.0,0.0);
+            let x=Matrix.solve([[2.0,1.0],[3.0,2.0]],[4.0,7.0]);
+            Assert.near(x[0],1.0,0.000001);Assert.near(x[1],2.0,0.000001);
+        });
+        TestRunner.test(suite,"dimensions, singularity and ragged input",()=>{
+            Assert.throws(()=>{Vector.dot([1.0],[1.0,2.0]);},"length");
+            Assert.throws(()=>{Matrix.transpose([[1.0],[2.0,3.0]]);},"ragged");
+            Assert.throws(()=>{Matrix.multiply([[1.0]],[[1.0],[1.0]]);},"dimension");
+            Assert.throws(()=>{Matrix.solve([[1.0,2.0],[2.0,4.0]],[1.0,2.0]);},"singular");
+            Assert.throws(()=>{Matrix.solve([[1.0,2.0]],[2.0]);},"dimension");
+        });
+        TestRunner.finish(suite);
+    }
+}
+export {LinAlgTests}

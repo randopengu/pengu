@@ -1,0 +1,10 @@
+import {PackValue,PackDocument,PackTypes} from "./types.pg";
+import {PackReader} from "./reader.pg";
+import {PackWriter} from "./writer.pg";
+
+component MessagePack {
+    function value(kind:string):PackValue {return PackTypes.value(kind);}
+    function decode(bytes:int[]):PackDocument {return PackReader.decode(bytes);}
+    function encode(doc:PackDocument):int[] {return PackWriter.encode(doc);}
+}
+export {MessagePack,PackDocument,PackValue}

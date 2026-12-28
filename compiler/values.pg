@@ -1,0 +1,128 @@
+import {C, Context} from "./context.pg";
+import {Write} from "./write.pg";
+import {Chars} from "./chars.pg";
+import {Types} from "./types.pg";
+import {Operators} from "./operators.pg";
+import {Unions} from "./unions.pg";
+import {ModelTable} from "./model.pg";
+component Values {
+    function primitive(c:C,k:int,want:int):int {
+        if(k==1 || k==3){return this.number(c,want);}
+        if(k==4){Write.fragment(c);return 4;}
+        if(k==2){Write.op(c,10);Write.quoted(c);return 4;}
+        if(Context.eat(c,208)){Write.one(c,2,1);return 2;}
+        if(Context.eat(c,209)){Write.one(c,2,0);return 2;}
+        Context.fail(c,168);
+        return 0;
+    }
+    function cast(c:C,ty:int):int {
+        let to=Types.single(c,false);
+        if(ModelTable.unionType(ty)){Unions.convert(c,ty,to,39);return to;}
+        if(ty==8 || to==8){return Operators.widen(c,to,ty);}
+        Context.fail(c,340);
+        return 0;
+    }
+
+    function moreDigits(c:C,i:int):bool {
+        return i+1<c.src.length && Chars.digit(c.src[i+1]);
+    }
+    function numeric(c:C,at:int,negative:bool):int {
+        let i=at;
+        let limit=7;
+        if(negative){limit=8;}
+        let value=0;
+        while(i<c.src.length && Chars.digit(c.src[i])){
+            let d=c.src[i]-48;
+            if(value>214748364 || (value==214748364 && d>limit)){return 5;}
+            if(value==214748364 && d==8 && this.moreDigits(c,i)){return 5;}
+            value=value*10+d;
+            i=i+1;
+        }
+        return 1;
+    }
+    function kind(c:C,index:int):int {
+        let i=index;
+        let neg=c.tok[i]==45;
+        if(neg){i=i+1;}
+        let k=c.tok[i];
+        if(k==1){return this.numeric(c,c.at[i],neg);}
+        if(k==3){return 6;}
+        if(!neg){
+            if(k==300){return 7;}
+            if(k==2){return 4;}
+            if(k==208 || k==209){return 2;}
+        }
+        Context.fail(c,181);
+        return 0;
+    }
+    function checkDefault(c:C,want:int,ty:int):void {
+        if(ModelTable.unionType(want)){Unions.index(c,want,ty);}
+        else if(want>=55000){
+            if(Unions.member(c.ext.patterns[want-55000],ty)<0){Context.fail(c,181);}
+        }else if(!this.numericLiteral(want,ty)){Types.need(c,want,ty);}
+    }
+    function accept(c:C,want:int):int {
+        let at=c.pos;
+        let ty=this.kind(c,at);
+        // A bare type parameter is checked against its concrete argument
+        // when the template is specialized.
+        if(want<50000 || want>=51000){this.checkDefault(c,want,ty);}
+        Context.eat(c,45);
+        Context.take(c);
+        return at;
+    }
+    function numericLiteral(want:int,ty:int):bool {
+        if(want==8){return ty==1 || ty==5 || ty==6;}
+        return ty==1 && (want==5 || want==6);
+    }
+    function simple(c:C,at:int):void {
+        let i=c.at[at];
+        let k=c.tok[at];
+        let end=i;
+        if(k==208 || k==209){end=Chars.word(c.src,i,c.src.length);}
+        else{
+            while(end<c.src.length && Chars.digit(c.src[end])){end=end+1;}
+            if(k==3){
+                end=end+1;
+                while(end<c.src.length && Chars.digit(c.src[end])){end=end+1;}
+            }
+        }
+        Write.data(c,c.src,i,end);
+    }
+    function raw(c:C,at:int):void {
+        if(c.tok[at]==2){
+            let save=c.pos;
+            c.pos=at;
+            Write.quoted(c);
+            c.pos=save;
+            return;
+        }
+        let size=c.used;
+        Write.word(c,0);
+        if(c.tok[at]==45){Write.word(c,45);this.simple(c,at+1);}
+        else{this.simple(c,at);}
+        c.code[size]=c.used-size-1;
+    }
+    function emit(c:C,at:int,ty:int):void {
+        if(ty==7){Write.two(c,36,7,0);return;}
+        if(ModelTable.unionType(ty)){
+            let member=this.kind(c,at);
+            this.emit(c,at,member);
+            Unions.convert(c,ty,member,37);
+            return;
+        }
+        if(ty==4){Write.op(c,10);}
+        else{Write.one(c,30,ty);}
+        this.raw(c,at);
+    }
+    function number(c:C,want:int):int {
+        let at=c.pos;
+        let ty=this.kind(c,at);
+        if(want==8){ty=8;}
+        this.emit(c,at,ty);
+        Context.eat(c,45);
+        Context.take(c);
+        return ty;
+    }
+}
+export {Values}

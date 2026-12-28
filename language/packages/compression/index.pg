@@ -1,0 +1,34 @@
+import {ByteText} from "packages/binary";
+
+component ZlibPort {
+    host(503) function request(frame:int[]):int;
+}
+
+component Compression {
+    private function error():string {
+        let n=ZlibPort.request([0,0,0]);
+        if(n<=0 || n>65536){return "Compression failed";}
+        let frame=arrayFill(3+n,0);
+        if(ZlibPort.request(frame)!=n){return "Compression error transfer failed";}
+        return StringUtils.fromUnits(frame.slice(3));
+    }
+    private function run(op:int,bytes:int[],limit:int,level:int):int[] {
+        if(limit<1 || limit>16777216 || bytes.length>16777216){throw "Compression size limit";}
+        if(level< -1 || level>9){throw "Invalid compression level";}
+        ByteText.check(bytes);
+        let frame=[op,limit,level];
+        let n=ZlibPort.request(frame.concat(bytes));
+        if(n<0){throw this.error();}
+        if(n>limit){throw "Compression output limit";}
+        let result=arrayFill(n+3,0);result[0]=7;
+        if(ZlibPort.request(result)!=n){throw "Compression transfer failed";}
+        return result.slice(3);
+    }
+    function gzip(bytes:int[],limit:int=8388608,level:int=-1):int[] {return this.run(1,bytes,limit,level);}
+    function gunzip(bytes:int[],limit:int=8388608):int[] {return this.run(2,bytes,limit,-1);}
+    function deflate(bytes:int[],limit:int=8388608,level:int=-1):int[] {return this.run(3,bytes,limit,level);}
+    function inflate(bytes:int[],limit:int=8388608):int[] {return this.run(4,bytes,limit,-1);}
+    function deflateRaw(bytes:int[],limit:int=8388608,level:int=-1):int[] {return this.run(5,bytes,limit,level);}
+    function inflateRaw(bytes:int[],limit:int=8388608):int[] {return this.run(6,bytes,limit,-1);}
+}
+export {Compression}

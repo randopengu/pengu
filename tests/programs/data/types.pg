@@ -1,0 +1,4 @@
+struct Cargo { label:string, weight:int }
+enum Route { North, South, East }
+export { Cargo }
+export { Route }

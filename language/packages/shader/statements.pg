@@ -1,0 +1,79 @@
+import {Lex} from "./lex.pg";
+import {Read,ShaderState} from "./state.pg";
+import {Symbols} from "./symbols.pg";
+import {Types} from "./types.pg";
+import {Expr} from "./expr.pg";
+import {Declare} from "./declare.pg";
+
+component Statements {
+    function block(c:ShaderState):void {
+        Read.emit(c,"{");
+        while(Read.key(c)!="}"){this.statement(c);}
+        Read.emit(c,"}");
+    }
+    function scoped(c:ShaderState):void {
+        Symbols.enter(c);this.statement(c);Symbols.leave(c);
+    }
+    function condition(c:ShaderState):void {
+        let t=Read.here(c);
+        Types.require(t,"bool",Expr.parse(c,1).kind);
+    }
+    function branch(c:ShaderState):void {
+        Read.emit(c,"(");this.condition(c);Read.emit(c,")");
+        this.scoped(c);
+        if(Read.accept(c,"else")){this.scoped(c);}
+    }
+    function loop(c:ShaderState):void {
+        Symbols.enter(c);
+        Read.emit(c,"(");
+        if(Read.key(c)!="let"){Read.fail(c,"Declare a loop counter with let");}
+        Declare.variable(c);
+        this.condition(c);Read.emit(c,";");
+        Expr.parse(c,1);Read.emit(c,")");
+        c.loops++;this.scoped(c);c.loops--;
+        Symbols.leave(c);
+    }
+    function simple(c:ShaderState):void {
+        let t=Read.here(c);
+        if(Read.accept(c,"return")){
+            let result=Read.key(c)==";"?"void":Expr.parse(c,1).kind;
+            Types.require(t,c.result,result);c.returned=true;
+        }else if(Read.accept(c,"break") || Read.accept(c,"continue")){
+            if(c.loops==0){Lex.fail(t,"Expected a loop");}
+        }else if(Read.accept(c,"discard")){
+            if(c.src.stage!="fragment"){Lex.fail(t,"Discard requires a fragment shader");}
+        }else{Expr.parse(c,1);}
+        Read.emit(c,";");
+    }
+    function statement(c:ShaderState):void {
+        Read.nested(c);
+        let k=Read.key(c);
+        if(k=="{"){Symbols.enter(c);this.block(c);Symbols.leave(c);}
+        else if(k=="let" || k=="const"){Declare.variable(c);}
+        else if(Read.accept(c,"if")){this.branch(c);}
+        else if(Read.accept(c,"for")){this.loop(c);}
+        else{this.simple(c);}
+        c.level--;
+    }
+    function method(c:ShaderState):void {
+        Symbols.enter(c);
+        let f=Declare.signature(c);
+        if(f.record){c.out.push(";");}
+        else{
+            c.result=f.result;c.returned=false;
+            this.block(c);
+            if(f.result!="void" && !c.returned){Read.fail(c,"Missing return in "+f.name);}
+        }
+        Symbols.leave(c);
+    }
+    function all(c:ShaderState):void {
+        while(Read.here(c).kind!=5){
+            let k=Read.key(c);
+            if(k=="struct" || k=="function"){this.method(c);}
+            else if(["input","output","uniform","const","let"].includes(k)){Declare.variable(c);}
+            else{Read.fail(c,"Expected a shader declaration, found '"+k+"'");}
+        }
+        c.out.push(c.src.tail);
+    }
+}
+export {Statements}

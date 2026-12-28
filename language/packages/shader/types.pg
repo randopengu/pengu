@@ -1,0 +1,82 @@
+import {ShaderState,Read,Slot,Value} from "./state.pg";
+import {Symbols} from "./symbols.pg";
+import {Lex,Token} from "./lex.pg";
+
+struct Type {kind:string,code:string,suffix:string}
+component Types {
+    function scalar(k:string):bool {return k=="f32" || k=="int" || k=="bool";}
+    function vector(k:string):bool {
+        return ["vec2","vec3","vec4","ivec2","ivec3","ivec4","bvec2","bvec3","bvec4"].includes(k);
+    }
+    function matrix(k:string):bool {return k=="mat2" || k=="mat3" || k=="mat4";}
+    function sampler(k:string):bool {return k=="texture2D" || k=="textureArray";}
+    function primitive(k:string):bool {return this.scalar(k) || this.vector(k) || this.matrix(k);}
+    function base(k:string):string {
+        if(k.startsWith("ivec")){return "int";}
+        if(k.startsWith("bvec")){return "bool";}
+        if(this.scalar(k)){return k;}
+        return "f32";
+    }
+    function dimensions(k:string):int {return this.scalar(k)?1:k[k.length-1]-48;}
+    function element(t:Token,k:string):string {
+        if(k.endsWith("]")){return StringUtils.substring(k,0,StringUtils.indexOf(k,"["));}
+        if(this.vector(k)){return this.base(k);}
+        if(this.matrix(k)){return "vec"+this.dimensions(k);}
+        Lex.fail(t,"Cannot index "+k);
+        return "";
+    }
+    function lower(k:string):string {
+        if(k=="f32"){return "float";}
+        if(k=="texture2D"){return "sampler2D";}
+        if(k=="textureArray"){return "sampler2DArray";}
+        return k;
+    }
+    function known(c:ShaderState,k:string):bool {
+        if(this.primitive(k) || this.sampler(k) || k=="void"){return true;}
+        let id=Symbols.find(c,k);
+        return id>=0 && c.funcs[id].record;
+    }
+    function annotation(c:ShaderState):Type {
+        Read.expect(c,":");
+        let t=Read.name(c);let precision="";
+        if(["highp","mediump","lowp"].includes(t.key)){precision=t.key+" ";t=Read.name(c);}
+        if(!this.known(c,t.key)){Lex.fail(t,"Unknown shader type "+t.key);}
+        let size="";
+        if(Read.key(c)=="["){
+            Read.pop(c);let count=Read.pop(c);
+            if(count.kind!=2 || count.key.startsWith("0")){Lex.fail(count,"Expected a positive array size");}
+            size="["+count.key+"]";Read.expect(c,"]");
+        }
+        return {kind:t.key+size,code:precision+this.lower(t.key),suffix:size};
+    }
+    function require(t:Token,want:string,got:string):void {
+        if(want!=got){Lex.fail(t,"Expected "+want+", got "+got);}
+    }
+    function field(c:ShaderState,base:Value,t:Token):Value {
+        if(this.vector(base.kind)){return this.swizzle(t,base);}
+        let i=Symbols.find(c,base.kind);
+        if(i>=0 && c.funcs[i].record){
+            for(field of c.funcs[i].params){
+                if(field.name==t.key){return Read.value(field.kind,base.write);}
+            }
+        }
+        Lex.fail(t,"Unknown field "+base.kind+"."+t.key);
+        return Read.value("");
+    }
+    function swizzle(t:Token,base:Value):Value {
+        let k=base.kind;let dim=this.dimensions(k);
+        let chars=t.key;let seen:int[]=[];let writable=base.write;
+        if(chars.length>4){Lex.fail(t,"Swizzle has more than four fields");}
+        let letters="xyzw";
+        for(set of ["rgba","stpq"]){if(set.includes(StringUtils.substring(chars,0,1))){letters=set;}}
+        for(i in 0..chars.length){
+            let pos=StringUtils.indexOf(letters,StringUtils.substring(chars,i,i+1));
+            if(pos<0 || pos>=dim){Lex.fail(t,"Invalid "+k+" swizzle ."+chars);}
+            if(seen.includes(pos)){writable=false;}
+            seen.push(pos);
+        }
+        if(chars.length==1){return Read.value(this.base(k),writable);}
+        return Read.value(StringUtils.substring(k,0,k.length-1)+chars.length,writable);
+    }
+}
+export {Types,Type}

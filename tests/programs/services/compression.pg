@@ -1,0 +1,15 @@
+import {Compression} from "packages/compression";
+import {ByteText} from "packages/binary";
+
+component CompressionExample {
+    function packed():int[] {return Compression.gzip(ByteText.encode("Pengu 🐧"));}
+    function main():int {
+        let original=ByteText.encode("Pengu 🐧");
+        if(ByteText.decode(Compression.gunzip(this.packed()))!="Pengu 🐧"){return 1;}
+        let zlib=Compression.deflate(original,1024,9);
+        if(Compression.inflate(zlib).join(",")!=original.join(",")){return 2;}
+        let raw=Compression.deflateRaw([0,255,42]);
+        return Compression.inflateRaw(raw)[2];
+    }
+}
+export {CompressionExample}

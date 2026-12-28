@@ -1,0 +1,19 @@
+component Samples {
+    function energy(input:f32[]):f32 {
+        let window=input.slice(1,-1);
+        for (i in 0..window.length) {
+            window[i]++;
+        }
+        let sum:f32=0.0;
+        for (let sample of window) {
+            sum+=sample*sample;
+        }
+        return sum;
+    }
+
+    function main():f32 {
+        let input:f32[]=[0,1,1,2,4,0];
+        return this.energy(input);
+    }
+}
+export {Samples}

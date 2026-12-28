@@ -1,0 +1,87 @@
+import {Json,System,Path,Fs} from "packages/node";
+import {Metric} from "./format.pg";
+import {MeasureOrder} from "./order.pg";
+
+struct FileStats {file:string,stats:int,source:string[],shade:int}
+struct MethodStats {
+    row:int,key:string,name:string,full:string,place:string,file:FileStats,
+    hits:int[],order:string,self:decimal,total:decimal,calls:decimal,bytes:decimal,change:int
+}
+struct Overview {
+    data:int,methods:MethodStats[],ids:int[],files:FileStats[],elapsed:decimal,
+    hot:int[],calls:decimal,compare:bool
+}
+component ProfileData {
+    function source(entry:string,file:string):string[] {
+        let empty:string[]=[];
+        if(!entry.endsWith(".pg") || !file.endsWith(".pg")){return empty;}
+        let root=Path.parent(Path.absolute(entry));
+        let path=root+"/"+file;
+        if(file.startsWith("packages/")){
+            root=System.sdk()+"/language/packages";path=root+"/"+file.slice(9);
+        }
+        if(!Fs.file(path) || Fs.size(path)>131072){return empty;}
+        if(!Path.inside(Path.real(root),Path.real(path))){return empty;}
+        return Fs.utf8(path).replaceAll("\r\n","\n").replaceAll("\r","\n").split("\n");
+    }
+    function files(report:int,entry:string):FileStats[] {
+        let list=Json.values(Json.get(report,"files"));let files:FileStats[]=[];
+        for(i of MeasureOrder.sort(list,"self_ns")){
+            let name=Json.str(list[i],"file");
+            let f:FileStats={file:name,stats:list[i],source:this.source(entry,name),shade:files.length<5?files.length:5};
+            files.push(f);
+        }
+        return files;
+    }
+    function lookup(files:FileStats[],name:string):FileStats {
+        for(f of files){if(f.file==name){return f;}}
+        throw "Unknown profile source "+name;
+    }
+    function method(row:int,files:FileStats[],order:string):MethodStats {
+        let file=this.lookup(files,Json.str(row,"file"));
+        let full=Json.str(row,"name");
+        let site=file.file;let line=Json.num(row,"line");
+        if(line>0){site+=":"+line;}
+        let m:MethodStats={
+            row:row,key:"fn-"+Json.num(row,"id"),name:Metric.method(full),full:full,place:site,
+            file:file,hits:[],order:order,self:Metric.number(row,"self_ns"),total:Metric.number(row,"inclusive_ns"),
+            calls:Metric.number(row,"calls"),bytes:Metric.number(row,"arena_bytes"),change:0
+        };
+        return m;
+    }
+    function target(data:Overview,id:int):MethodStats {
+        if(id<0 || id>=data.ids.length || data.ids[id]<0){throw "Unknown function in profile";}
+        return data.methods[data.ids[id]];
+    }
+    function changes(view:Overview):void {
+        if(!view.compare){return;}
+        let index=Json.object();
+        for(change of Json.values(Json.get(view.data,"changes"))){Json.put(index,Json.str(change,"name"),change);}
+        for(m of view.methods){m.change=Json.get(index,m.full);}
+    }
+    function read(report:int,entry:string):Overview {
+        let list=Json.values(Json.get(report,"functions"));
+        let max=0;
+        for(row of list){
+            let id=Json.num(row,"id");
+            if(id<0 || id>1048576){throw "Invalid profile function ID";}
+            if(id>max){max=id;}
+        }
+        let view:Overview={data:report,methods:[],ids:arrayFill(max+1,-1),files:this.files(report,entry),
+            elapsed:Metric.number(report,"duration_ns"),hot:MeasureOrder.sort(list,"self_ns"),
+            calls:0.0,compare:Json.get(report,"changes")!=0};
+        let total=MeasureOrder.ranks(list,"inclusive_ns");
+        let calls=MeasureOrder.ranks(list,"calls");
+        let arena=MeasureOrder.ranks(list,"arena_bytes");
+        for(i in 0..list.length){
+            let id=Json.num(list[i],"id");
+            let rank="--total:"+total[i]+";--calls:"+calls[i]+";--arena:"+arena[i];
+            let m=this.method(list[i],view.files,rank);
+            view.ids[id]=i;view.methods.push(m);view.calls+=m.calls;
+        }
+        for(row of Json.values(Json.get(report,"lines"))){this.target(view,Json.num(row,"id")).hits.push(row);}
+        this.changes(view);
+        return view;
+    }
+}
+export {ProfileData,Overview,MethodStats,FileStats}

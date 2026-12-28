@@ -1,0 +1,95 @@
+import {C, Context, Method} from "../context.pg";
+import {ModelTable} from "../model.pg";
+import {Unions} from "../unions.pg";
+import {Frame, Places} from "./places.pg";
+import {Transfer} from "./transfer.pg";
+import {Graph, Flow} from "./flow.pg";
+
+component Ownership {
+    function supported(c:C,t:int):void {
+        let ty=t-(t%10000/1000)*1000;
+        if(ModelTable.unionType(ty) || ModelTable.callable(ty)){Context.fail(c,1007);}
+        let i=0;
+        while(i<c.ext.instances.length){
+            if(ty==c.ext.instances[i].shape){Context.fail(c,1007);}
+            i=i+1;
+        }
+    }
+    function start(c:C,f:Method):Frame {
+        let frame:Frame={locals:arrayFill(c.next,0),stack:[]};
+        let i=0;
+        this.supported(c,f.res);
+        while(i<c.next){
+            let ty=c.types[i];
+            this.supported(c,ty);
+            if(c.modes[i]!=0 && !Places.heap(ty)){Context.fail(c,1006);}
+            if(i<f.params.length && Places.heap(ty)){frame.locals[i]=Places.at(i,i,c.modes[i]);}
+            i=i+1;
+        }
+        return frame;
+    }
+    function copy(src:int[]):int[] {
+        let out:int[]=[];
+        let i=0;
+        while(i<src.length){out.push(src[i]);i=i+1;}
+        return out;
+    }
+    function clone(f:Frame):Frame {
+        let result:Frame={locals:this.copy(f.locals),stack:this.copy(f.stack)};
+        return result;
+    }
+    function merge(c:C,g:Graph,frames:Frame[],pc:int,src:Frame):void {
+        if(pc<0){return;}
+        let dirty=false;
+        if(!g.ready[pc]){
+            frames[pc]=this.clone(src);
+            g.ready[pc]=true;
+            dirty=true;
+        }
+        let f=frames[pc];
+        if(!Unions.same(f.stack,src.stack)){Context.fail(c,1005);}
+        let i=0;
+        while(i<f.locals.length){
+            let p=f.locals[i];
+            if(p>0 && (p!=src.locals[i] || this.expired(g,pc,i,p))){
+                f.locals[i]=0;
+                dirty=true;
+            }
+            i=i+1;
+        }
+        if(dirty){Flow.schedule(g,pc);}
+    }
+    function expired(g:Graph,pc:int,i:int,p:int):bool {
+        return Places.mode(p)!=0 && !Flow.present(g,pc,i);
+    }
+    function position(c:C,f:Method,pc:int):void {
+        let i=c.ext.positions.length-2;
+        while(i>=0){
+            if(c.ext.positions[i]<=pc){c.pos=c.ext.positions[i+1];return;}
+            i=i-2;
+        }
+        c.pos=f.start;
+    }
+    function validate(c:C,f:Method):void {
+        if(!c.strict || (c.web && f.unit>=c.systemUnit)){return;}
+        c.unit=f.unit;c.pos=f.start;
+        let g=Flow.create(c,f);
+        Flow.liveness(c,g);
+        let start=this.start(c,f);
+        let frames:Frame[]=arrayFill(f.size,start);
+        g.ready[0]=true;
+        Flow.schedule(g,0);
+        let steps=0;
+        while(g.queue.length>0){
+            let pc=g.queue.pop();g.queued[pc]=false;
+            this.position(c,f,pc);
+            let frame=this.clone(frames[pc]);
+            steps=steps+1+frame.stack.length+frame.locals.length;
+            if(steps>32000000){Context.fail(c,1008);}
+            Transfer.step(c,frame,g.offsets[pc]);
+            this.merge(c,g,frames,g.next[pc],frame);
+            this.merge(c,g,frames,g.alt[pc],frame);
+        }
+    }
+}
+export {Ownership}

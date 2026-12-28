@@ -1,0 +1,92 @@
+import {Entry} from "../../../native/vm/executable.pg";
+import {Thread,Sync} from "../../../native/sys/thread.pg";
+import {Arena} from "../../../native/sys/memory.pg";
+import {Utf} from "../../../native/sys/utf8.pg";
+import {Port} from "../../../native/vm/ports.pg";
+import {Store,Weights} from "./weights.pg";
+
+// Input and output point into the caller's heap only while map() is active.
+// Every lane receives a disjoint half-open range, including short last rows.
+struct Work {
+    file:Store,entry:Entry,heap:int,offset:long,stride:int,count:int,
+    input:long,size:int,output:long
+}
+struct Lane {
+    work:Work,guard:Sync,handle:long,active:bool,stop:bool,failed:bool,
+    at:int,end:int,width:int,error:long
+}
+struct Pool { work:Work,lanes:Lane[] }
+component Pointer {
+    host function offsetBits(raw:long):decimal;
+    host function laneAddress(lane:Lane):long;
+    host function laneAt(p:long):Lane;
+}
+component Scheduler {
+    function lane(p:long):Lane {return Pointer.laneAt(p);}
+    function start(file:Store,entry:Entry,n:int,callback:long):Pool {
+        let w:Work={file:file,entry:entry,heap:16+(127+n)/n,offset:0,stride:0,count:0,input:0,size:0,output:0};
+        let pool:Pool={work:w,lanes:[]};
+        try{
+            for(i in 0..n){
+                let lane:Lane={work:w,guard:Thread.open(),handle:0,active:false,stop:false,
+                    failed:false,at:0,end:0,width:0,error:Arena.alloc(1024)};
+                pool.lanes.push(lane);
+                lane.handle=Thread.start(callback,Pointer.laneAddress(lane));
+                if(lane.handle==0){throw "failed to start worker "+i;}
+            }
+            return pool;
+        }catch(e){this.close(pool);throw e;}
+    }
+    function close(pool:Pool):void {
+        for(lane of pool.lanes){
+            Thread.lock(lane.guard);
+            lane.stop=true;
+            Thread.signal(lane.guard);
+            Thread.unlock(lane.guard);
+        }
+        let failure=false;
+        for(lane of pool.lanes){
+            if(lane.handle!=0 && Thread.join(lane.handle)!=0){failure=true;}
+            Thread.close(lane.guard);
+        }
+        if(failure){throw "worker join failed";}
+    }
+    function validate(w:Work,r:Port,stride:int,count:int,offset:long):void {
+        if(count<1 || count>262144 || count>r.m || r.n>16384){throw "unsupported range dimensions";}
+        let rows:long=count;
+        if(stride<0 || stride>4194304 || offset<0 || offset>w.file.size || rows*stride>w.file.size-offset){
+            throw "worker range outside file";
+        }
+    }
+    function send(lane:Lane,lo:int,hi:int):void {
+        Thread.lock(lane.guard);
+        lane.at=lo;lane.end=hi;lane.width=hi-lo;
+        if(!lane.failed && lo<hi){lane.active=true;Thread.signal(lane.guard);}
+        Thread.unlock(lane.guard);
+    }
+    function join(lane:Lane):bool {
+        Thread.lock(lane.guard);
+        while(lane.active){Thread.wait(lane.guard);}
+        let ok=!lane.failed;
+        Thread.unlock(lane.guard);
+        return ok;
+    }
+    function map(pool:Pool,r:Port):void {
+        let w=pool.work;
+        let isMap=r.id==259;
+        let offset=isMap?Weights.start(Pointer.offsetBits(r.args[0])):r.args[0];
+        let stride=isMap?bridgeNarrow(r.args[1]):0;
+        let count=bridgeNarrow(r.args[isMap?2:1]);
+        this.validate(w,r,stride,count,offset);
+        w.offset=offset;w.stride=stride;w.count=count;w.input=r.x;w.size=r.n;w.output=r.y;
+        let n=pool.lanes.length;
+        for(i in 0..n){this.send(pool.lanes[i],count*i/n,count*(i+1)/n);}
+        let error="";
+        for(lane of pool.lanes){
+            if(!this.join(lane)){error=Utf.stringOf(lane.error);}
+        }
+        w.input=0;w.output=0;
+        if(error!=""){throw "worker failed: "+error;}
+    }
+}
+export {Lane,Work,Pool,Scheduler}

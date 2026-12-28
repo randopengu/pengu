@@ -1,0 +1,46 @@
+import { HashMap } from 'packages/stdlib/hashmap.cg';
+
+component VDOMDiffProps {
+    function isEqualValue(oldValue: any?, newValue: any?): bool {
+        if (oldValue == newValue) {
+            return true;
+        }
+        if (oldValue == null || newValue == null) {
+            return false;
+        }
+        return oldValue == newValue;
+    }
+
+    function diffProps(oldProps: HashMap<string, any>, newProps: HashMap<string, any>): string[] {
+        const changes: string[] = [];
+        const oldKeys = oldProps.keys();
+        let i = 0;
+        while (i < oldKeys.length) {
+            const key = oldKeys[i];
+            if (!newProps.containsKey(key)) {
+                changes[changes.length] = key;
+            } else {
+                const oldVal = oldProps.get(key);
+                const newVal = newProps.get(key);
+                if (!this.isEqualValue(oldVal, newVal)) {
+                    changes[changes.length] = key;
+                }
+            }
+            i = i + 1;
+        }
+        const newKeys = newProps.keys();
+        let j = 0;
+        while (j < newKeys.length) {
+            const key = newKeys[j];
+            if (!oldProps.containsKey(key)) {
+                changes[changes.length] = key;
+            }
+            j = j + 1;
+        }
+        return changes;
+    }
+
+    function countPropsDiff(oldProps: HashMap<string, any>, newProps: HashMap<string, any>): int {
+        return this.diffProps(oldProps, newProps).length;
+    }
+}

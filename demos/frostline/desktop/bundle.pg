@@ -1,0 +1,26 @@
+import {Build} from "packages/build";
+import {Fs,System,IO,Path} from "packages/node";
+
+component MacBundle {
+    function create(args:string[]):void {
+        System.require(System.os()=="darwin","Requires macOS.");
+        let root=Path.absolute("demos/frostline");let dist=root+"/dist";
+        let target=args.length==0?dist+"/Frostline.app":Path.absolute(root+"/"+args[0]);
+        if(args.length>0 && args[0].startsWith("/")){target=args[0];}
+        System.require(!Fs.file(target) && !Fs.directory(target) && !Fs.isLink(target),"Choose a new output path.");
+        let app=Build.stage(Path.parent(target))+"/Frostline.app";
+        let contents=app+"/Contents";let data=contents+"/Resources";
+        Fs.mkdir(contents+"/MacOS",false);Fs.mkdir(data+"/shaders",false);
+        Fs.copy(dist+"/pengu-window",contents+"/MacOS/Frostline");
+        for(file of ["media.json","sector.fst","client.pgi","NOTICE.txt"]){Fs.copy(dist+"/"+file,data+"/"+file);}
+        for(name of Fs.list(dist+"/shaders")){
+            if(name.endsWith(".frag") || name.endsWith(".vert")){Fs.copy(dist+"/shaders/"+name,data+"/shaders/"+name);}
+        }
+        Fs.copy(root+"/desktop/Info.plist",contents+"/Info.plist");
+        Build.run("plutil",["-lint",contents+"/Info.plist"]);
+        Build.run("codesign",["--force","--sign","-",app]);
+        Build.run("codesign",["--verify","--deep","--strict",app]);
+        Fs.rename(app,target);IO.print(target);
+    }
+}
+export {MacBundle}

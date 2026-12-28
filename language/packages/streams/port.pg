@@ -1,0 +1,52 @@
+// Borrow a word buffer per call. The header contains the operation,
+// handle (mode index on open), and a byte offset in low / high words.
+// A path uses UTF-16. A data transfer uses one unsigned byte per word.
+component StreamPort {
+    host(502) function request(frame:int[]):int;
+}
+
+component FilePort {
+    private function packet(op:int,id:int,at:long,n:int):int[] {
+        if(at<0 || at>9007199254740991){throw "Invalid file offset";}
+        if(n<0 || n>1048576){throw "File transfer exceeds 1 MiB";}
+        let frame=arrayFill(4+n,0);
+        frame[0]=op;frame[1]=id;
+        frame[2]=bridgeNarrow(at);frame[3]=bridgeNarrow(at>>32);
+        return frame;
+    }
+    function open(path:string,mode:string):int {
+        let id=["r","r+","w","w+","wx","wx+"].indexOf(mode);
+        if(id<0){throw "Invalid file mode";}
+        let frame=this.packet(1,id,0,path.length);
+        for(i in 0..path.length){
+            if(path[i]==0){throw "Invalid file path";}
+            frame[4+i]=path[i];
+        }
+        return StreamPort.request(frame);
+    }
+    function transfer(frame:int[],op:int,id:int,at:long,n:int):int {
+        if(at<0 || at>9007199254740991){throw "Invalid file offset";}
+        if(n<0 || n>1048576){throw "Invalid file transfer length";}
+        if(frame.length!=4+n){frame.resize(4+n,0);}
+        frame[0]=op;frame[1]=id;
+        frame[2]=bridgeNarrow(at);frame[3]=bridgeNarrow(at>>32);
+        let count=StreamPort.request(frame);
+        if(count<0){throw this.error();}
+        if(count>n){throw "Invalid file transfer count";}
+        return count;
+    }
+    function size(id:int,frame:int[]):long {
+        frame[0]=4;frame[1]=id;frame[2]=0;frame[3]=0;
+        if(StreamPort.request(frame)<0){throw this.error();}
+        return bridgeI64Bits(frame[3],frame[2]);
+    }
+    function close(id:int):int {return StreamPort.request([5,id,0,0]);}
+    function error():string {
+        let n=StreamPort.request([0,0,0,0]);
+        if(n<=0 || n>65536){return "File operation failed";}
+        let frame=this.packet(0,0,0,n);
+        if(StreamPort.request(frame)!=n){return "File error transfer failed";}
+        return StringUtils.fromUnits(frame.slice(4));
+    }
+}
+export {FilePort}

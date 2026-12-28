@@ -1,0 +1,104 @@
+import {IO} from "../sys/io.pg";
+import {Arena} from "../sys/memory.pg";
+import {Read} from "../sys/read.pg";
+import {JSON,Json} from "../sys/json.pg";
+import {Utf} from "../sys/utf8.pg";
+import {Out} from "../sys/writer.pg";
+import {Report} from "../app/report.pg";
+import {Wire} from "../vm/wire.pg";
+import {Session,Runtime} from "../vm/runtime.pg";
+import {Program} from "../image/model.pg";
+import {Source} from "./source.pg";
+import {Check,Fixture,Result} from "./check.pg";
+
+component Corpus {
+    function words(text:string,opts:Json):int[] {
+        let modules=[text];let paths=["main.pg"];let links:int[][]=[[]];
+        if(JSON.index(opts,"files")>=0){
+            let files=JSON.at(opts,"files");
+            for(i in 0..files.keys.length){
+                paths.push(files.keys[i]);modules.push(files.items[i].text);
+                links[0].push(i+1);links.push([]);
+            }
+        }
+        return Source.bundle(modules,paths,links);
+    }
+    function value(j:Json):string {
+        if(j.kind==1){return StringUtils.longToString(j.value);}
+        if(j.kind==6){return j.text;}
+        return JSON.check(j,4).text;
+    }
+    function stats(s:Session,opts:Json):void {
+        if(JSON.index(opts,"stats")<0){return;}
+        let expected=JSON.at(opts,"stats");let w=Out.make(16384);
+        Report.runtime(w,s);
+        let actual=Fixture.json(Utf.decode(w.data,w.n));
+        for(i in 0..expected.keys.length){
+            let key=expected.keys[i];
+            Check.number(JSON.intKey(actual,key),expected.items[i].value,key);
+        }
+    }
+    function numeric(a:Json,b:Json):bool {
+        if((a.kind!=1 && a.kind!=6) || (b.kind!=1 && b.kind!=6)){return false;}
+        Check.ok(Wire.decimalValue(a)==Wire.decimalValue(b),"numeric reference output");
+        return true;
+    }
+    function outcome(result:Result,expected:Json,opts:Json):void {
+        if(JSON.index(opts,"trap")>=0){
+            let error=JSON.key(opts,"trap");
+            Check.ok(result.status!=0 && StringUtils.contains(result.error,error),"expected trap "+error+", got "+result.error);
+            return;
+        }
+        Check.number(result.status,0,result.error);
+        let lines=result.logs.slice(0,result.logs.length);
+        if(result.output!=""){
+            let output=Fixture.json(result.output);
+            if(lines.length==0 && this.numeric(output,expected)){return;}
+            lines.push(this.value(output));
+        }
+        Check.text(StringUtils.join(lines,"\n"),this.value(expected),"reference output");
+    }
+    function execute(p:Program,expected:Json,opts:Json):void {
+        let vm=Runtime.open(p,2,0,0,2);let jit=Runtime.open(p,2,1,0,2);
+        try{
+            let name=JSON.boolKey(opts,"main")?"main":"run";
+            let x=Check.call(vm,name);let y=Check.call(jit,name);
+            Check.same(x,y,"reference");
+            Check.text(y.tier,"llvm","compiled entry");
+            this.outcome(y,expected,opts);
+            this.stats(vm,opts);this.stats(jit,opts);
+        }finally{Runtime.close(vm);Runtime.close(jit);}
+    }
+    function row(data:Json[]):void {
+        let opts=data[2];let code=this.words(data[0].text,opts);
+        if(JSON.index(opts,"reject")>=0){Source.rejected(code,data[0].text);return;}
+        this.execute(Source.image(code),data[1],opts);
+    }
+    function rows(group:Json):int {
+        let m=Arena.mark();
+        for(row of group.items){
+            try{this.row(row.items);}
+            catch(e){throw e+" in "+row.items[0].text;}
+            Arena.release(m);
+        }
+        return group.items.length;
+    }
+    function file(name:string,expected:int):void {
+        let m=Arena.mark();
+        let path="reference-tests/r12-"+name+".json";
+        let j=JSON.parse(Read.fromBuffer(IO.load(path,1048576)));
+        let count=0;
+        if(j.kind==7){count=this.rows(j);}
+        else{for(group of j.items){count+=this.rows(group);}}
+        Check.number(count,expected,"reference count "+name);
+        Arena.release(m);
+    }
+    function run():void {
+        this.file("concurrent",12);
+        this.file("effects",5);
+        this.file("exception-cases",6);
+        this.file("object-cases",9);
+        this.file("generics-console-cases",11);
+    }
+}
+export {Corpus}

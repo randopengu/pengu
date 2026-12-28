@@ -1,0 +1,69 @@
+import {Compiler} from "./main.pg";
+import {BundleAPI} from "./graph.pg";
+import {IO} from "../sys/io.pg";
+import {Arena,Memory} from "../sys/memory.pg";
+
+component Driver {
+    function resourceName(name:string):void {
+        if(name.length==0){throw "Missing embedded resource name";}
+        for(i in 0..name.length){
+            let c=name[i];
+            if(c==95 || bridgeU32Lt((c|32)-97,26)){continue;}
+            if(i!=0 && bridgeU32Lt(c-48,10)){continue;}
+            throw "Invalid embedded resource name "+name;
+        }
+    }
+    function embed(spec:string):int[] {
+        let at=StringUtils.indexOf(spec,"=");
+        if(at<1){throw "Expected NAME=PATH";}
+        let name=StringUtils.substring(spec,0,at);
+        this.resourceName(name);
+        let path=StringUtils.substring(spec,at+1,spec.length);
+        let b=IO.load(path,4194304);
+        if(b.n>4194304){throw "Embedded resource size limit";}
+        let bytes=arrayFill(b.n,0);
+        for(i in 0..b.n){bytes[i]=Memory.get8(b.data+i);}
+        return Compiler.embed(BundleAPI.units(name),bytes);
+    }
+    function emit(code:int[]):void {
+        let buf=Arena.alloc(65536);let count=0;
+        for(ch of code){
+            if(!bridgeU32Lt(ch,128)){throw "Non-ASCII LLVM output";}
+            Memory.put8(buf+count++,ch);
+            if(count==65536){IO.write(1,buf,count);count=0;}
+        }
+        IO.write(1,buf,count);
+    }
+    // A build can opt in to one application's native sources.
+    function hostRoot(root:string):string {
+        for(part of StringUtils.split(root,"/")){
+            if(part=="" || part=="." || part==".."){throw "Invalid host root";}
+        }
+        if(!StringUtils.endsWith(root,"/native")){throw "Expected an application native directory";}
+        return root+"/";
+    }
+    function run(args:string[]):void {
+        let at=0;
+        let allow="";
+        if(args.length>0 && args[0]=="--host-root"){
+            if(args.length<3){throw "Expected host root and entry";}
+            allow=this.hostRoot(args[1]);at=2;
+        }
+        if(args.length==0){throw "usage: pengu-aot [--host-root DIR] ENTRY.pg [NAME=PATH ...]";}
+        let mark=Arena.mark();
+        this.emit(BundleAPI.compile(args[at],allow));
+        Arena.release(mark);
+        let first=at+1;
+        for(i in first..args.length){
+            this.emit(this.embed(args[i]));
+            Arena.release(mark);
+        }
+    }
+}
+component Export {
+    function main(argc:int,argv:long):int {
+        try{Driver.run(IO.args(argc,argv));return 0;}
+        catch(e){IO.err(e);return 1;}
+        finally{Arena.release(0);}
+    }
+}

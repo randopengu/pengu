@@ -1,0 +1,62 @@
+import {Op} from "../image/model.pg";
+
+// Version sets shadow the VM expression stack. The set for x / y keeps x and
+// y apart until the divide consumes them. Only the debugger allocates these.
+struct Inputs {ids:int[],used:int,truncated:bool}
+component Flow {
+    function empty():Inputs {
+        let v:Inputs={ids:arrayFill(32,0),used:0,truncated:false};return v;
+    }
+    function clear(v:Inputs):void {v.used=0;v.truncated=false;}
+    function slot(stack:Inputs[],at:int):Inputs {
+        while(stack.length<=at){stack.push(this.empty());}
+        return stack[at];
+    }
+    function has(v:Inputs,id:int):bool {
+        for(i in 0..v.used){if(v.ids[i]==id){return true;}}
+        return false;
+    }
+    function add(dst:Inputs,id:int):void {
+        if(id<=0 || this.has(dst,id)){return;}
+        if(dst.used<32){dst.ids[dst.used++]=id;}
+        else{dst.truncated=true;}
+    }
+    function merge(dst:Inputs,src:Inputs):void {
+        for(i in 0..src.used){this.add(dst,src.ids[i]);}
+        if(src.truncated){dst.truncated=true;}
+    }
+    function copy(dst:Inputs,src:Inputs):void {
+        dst.used=src.used;dst.truncated=src.truncated;
+        for(i in 0..src.used){dst.ids[i]=src.ids[i];}
+    }
+    function direct(q:Op):bool {return q.tag==17 || q.tag==28;}
+    function load(stack:Inputs[],q:Op,version:int):void {
+        let dst=this.slot(stack,q.sp-q.arity);
+        this.clear(dst);this.add(dst,version);
+    }
+    function indexed(q:Op):bool {
+        return q.tag==8 || q.tag==9 || (q.tag==6 && (q.y==3 || q.y==4));
+    }
+    function operand(stack:Inputs[],q:Op,dst:Inputs):void {
+        this.clear(dst);
+        let at=q.sp-q.arity;
+        if(q.tag==46 && q.y<0){this.copy(dst,this.slot(stack,at-1));}
+        else if(this.indexed(q) || q.tag==15 || (q.tag==35 && q.arity>=2)){
+            this.copy(dst,this.slot(stack,at+1));
+        }
+    }
+    function transform(stack:Inputs[],q:Op):void {
+        // Leave arguments intact until the child frame binds the parameter slots.
+        if(this.direct(q) || q.tag==21){return;}
+        let at=q.sp-q.arity;
+        let dst=this.slot(stack,at);
+        if(q.tag==15 || (q.tag==35 && q.arity>0)){
+            for(j in 1..q.arity){this.merge(dst,this.slot(stack,at+j));}
+            return;
+        }
+        if(q.tag==16 || q.tag==25){return;}
+        // A heap, closure or host result has no known scalar origin.
+        this.clear(dst);
+    }
+}
+export {Flow,Inputs}

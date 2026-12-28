@@ -1,0 +1,6 @@
+import { Base } from "./base.pg";
+component Probe extends Base {
+    function cost(n:int):int {return n*2;}
+    function run():int {return this.total(20);}
+    function other():int {return this.extra(40);}
+}

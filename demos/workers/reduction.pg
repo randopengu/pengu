@@ -1,0 +1,9 @@
+import {Parallel} from "packages/concurrent";
+
+component Scores {
+    function main():int {
+        let values=Parallel.range(0,32768);
+        let scores=values.map((x)=>(x%311)*(x%97)-x/12,4);
+        return Parallel.sum(scores,42);
+    }
+}

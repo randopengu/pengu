@@ -1,0 +1,30 @@
+import {Fs,IO,Json} from "packages/node";
+import {Check} from "./check.pg";
+
+component DiagnosticsTest {
+    function reject(work:string,source:string,diagnostic:string,target:string):void {
+        let src=work+"/probe.pg";
+        Fs.write(src,source+"\ncomponent Test {function run():int {return 42;}}");
+        let out=work+"/out"+(target=="native"?".pgi":".wasm");
+        let r=Check.call(work,["build",src,"--target",target,"-o",out],-1);
+        Check.expect(StringUtils.contains(r.stderr,diagnostic),target+" "+source+" "+r.stderr);
+        Check.expect(!Fs.file(out) && !Fs.file(work+"/out.mjs"),"diagnostic before publication");
+    }
+    function main():void {
+        let work=Check.temp();
+        let fixture=Json.parse(Fs.utf8(Check.file("tests/data/diagnostics.json")));
+        let cases=Json.values(Json.get(fixture,"invalid"));
+        let imports=Json.strings(Json.get(fixture,"host"));
+        Check.expect(cases.length==48 && imports.length==6,"diagnostic case count");
+        let targets=["native","node"];
+        for(target of targets){
+            for(pair of cases){
+                this.reject(work,Json.text(Json.item(pair,1)),Json.text(Json.item(pair,0)),target);
+            }
+            this.reject(work,"import {X} from \"packages/../compiler/main.pg\";","invalid package name",target);
+        }
+        for(source of imports){this.reject(work,source,"PGN1005","wasm-host");}
+        IO.print("Native and web diagnostics agree on 48 cases and package paths. Six invalid imports rejected.");
+    }
+}
+export {DiagnosticsTest}

@@ -1,0 +1,93 @@
+import {Program,Func,Op} from "./model.pg";
+
+component TaskCheck {
+    function scalar(t:int):bool {return t==1 || t==2;}
+    function simple(q:Op):bool {
+        let k=q.tag;
+        if(k==15 || k==16){return this.scalar(q.y);}
+        if(k==30){return this.scalar(q.x);}
+        return k<=4 || (k>=18 && k<=23);
+    }
+    function signature(f:Func):void {
+        if(f.result!=1 || f.params>1 || (f.params==1 && f.locals[0]!=1)){throw "worker mapper must be a pure int -> int kernel";}
+        for(t of f.locals){if(!this.scalar(t)){throw "expected scalar worker local";}}
+        if(f.owner!=0 || f.derived || f.factory){throw "invalid worker signature";}
+    }
+    function bound(f:Func):int {
+        let costs=arrayFill(f.code.length+1,0);let cyclic=false;
+        for(let i=f.code.length-1;i>=0;i--){
+            let q=f.code[i];
+            if(!this.simple(q)){throw "worker mapper must be a pure int -> int kernel";}
+            if(q.sp<0){continue;}
+            let next=costs[i+1];
+            if(q.tag==21 || q.tag==22){next=0;}
+            if(q.tag==18 || q.tag==19){
+                if(q.x<=i){cyclic=true;}
+                next=this.branch(costs,q,i,next);
+            }
+            costs[i]=next+1;
+        }
+        if(cyclic){return 0;}
+        return costs[0];
+    }
+    function branch(costs:int[],q:Op,i:int,next:int):int {
+        if(q.tag==18 || costs[q.x]>next){return costs[q.x];}
+        return next;
+    }
+    function merge(used:long[],i:int,to:int,value:int):void {
+        if(to<=i || to>=used.length){throw "async coordinator must be acyclic";}
+        let known=bridgeZeroExtend(value);
+        if(used[to]!= -1 && used[to]!=known){throw "future ownership differs across control flow";}
+        used[to]=known;
+    }
+    function next(q:Op,used:long[],i:int,bits:int):void {
+        if(q.tag==21 || q.tag==22){return;}
+        if(q.tag==18 || q.tag==19){this.merge(used,i,q.x,bits);}
+        if(q.tag!=18){this.merge(used,i,i+1,bits);}
+    }
+    function update(q:Op,bits:int):int {
+        if(q.tag==42){
+            let bit=1<<q.y;
+            if((bits&bit)!=0){throw "future slot reused";}
+            return bits|bit|(bit<<16);
+        }
+        if(q.tag==43){
+            let bit=65536<<q.x;
+            if((bits&bit)==0){throw "repeated await or unknown future";}
+            return bits^bit;
+        }
+        if(q.tag==21 && (bits>>16)!=0){throw "all native futures must be awaited exactly once";}
+        if(!this.simple(q)){throw "async coordinator requires scalar local computation";}
+        return bits;
+    }
+    function coordinator(p:Program,f:Func):void {
+        if(f.visibility==0){throw "async coordinator requires a public scalar entry";}
+        // All 32 bits can be live with sixteen submitted, unawaited futures.
+        let missing:long= -1;
+        let states=arrayFill(f.code.length,missing);states[0]=0;
+        let submitted=0;
+        for(i in 0..f.code.length){
+            let q=f.code[i];
+            if(q.sp<0){continue;}
+            if(q.tag==42){
+                if(p.methods[q.x].bound<=0){throw "async kernel requires a finite acyclic fuel bound";}
+                submitted++;
+            }
+            if(states[i]==missing){throw "unverified future ownership";}
+            this.next(q,states,i,this.update(q,bridgeNarrow(states[i])));
+        }
+        if(submitted==0){throw "async coordinator requires a task submission";}
+    }
+    function validate(p:Program):void {
+        for(f of p.methods){
+            if(!f.tasks && !f.kernel){continue;}
+            this.signature(f);
+            if(f.kernel && f.tasks){throw "invalid nested async kernel";}
+            if(f.kernel){f.bound=this.bound(f);}
+            }
+        for(f of p.methods){
+            if(f.tasks){this.coordinator(p,f);}
+        }
+    }
+}
+export {TaskCheck}

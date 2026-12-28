@@ -1,0 +1,39 @@
+import {Assert,TestRunner} from "packages/test";
+import {TcpExample} from "./programs/services/tcp.pg";
+import {Tcp} from "packages/tcp";
+
+component TcpTests {
+    function main():void {
+        let suite=TestRunner.suite("Tcp");
+        TestRunner.test(suite,"example",()=>{Assert.equal(TcpExample.main(),42);});
+        TestRunner.test(suite,"timeout, partial read, EOF, refusal and resource release",()=>{
+            let net=Tcp();
+            try{
+                let server=net.listen();
+                Assert.throws(()=>{net.accept(server,20);},"ETIMEDOUT");
+                let client=net.connect("127.0.0.1",server.port);
+                let peer=net.accept(server);
+                Assert.throws(()=>{net.read(client,3,25);},"ETIMEDOUT");
+                net.write(peer,[123,255]);
+                Assert.array(net.read(client,1),[123]);
+                net.close(peer);
+                Assert.array(net.read(client,8),[255]);
+                Assert.equal(net.read(client,8).length,0);
+                net.close(client);
+                Assert.throws(()=>{net.read(client,1);},"handle");
+                net.stop(server);
+                Assert.throws(()=>{net.connect("127.0.0.1",server.port,1000);},"ECONNREFUSED");
+            }finally{net.dispose();}
+        });
+        TestRunner.test(suite,"parameter checks",()=>{
+            let net=Tcp();
+            Assert.throws(()=>{net.connect("127.0.0.1",65536);},"address");
+            Assert.throws(()=>{net.lookup("localhost",2);},"family");
+            Assert.throws(()=>{net.listen("127.0.0.1",0,0);},"timeout");
+            net.dispose();
+            Assert.throws(()=>{net.listen();},"closed");
+        });
+        TestRunner.finish(suite);
+    }
+}
+export {TcpTests}

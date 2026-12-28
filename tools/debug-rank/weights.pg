@@ -1,0 +1,19 @@
+import {Path,IO,System,MathLib} from "packages/node";
+import {Tiny} from "../../native/debug/net.pg";
+
+component Weights {
+    function pack(weights:decimal[]):int[] {
+        let data:int[]=[];
+        for(w of weights){
+            let n=MathLib.round(w*4096.0);
+            System.require(n>=-32768 && n<=32767,"Quantization overflow");
+            if(n<0){n+=65536;}
+            data.push(n%256);data.push(n/256);
+        }
+        return data;
+    }
+    function load(file:string):decimal[] {
+        return Tiny.decode(IO.bytes(Path.absolute(file)));
+    }
+}
+export {Weights}

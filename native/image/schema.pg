@@ -1,0 +1,171 @@
+import {Model,Program,FieldList,Ty,Func,Closure} from "./model.pg";
+
+struct Layouts { depth:int[],hidden:bool[],temporary:bool[] }
+struct Dictionary { names:string[],limit:int }
+component Unique {
+    function make(n:int):Dictionary {
+        let table:Dictionary={names:arrayFill(2*n+1,""),limit:32000000};
+        return table;
+    }
+    function add(d:Dictionary,s:string):void {
+        if(s.length==0){throw "empty declaration name";}
+        let h=1;
+        for(ch of s){h=h*31+ch;}
+        let i=bridgeU32Rem(h,d.names.length);
+        while(d.names[i]!=""){
+            if(d.names[i]==s){throw "duplicate declaration "+s;}
+            if(d.limit-- ==0){throw "program verification work budget";}
+            i=(i+1)%d.names.length;
+        }
+        d.names[i]=s;
+    }
+}
+component Schema {
+    function checkTypes(p:Program,types:int[]):void {
+        for(t of types){if(t==3 || !Ty.known(p,t)){throw "invalid type in signature";}}
+    }
+    function members(p:Program,r:FieldList,record:bool):void {
+        let names=Unique.make(r.names.length);
+        for(name of r.names){Unique.add(names,name);}
+        if(!r.opaque && r.names.length==0){throw "empty type declaration";}
+        if(record){
+            if(r.types.length!=r.names.length || r.types.length>64){throw "invalid record field";}
+            this.checkTypes(p,r.types);
+        }else if(r.names.length>256){throw "invalid enum declaration";}
+    }
+    function sum(p:Program,types:int[]):string {
+        if(types.length<2 || types.length>8){throw "union member count";}
+        this.checkTypes(p,types);
+        let sorted:int[]=[];
+        for(t of types){
+            if(Ty.sum(t)){throw "invalid union member";}
+            let i=0;
+            while(i<sorted.length && sorted[i]<t){i++;}
+            if(i<sorted.length && sorted[i]==t){throw "duplicate union member or schema";}
+            sorted.insert(i,t);
+        }
+        let s="";
+        for(t of sorted){s+="."+t;}
+        return s;
+    }
+    function types(p:Program):void {
+        if(p.records.length>4096 || p.enums.length>4096 || p.sums.length>4096){throw "nominal type budget";}
+        let names=Unique.make(p.records.length+p.enums.length);
+        for(r of p.records){Unique.add(names,r.name);this.members(p,r,true);}
+        for(e of p.enums){Unique.add(names,e.name);this.members(p,e,false);}
+        let sums=Unique.make(p.sums.length);
+        for(types of p.sums){Unique.add(sums,this.sum(p,types));}
+    }
+    function depth(p:Program,m:Layouts,t:int,path:int):int {
+        if(m.depth[t]>0){return m.depth[t];}
+        if(m.depth[t]<0 || path>=20){throw "recursive record layout is unsupported";}
+        m.depth[t]= -1;
+        let nested:int[]=[];
+        if(Ty.vector(t)){nested.push(t-1000);}
+        if(Ty.record(t)){nested=p.records[Ty.ordinal(t)].types;m.hidden[t]=p.records[Ty.ordinal(t)].opaque;}
+        if(Ty.sum(t)){nested=p.sums[Ty.ordinal(t)];}
+        if(Ty.callable(t) || t==9){m.temporary[t]=true;m.hidden[t]=true;}
+        return this.finish(p,m,t,path,nested);
+    }
+    function finish(p:Program,m:Layouts,t:int,path:int,nested:int[]):int {
+        let height=1;
+        for(u of nested){
+            let d=1+this.depth(p,m,u,path+1);
+            if(d>height){height=d;}
+            if(m.hidden[u]){m.hidden[t]=true;}
+            if(m.temporary[u]){m.temporary[t]=true;}
+        }
+        if(height>16){throw "record/union nesting limit";}
+        m.depth[t]=height;
+        return height;
+    }
+    function closure(p:Program,c:Closure):void {
+        if(!Ty.callable(c.ty) || !Ty.known(p,c.ty)){throw "unknown closure signature";}
+        if(!bridgeU32Lt(c.target,p.methods.length)){throw "unknown closure target";}
+        let f=p.methods[c.target];let sig=p.signatures[Ty.ordinal(c.ty)];
+        if(f.tasks || c.captures.length+sig.types.length!=f.params || f.result!=sig.result){
+            throw "closure target signature mismatch";
+        }
+        this.checkTypes(p,c.captures);
+        this.compare(f.locals,c.captures,0);
+        this.compare(f.locals,sig.types,c.captures.length);
+    }
+    function compare(ts:int[],args:int[],first:int):void {
+        for(i in 0..args.length){
+            if(ts[first+i]!=args[i]){throw "closure target signature mismatch";}
+        }
+    }
+    function exported(p:Program,m:Layouts,t:int):void {
+        this.depth(p,m,t,0);
+        if(m.hidden[t]){throw "opaque instance at public ABI";}
+    }
+    function method(p:Program,m:Layouts,f:Func):void {
+        if(f.code.length==0 || f.code.length>8192){throw "function bytecode limit";}
+        this.arity(f);
+        if(!Ty.known(p,f.result)){throw "invalid result type";}
+        this.checkTypes(p,f.locals);
+        if(f.owner!=0 && !Ty.opaque(p,f.owner)){throw "invalid instance owner";}
+        if(f.factory){this.factory(p,f);}
+        if(f.visibility!=0){
+            this.exported(p,m,f.result);
+            for(i in 0..f.params){this.exported(p,m,f.locals[i]);}
+        }
+    }
+    function arity(f:Func):void {
+        if(f.params<0 || f.params>16 || f.params>f.locals.length || f.locals.length>256){throw "invalid function arity or local budget";}
+    }
+    function factory(p:Program,f:Func):void {
+        if(f.visibility!=0 || f.owner!=f.result || !Ty.opaque(p,f.result)){
+            throw "invalid instance factory signature";
+        }
+    }
+    function signatures(p:Program,m:Layouts):void {
+        if(p.signatures.length>4096 || p.closures.length>16384){throw "closure registry limit";}
+        for(s of p.signatures){
+            if(s.types.length>16 || !Ty.known(p,s.result)){throw "invalid function value signature";}
+            this.checkTypes(p,s.types);
+        }
+        for(c of p.closures){this.closure(p,c);}
+        this.states(p,m);
+    }
+    function states(p:Program,m:Layouts):void {
+        let names=Unique.make(p.globals.length);
+        for(g of p.globals){
+            Unique.add(names,g.name);
+            if(g.ty==3 || !Ty.known(p,g.ty)){throw "invalid state type";}
+            this.depth(p,m,g.ty,0);
+            if(m.temporary[g.ty]){throw "function values cannot persist across runtime invocations";}
+        }
+    }
+    function lifecycle(p:Program):void {
+        let used=arrayFill(p.methods.length,false);
+        for(id of p.lifecycle){
+            if(!bridgeU32Lt(id,p.methods.length)){throw "unknown lifecycle entry";}
+            let f=p.methods[id];
+            if(used[id] || f.visibility!=0 || f.params!=0 || f.result!=3){throw "invalid lifecycle entry";}
+            used[id]=true;
+        }
+    }
+    function capacity(p:Program):int {
+        if(p.records.length>900 || p.enums.length>1000 || p.sums.length>1000 || p.signatures.length>1000){return 245000;}
+        return 45000;
+    }
+    function validate(p:Program):void {
+        if(p.methods.length==0 || p.methods.length>16384 || p.globals.length>256){throw "program schema/resource limits";}
+        this.types(p);
+        let capacity=this.capacity(p);
+        let m:Layouts={depth:arrayFill(capacity,0),hidden:arrayFill(capacity,false),temporary:arrayFill(capacity,false)};
+        for(i in 0..p.records.length){this.depth(p,m,Ty.nominal(100,i),0);}
+        for(i in 0..p.sums.length){this.depth(p,m,Ty.nominal(30000,i),0);}
+        let names=Unique.make(p.methods.length);
+        let total=0;
+        for(f of p.methods){
+            Unique.add(names,f.name);
+            this.method(p,m,f);
+            total+=f.code.length;
+        }
+        if(total>4000000){throw "program instruction budget";}
+        this.signatures(p,m);this.lifecycle(p);
+    }
+}
+export {Schema}

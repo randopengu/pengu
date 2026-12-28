@@ -1,0 +1,116 @@
+import {C, Context, Cell} from "./context.pg";
+import {Write} from "./write.pg";
+import {Values} from "./values.pg";
+import {Types} from "./types.pg";
+import {Operators} from "./operators.pg";
+import {Symbols} from "./symbols.pg";
+import {Enums} from "./enums.pg";
+import {ModelTable} from "./model.pg";
+import {Initial} from "./initial.pg";
+component Storage {
+    function value(c:C,owner:int,key:int):int {
+        if(owner!=0 && owner!=214){
+            let s=c.symbols[Symbols.resolve(c,c.unit,owner)];
+            if(s.category!=6){Context.fail(c,167);}
+            Write.two(c,36,s.target,Enums.ordinal(c,s.target,key));
+            return s.target;
+        }
+        if(owner==214){
+            let id=Types.method(c,c.unit,c.owner,key);
+            if(id>=0 && id<1000000 && c.methods[id].flavor==1){Operators.call(c,id);return c.methods[id].res;}
+        }
+        return this.load(c,key,owner==214);
+    }
+
+    function find(c:C,owner:int,key:int):int {
+        let i=0;
+        while(i<c.cells.length){
+            let cell=c.cells[i];
+            if(cell.unit==c.unit && cell.owner==owner && cell.name==key){return i;}
+            i=i+1;
+        }
+        return -1;
+    }
+    function add(c:C,owner:int,constant:bool):void {
+        let key=Context.name(c);
+        if(this.find(c,owner,key)>=0){Context.fail(c,182);}
+        let ty=0;
+        let slot=-1;
+        if(!constant){
+            Context.need(c,58);
+            ty=Types.read(c,false);
+            slot=c.stateCount;
+            c.stateCount=slot+1;
+        }
+        if(ModelTable.packed(ty) && Context.eat(c,59)){
+            let empty:Cell={unit:c.unit,owner:owner,name:key,ty:ty,slot:slot,initAt:-1,payload:0};
+            c.cells.push(empty);
+            return;
+        }
+        Context.need(c,61);
+        if(constant){ty=Values.kind(c,c.pos);}
+        let start=c.pos;
+        let position=c.used;
+        Initial.value(c,ty,0);
+        c.used=position;
+        let cell:Cell={unit:c.unit,owner:owner,name:key,ty:ty,slot:slot,initAt:start,payload:0};
+        c.cells.push(cell);
+        Context.need(c,59);
+    }
+    function members(c:C,owner:int):void {
+        if(Context.eat(c,203)){this.add(c,owner,true);return;}
+        Context.need(c,240);
+        Context.need(c,123);
+        while(!Context.eat(c,125)){this.add(c,owner,false);}
+    }
+    function load(c:C,key:int,explicit:bool):int {
+        let ix=this.find(c,c.owner,key);
+        if(ix<0){Context.fail(c,167);}
+        let cell=c.cells[ix];
+        if(cell.slot<0){Values.emit(c,cell.initAt,cell.ty);}
+        else{
+            if(!explicit){Context.fail(c,167);}
+            Write.one(c,31,cell.slot);
+        }
+        return cell.ty;
+    }
+    function header(c:C):void {
+        Write.word(c,c.stateCount);
+        let i=0;
+        while(i<c.cells.length){
+            let cell=c.cells[i];
+            if(cell.slot>=0){
+                Write.full(c,cell.unit,cell.owner,cell.name);
+                Write.word(c,Write.physical(cell.ty));
+                Initial.emit(c,cell);
+            }
+            i=i+1;
+        }
+    }
+    function defaults(c:C):void {
+        let f=c.methods[c.current];
+        let i=0;
+        while(i<f.defaults.length && f.defaults[i]<0){i=i+1;}
+        Write.word(c,f.defaults.length-i);
+        while(i<f.defaults.length){
+            let ty=f.types[i];
+            if(ModelTable.unionType(ty)){
+                let save=c.pos;c.pos=f.defaults[i];
+                Initial.value(c,ty,0);
+                c.pos=save;
+            }else{Values.raw(c,f.defaults[i]);}
+            i=i+1;
+        }
+    }
+    function supply(c:C,id:int,n:int):void {
+        let f=c.methods[id];
+        let i=n;
+        while(i<f.types.length){
+            let at=f.defaults[i];
+            if(at<0){Context.mismatch(c,166,f.types.length,n);}
+            Values.emit(c,at,f.types[i]);
+            i=i+1;
+        }
+    }
+}
+export {Storage}

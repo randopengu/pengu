@@ -1,0 +1,90 @@
+import {Captions} from "./captions.pg";
+import {Fs,Json,IO} from "packages/node";
+import {Browser} from "packages/test/browser.pg";
+import {Fixture} from "packages/test/fixture.pg";
+import {Assert} from "packages/test";
+
+component SiteChecks {
+    function links(id:int,dir:string,base:string):void {
+        let items=Json.strings(Browser.query(id,"links",["a[href]"]));
+        Assert.greaterThan(items.length,0);
+        for(item of items){
+            if(item.startsWith("https://github.com/randopengu/pengu")){continue;}
+            Assert.isTrue(item.startsWith(base),item);
+            let file=item.slice(base.length).split("?")[0].split("#")[0];
+            let local=dir+"/"+file;
+            if(Fs.directory(local)){local+="/index.html";}
+            Assert.isTrue(Fs.file(local),local);
+        }
+        IO.print("Checked "+items.length+" links.");
+    }
+    function widths(id:int):void {
+        for(w of [320,390,1260]){
+            Browser.viewport(id,w,844);
+            let size=Json.number(Browser.query(id,"property",["html","scrollWidth"]));
+            Assert.lessThanOrEqual(size,w,"page width at "+w);
+        }
+    }
+    function property(id:int,name:string):int {return Browser.query(id,"property",["video",name]);}
+    function ready(id:int):void {
+        for(i in 0..100){
+            if(Json.number(this.property(id,"readyState"))>=2){return;}
+            Browser.pause(id,60);
+        }
+        throw "Movie did not load";
+    }
+    function four(id:int):void {
+        this.ready(id);
+        Assert.near(Json.numeric(this.property(id,"duration")),36.4,0.15);
+        Assert.equal(Browser.count(id,"button[data-time]"),7);
+        Browser.click(id,"button:text-is('First core')");
+        this.ready(id);
+        Assert.isFalse(Json.truth(this.property(id,"paused")));
+        Assert.near(Json.numeric(this.property(id,"currentTime")),5.625,1.0);
+        Browser.click(id,"button:text-is('Finish')");
+        this.ready(id);
+        Assert.isTrue(Json.truth(this.property(id,"paused")));
+        Assert.near(Json.numeric(this.property(id,"currentTime")),36.39167,0.05);
+    }
+    function captions(root:string):void {
+        Captions.check(Fs.utf8(root+"/pengu.en.vtt"),96000,28);
+        Captions.check(Fs.utf8(root+"/four.en.vtt"),36400,12);
+        let text="WEBVTT\n\n00:00.000 --> 00:00.800\nWind\n\n00:00:00.800 --> 00:01.000\nGo";
+        Captions.check(text,1000,2);
+        Assert.throws(()=>{Captions.check(text,900,2);},"duration");
+        Assert.throws(()=>{Captions.check(text,1000,3);},"Missing");
+        Assert.throws(()=>{Captions.check(text.replace("Wind"," "),1000,2);},"Empty");
+    }
+    function verify(id:int):void {
+        let result=Browser.runtime(id,"moduleWorker",Json.literal("replay.js"));
+        if(Json.get(result,"error")!=0){throw Json.str(result,"error");}
+        Assert.equal(Json.num(result,"frames"),2184);
+        Assert.isTrue(Json.yes(result,"match"),"browser replay differs from recorded frames");
+        let rows=Json.values(Json.get(result,"runs"));
+        Assert.equal(rows.length,2);Assert.equal(Json.num(rows[0],"z"),10028);
+        Assert.equal(Json.num(rows[1],"z"),10013);
+        Assert.notEqual(Json.str(rows[0],"sha256"),Json.str(rows[1],"sha256"));
+        IO.print("Both browser worker replays reproduced the recorded hashes.");
+    }
+    function run(id:int,root:string):void {
+        this.captions(root);
+        let base=Fixture.serve(id,root);
+        Browser.page(id);Browser.action(id,"goto",base);
+        this.widths(id);this.links(id,root,base);
+        Assert.equal(Browser.count(id,"a[href*='one-tick']"),0);
+        Browser.click(id,"#watch");this.ready(id);
+        Assert.isTrue(Json.truth(this.property(id,"controls")));
+        Assert.near(Json.numeric(this.property(id,"duration")),96.0,1.0);
+        this.verify(id);Browser.clean(id,false);
+        Browser.action(id,"goto",base+"four/");
+        this.widths(id);this.links(id,root,base);this.four(id);Browser.clean(id,false);
+        Browser.action(id,"goto",base+"lab/");
+        Browser.wait(id,"#state:text-is('Complete')");Assert.equal(Browser.text(id,"#value"),"42");
+        Browser.clean(id,false);IO.print("Site layout, playback, seeking and Lab passed.");
+    }
+    function main():void {
+        let id=Browser.start();
+        try{this.run(id,"demos/dist/site");}finally{Browser.close(id);}
+    }
+}
+export {SiteChecks}

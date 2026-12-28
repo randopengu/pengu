@@ -1,0 +1,157 @@
+import {Arena,Region} from "../sys/memory.pg";
+import {IO,Buffer} from "../sys/io.pg";
+import {Line,Lines} from "../sys/lines.pg";
+import {Out,Writer} from "../sys/writer.pg";
+import {Read} from "../sys/read.pg";
+import {JSON,Json} from "../sys/json.pg";
+import {Fields} from "../image/json_types.pg";
+import {Program} from "../image/model.pg";
+import {JsonProgram} from "../image/json_program.pg";
+import {Verify} from "../image/verify.pg";
+import {Runtime,Session} from "../vm/runtime.pg";
+import {Reload} from "../vm/reload.pg";
+import {Text} from "../vm/text.pg";
+import {Reactivity} from "./reactivity.pg";
+import {Report} from "./report.pg";
+import {Raw} from "./raw.pg";
+
+struct Server {rt:Session,active:Region,spare:Region,replaced:bool}
+component Protocol {
+    function program(j:Json):Program {
+        let p=JsonProgram.read(JSON.at(j,"program"));
+        Verify.program(p);
+        return p;
+    }
+    function threshold(j:Json,key:string):int {
+        let v=JSON.check(JSON.at(j,key),1).value;
+        if(v<0){throw "invalid threshold";}
+        return v>=2147483647?2147483647:bridgeNarrow(v);
+    }
+    function ready(input:Lines):Session {
+        let b=Line.frame(input,4194304);
+        if(b.data==0){throw "missing program";}
+        let j=JSON.parse(Read.fromBuffer(b));
+        Fields.check(j,["program","threshold","osr_threshold"]);
+        let threshold=this.threshold(j,"threshold");
+        let osr=JSON.index(j,"osr_threshold")<0?1024:this.threshold(j,"osr_threshold");
+        return Runtime.open(this.program(j),2,threshold,osr,2);
+    }
+    function startup(rt:Session):void {
+        let w=Out.make(1048576);
+        Out.raw(w,"{\"ok\":true,\"ready\":true,\"startup_logs\":");
+        Out.strings(w,rt.startup);Out.byte(w,125);
+        Out.line(w,1);
+    }
+    function lookup(rt:Session,j:Json):int {
+        let name=JSON.key(j,"name");
+        for(i in 0..rt.r.p.methods.length){
+            if(rt.r.p.methods[i].name==name){return i;}
+        }
+        throw "unknown function";
+    }
+    function outcome(w:Writer,rt:Session,t:int,value:long):void {
+        let r=rt.r;
+        Out.raw(w,"{\"value\":");
+        r.wire=262144;
+        if(t==3 || r.status!=0){Out.raw(w,"null");}
+        else{Raw.write(w,r,t,value);}
+        Out.raw(w,",\"tier\":");Out.text(w,rt.tier);
+        Report.number(w,"fuel_left",r.fuel);Report.number(w,"exec_ns",rt.execNs);
+        Out.raw(w,",\"error\":");
+        if(r.status==0){
+            Out.raw(w,"null,\"logs\":");Out.strings(w,r.logs);
+            Runtime.commit(rt);
+        }else{
+            Out.text(w,Text.failure(r));Out.raw(w,",\"logs\":[]");
+        }
+        Out.byte(w,125);
+    }
+    function invoke(w:Writer,rt:Session,j:Json):void {
+        Fields.check(j,["op","name","args","fuel","max_depth"]);
+        let fuel=JSON.intKey(j,"fuel");let depth=JSON.intKey(j,"max_depth");
+        if(fuel<1 || fuel>1000000000 || depth<1 || depth>64){throw "invalid resource limits";}
+        let id=this.lookup(rt,j);
+        let f=rt.r.p.methods[id];
+        if(f.visibility==0){throw "function is internal";}
+        Runtime.begin(rt,fuel);
+        rt.r.maxDepth=depth;
+        Raw.arguments(rt.r,f,JSON.check(JSON.at(j,"args"),7).items);
+        let value=Runtime.invoke(rt,id);
+        this.outcome(w,rt,f.result,value);
+    }
+    function reload(w:Writer,s:Server,j:Json):void {
+        Fields.check(j,["op","program"]);
+        let old=s.rt;
+        let next=Reload.replace(old,this.program(j));
+        s.rt=next;s.replaced=true;
+        Runtime.close(old);
+        Out.raw(w,"{\"state_preserved\":true");
+        Report.number(w,"reused_kernels",next.counters.reused-old.counters.reused);
+        Report.number(w,"invalidated_kernels",next.counters.invalidated-old.counters.invalidated);
+        Report.number(w,"osr_reused",next.loops.reused-old.loops.reused);
+        Report.number(w,"osr_invalidated",next.loops.invalidated-old.loops.invalidated);
+        Out.byte(w,125);
+    }
+    function request(w:Writer,s:Server,j:Json):bool {
+        let op=JSON.key(j,"op");let rt=s.rt;
+        if(op=="invoke"){this.invoke(w,rt,j);return false;}
+        if(op=="reload"){this.reload(w,s,j);return false;}
+        if(op=="status"){
+            Fields.check(j,["op","name"]);
+            Report.status(w,rt,this.lookup(rt,j));return false;
+        }
+        Fields.check(j,["op"]);
+        if(op=="stats"){Report.runtime(w,rt);return false;}
+        if(op=="reactivity"){Reactivity.write(w,rt);return false;}
+        if(op=="close"){Out.raw(w,"{\"closed\":true}");return true;}
+        throw "unknown runtime command";
+    }
+    function respond(s:Server,b:Buffer):bool {
+        let w=Out.make(16777216);
+        let stop=false;
+        try{
+            Out.raw(w,"{\"ok\":true,\"result\":");
+            stop=this.request(w,s,JSON.parse(Read.fromBuffer(b)));
+        }catch(e){
+            w.n=0;
+            Out.raw(w,"{\"ok\":false,\"error\":");Out.text(w,e);
+        }
+        Out.byte(w,125);Out.line(w,1);
+        return stop;
+    }
+    // Each request has its own region. A successful reload promotes exactly
+    // that region and retires the old program after handing off its engines.
+    function serve(s:Server,input:Lines):void {
+        this.startup(s.rt);
+        while(true){
+            Arena.exchange(s.spare);
+            try{
+                let b=Line.frame(input,4194304);
+                if(b.data==0 || this.respond(s,b)){return;}
+            }finally{
+                Arena.exchange(s.spare);
+                if(s.replaced){
+                    let old=s.active;s.active=s.spare;s.spare=old;
+                    s.replaced=false;
+                }
+                Arena.dispose(s.spare);
+            }
+        }
+    }
+    function run():void {
+        let input=Line.open(0);let active=Arena.empty();
+        Arena.exchange(active);
+        let rt=this.ready(input);
+        Arena.exchange(active);
+        let s:Server={rt:rt,active:active,spare:Arena.empty(),replaced:false};
+        try{this.serve(s,input);}
+        finally{Runtime.close(s.rt);Arena.dispose(s.active);}
+    }
+}
+component Export {
+    function main(argc:int,argv:long):int {
+        try{Protocol.run();return 0;}
+        catch(e){IO.err("pengu-runtime: "+e);return 1;}
+        finally{Arena.release(0);}
+    }
+}

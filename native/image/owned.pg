@@ -1,0 +1,21 @@
+import {Check,Stack} from "./stack.pg";
+
+// Private byte-buffer operations in legacy pengu.image/1 programs.
+// PGW source text continues to use immutable UTF-16 strings.
+component Owned {
+    function names():string[] {
+        return ["from_text","append_text","length","clone_owned","drop_owned","from_text_long",
+            "append_text_array_ref","length_array_ref","drop_owned_long","new_long",
+            "is_empty_array_ref","as_str_array_ref","append_str_array_ref","capacity_array_ref",
+            "clear_array_ref","push_char_array_ref","pop_char_array_ref","truncate_array_ref","remove_array_ref"];
+    }
+    function transfer(a:Stack,id:int):void {
+        let args:int[][]=[[4],[9,4],[9],[9],[9],[4],[1001,1,4],[1001,1],[5],[],[1001,1],
+            [1001,1,1],[1001,1,1],[1001,1],[1001,1],[1001,1,1],[1001,1],[1001,1,5],[1001,1,5]];
+        let results=[9,3,1,9,3,5,3,5,3,5,2,3,3,5,3,3,5,3,1];
+        if(!bridgeU32Lt(id,args.length)){throw "invalid UTF-8 operation";}
+        Check.params(a,args[id],args[id].length);
+        if(results[id]!=3){Check.push(a,results[id]);}
+    }
+}
+export {Owned}

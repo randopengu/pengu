@@ -1,0 +1,5 @@
+component NativeIntrinsic {
+    function root(x:decimal):decimal {
+        return bridgeF32Sqrt(x);
+    }
+}

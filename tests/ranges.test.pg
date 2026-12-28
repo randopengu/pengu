@@ -1,0 +1,25 @@
+import {TestRunner,Assert} from "packages/test";
+import {Guest} from "packages/node/instance.pg";
+import {Json,System} from "packages/node";
+
+component RangeTests {
+    function dispatch(count:int,rounds:int):void {
+        let root=System.sdk()+"/tests/programs/concurrent";
+        let args=Json.list([root,root+"/consumer.pg"]);
+        Json.push(args,Json.integer(count));
+        Json.push(args,Json.literal("consumer.pg"));
+        Json.push(args,Json.literal("producer.pg"));
+        let id=Guest.open(System.sdk()+"/platform/node/ranges.mjs",args);
+        try{
+            let bad=Guest.integer(id,"Batches_check",[rounds]);
+            Assert.equal(bad,0,"out-of-sequence batch");
+        }finally{Guest.close(id);}
+    }
+    function main():void {
+        let suite=TestRunner.suite("Range worker batches");
+        TestRunner.test(suite,"a single worker",()=>{this.dispatch(1,512);});
+        TestRunner.test(suite,"uneven spans and empty lanes",()=>{this.dispatch(6,8192);});
+        TestRunner.finish(suite);
+    }
+}
+export {RangeTests}

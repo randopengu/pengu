@@ -1,0 +1,79 @@
+import {Forward} from "./forward.pg";
+import {IO} from "./io.pg";
+import {Work,Workspace} from "./workspace.pg";
+import {Aion} from "./aion.pg";
+import {Raw} from "./raw.pg";
+import {Gguf} from "./gguf.pg";
+import {Gpt} from "./gpt.pg";
+import {Profile} from "./profile.pg";
+import {Lex,Vocab} from "./vocabulary.pg";
+import {Prompt} from "./prompt.pg";
+
+component Engine {
+    state { models:Profile[]=[]; books:Lex[]=[]; sessions:Work[]=[]; }
+    function initModel():int {
+        IO.check(this.models.length==0,"Model already open");
+        let h=Raw.open(0,512);
+        if(h.data[0]==1313818945){
+            this.models.push(Aion.load(h));
+            this.books.push(Vocab.aion(this.models[0].vocab,this.models[0].merges));
+        }else{
+            let c=Raw.open(0,16777216);
+            this.models.push(Gguf.load(c));
+            this.books.push(Gpt.load(c,this.models[0].vocab,this.models[0].merges));
+        }
+        return this.models[0].width;
+    }
+    function begin(context:int):void {
+        IO.check(this.sessions.length==0,"Workspace already allocated");
+        this.sessions.push(Workspace.make(this.models[0],context));
+    }
+    function reset():void {Workspace.reset(this.sessions[0]);}
+    function step(token:int,project:bool):int {return Forward.step(this.sessions[0],token,project);}
+    function feed(ids:int[]):int {
+        let s=this.sessions[0];
+        IO.check(ids.length>0 && ids.length<=s.limit-s.pos,"Prompt does not fit context");
+        let next= -1;
+        for(let i=0;i<ids.length;i=i+1){
+            next=Forward.step(s,ids[i],i==ids.length-1);
+        }
+        return next;
+    }
+    function done(token:int):bool {
+        return token==248046 || token==248044 || token==248045;
+    }
+    function position():int {return this.sessions[0].pos;}
+    function logits(out:int[]):void {
+        let s=this.sessions[0];
+        IO.check(s.valid && out.length==248320,"Missing logits or invalid size");
+        for(let i=0;i<out.length;i=i+1){out[i]=bridgeF32ToBits(s.logits[i]);}
+    }
+    function prompt(text:int[],direct:bool):int[] {
+        let ids:int[]=[];
+        Prompt.system(this.books[0],ids);
+        Prompt.turn(this.books[0],text,ids,direct);
+        return ids;
+    }
+    function continuation(text:int[]):int[] {
+        let ids:int[]=[];
+        Prompt.close(this.books[0],ids);
+        Prompt.turn(this.books[0],text,ids,true);
+        return ids;
+    }
+    function complete(token:int):int[] {
+        let out:int[]=[];
+        if(!this.done(token)){Vocab.token(this.books[0],token,out);}
+        return out;
+    }
+    function encode(text:int[]):int[] {
+        let ids:int[]=[];
+        Prompt.encode(this.books[0],text,ids);
+        return ids;
+    }
+    function decode(ids:int[]):int[] {
+        let bytes:int[]=[];
+        for(let i=0;i<ids.length;i=i+1){Vocab.token(this.books[0],ids[i],bytes);}
+        return bytes;
+    }
+}
+export {Engine}

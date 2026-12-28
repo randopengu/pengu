@@ -1,0 +1,56 @@
+import {LocalStdio} from "./stdio.pg";
+import {Codec,Codecs} from "./codec.pg";
+import {SQLite} from "../sqlite/service.pg";
+import {Port,Ports} from "../vm/ports.pg";
+import {Posix} from "../sys/io.pg";
+import {Memory,Arena} from "../sys/memory.pg";
+import {Files,FileWire} from "./file-wire.pg";
+import {LocalFiles} from "./files.pg";
+
+struct Local {db:long,files:Files,clock:long,codec:Codec,stdio:bool}
+component Pointer {
+    host function local(p:long):Local;
+    host function address(s:Local):long;
+}
+component Address {host function pg_local_services():long;}
+
+// These slots belong to the command-line runner. Other embedding applications
+// keep full control over their own callback and device numbers.
+component Devices {
+    function open(sqlite:bool,files:bool,stdio:bool):long {
+        let s:Local={db:sqlite?SQLite.open():0,files:FileWire.create(files),clock:Arena.alloc(16),codec:Codecs.create(),stdio:stdio};
+        return Pointer.address(s);
+    }
+    function service():long {return Address.pg_local_services();}
+    function close(context:long):void {
+        let s=Pointer.local(context);
+        Codecs.clear(s.codec);LocalFiles.closeAll(s.files);SQLite.close(s.db);
+    }
+    function database(s:Local,req:Port):long {
+        if(req.id!=500 || s.db==0){return Ports.call(0,req);}
+        let context=req.context;
+        req.context=s.db;
+        try{return Ports.call(SQLite.service(),req);}
+        finally{req.context=context;}
+    }
+    function sample(clock:long,req:Port):long {
+        if(req.n!=2){req.error="Expected two words for monotonic time";return 0;}
+        // CLOCK_MONOTONIC_RAW on macOS and Linux, also used by the profiler.
+        if(Posix.clock_gettime(4,clock)!=0){req.error="Cannot read monotonic time";return 0;}
+        let ns=Memory.get64(clock)*1000000000+Memory.get64(clock+8);
+        Memory.put64(req.x,bridgeZeroExtend(bridgeNarrow(ns)));
+        Memory.put64(req.x+8,ns>>32);
+        return 0;
+    }
+}
+component Export {
+    function pg_local_services(req:Port):long {
+        let s=Pointer.local(req.context);
+        if(req.id==501 && req.kind==28){return Devices.sample(s.clock,req);}
+        if(req.id==502 && req.kind==28){return LocalFiles.request(s.files,req);}
+        if(req.id==503 && req.kind==28){return Codecs.request(s.codec,req);}
+        if(req.id==504 || req.id==505){return LocalStdio.request(s.stdio,req);}
+        return Devices.database(s,req);
+    }
+}
+export {Devices}

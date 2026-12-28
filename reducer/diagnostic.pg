@@ -1,0 +1,63 @@
+import {Json,Result} from "packages/node";
+import {Tools} from "../integration/common.pg";
+
+component Diagnostic {
+    function digit(c:int):bool {return c>=48 && c<=57;}
+    function match(s:string,i:int,word:string):bool {
+        if(i+word.length>s.length){return false;}
+        for(k in 0..word.length){if(s[i+k]!=word[k]){return false;}}
+        return true;
+    }
+    function end(s:string,i:int):int {
+        let k=i;
+        while(k<s.length && this.digit(s[k])){k++;}
+        return k;
+    }
+    function recognized(s:string):bool {
+        let kinds=["PGR","PGB","PGO","PGQ","PGL"];
+        for(i in 0..s.length){
+            if(s[i]!=80){continue;}
+            for(kind of kinds){
+                if(this.match(s,i,kind) && this.code(s,i+3)){return true;}
+            }
+        }
+        return false;
+    }
+    function code(s:string,i:int):bool {
+        let n=this.end(s,i)-i;
+        return n==3 || n==4;
+    }
+    function normalized(s:string):string {
+        let words=["line ","column ","instruction "];
+        let parts:string[]=[];let start=0;let i=0;
+        while(i<s.length){
+            if(this.match(s,i,".pg:")){
+                let after=this.location(s,i+4);
+                if(after>i+4){
+                    parts.push(StringUtils.substring(s,start,i)+".pg:#:#:");start=after;i=start;continue;
+                }
+            }
+            for(word of words){
+                if(this.match(s,i,word) && this.digit(s[i+word.length])){
+                    parts.push(StringUtils.substring(s,start,i)+word+"#");
+                    start=this.end(s,i+word.length);i=start-1;break;
+                }
+            }
+            i++;
+        }
+        parts.push(StringUtils.substring(s,start,s.length));return parts.join("");
+    }
+    function location(s:string,start:int):int {
+        let i=this.end(s,start);
+        if(i==start || s[i]!=58){return start;}
+        let j=this.end(s,i+1);
+        return j>i+1 && s[j]==58?j+1:start;
+    }
+    function signature(p:Result,root:string):int {
+        if(p.status!=1 || !this.recognized(p.stderr)){return 0;}
+        let text=StringUtils.replaceAll(Tools.trim(p.stderr),root+"/","");
+        let item=Json.object();Json.set(item,"class","compile");
+        Json.set(item,"diagnostic",this.normalized(text));return item;
+    }
+}
+export {Diagnostic}

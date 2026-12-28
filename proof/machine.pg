@@ -1,0 +1,65 @@
+import {Json} from "packages/node";
+import {Term,Session,Context} from "./session.pg";
+import {Frame,Branch,Frames} from "./frames.pg";
+import {Logic} from "./logic.pg";
+import {Query} from "./query.pg";
+import {Operations} from "./operations.pg";
+
+component Machine {
+    function arguments(s:Session,id:int,path:string[]):Term[] {
+        let names=Json.strings(Json.get(Context.meta(s,id),"names"));
+        let types=Json.strings(Json.get(Context.fn(s,id),"params"));
+        if(names.length!=types.length){throw "implicit receiver or closure capture";}
+        let args:Term[]=[];let size="";let cells="(_ bv0 64)";
+        for(i in 0..names.length){
+            for(j in 0..i){if(names[i]==names[j]){throw "implicit receiver or closure capture";}}
+            let item=Logic.variable(s,names[i],"p"+i,types[i],path);
+            args.push(item.term);s.params.push(item);
+            if(item.term.length!=""){
+                size="(bvadd ((_ zero_extend 32) "+item.term.length+") (_ bv1 64))";
+                cells=Logic.scalar(s,"long","(bvadd "+cells+" "+size+")").code;
+            }
+        }
+        if(size!=""){path.push("(bvsle "+cells+" (_ bv262144 64))");}
+        return args;
+    }
+    function root(s:Session,id:int):Branch {
+        let path:string[]=[];
+        let args=this.arguments(s,id,path);
+        let slots=Json.count(Json.get(s.program,"state"));
+        let p:Branch={frames:[Frames.begin(s,id,args)],path:path,globals:Frames.empty(slots)};
+        return p;
+    }
+    function split(s:Session,p:Branch,todo:Branch[],target:int):bool {
+        let cond=Frames.current(p).stack.pop().code;
+        let no="(not "+cond+")";
+        if(Query.feasible(s,p.path,no)){todo.push(Frames.fork(p,no,target));}
+        if(!Query.feasible(s,p.path,cond)){return false;}
+        p.path.push(cond);return true;
+    }
+    function call(s:Session,p:Branch,f:Frame,id:int):void {
+        if(p.frames.length>=64){throw "reachable call depth limit";}
+        let n=Json.count(Json.get(Context.fn(s,id),"params"));
+        p.frames.push(Frames.begin(s,id,Frames.take(f.stack,n)));
+    }
+    function step(s:Session,p:Branch,todo:Branch[]):bool {
+        s.steps++;
+        if(s.steps>100000){throw "instruction bound exhausted";}
+        let f=Frames.current(p);let op=Frames.fetch(f,s.limit);
+        let tag=Json.str(op,"op");
+        if(tag=="false"){return this.split(s,p,todo,Json.num(op,"to"));}
+        if(tag=="jump"){f.pc=Json.num(op,"to");return true;}
+        if(tag=="assert"){return Frames.check(s,p,f);}
+        if(tag=="call"){this.call(s,p,f,Json.num(op,"function"));return true;}
+        if(tag=="ret"){Frames.finish(s,p);return true;}
+        Operations.run(s,p,f,op,tag);return true;
+    }
+    function explore(s:Session,id:int):void {
+        let todo=[this.root(s,id)];
+        while(todo.length>0){
+            let p=todo.pop();
+            while(p.frames.length>0){if(!this.step(s,p,todo)){break;}}
+        }
+    }
+}
+export {Machine}

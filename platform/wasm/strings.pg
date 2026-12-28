@@ -1,0 +1,151 @@
+import {Memory,Pointer,Arena,Allocator} from "../../native/sys/memory.pg";
+import {Heap} from "../../native/sys/heap.pg";
+import {Utf,Bytes} from "../../native/sys/utf8.pg";
+import {Out} from "../../native/sys/writer.pg";
+import {Blocks} from "./heap.pg";
+import {Engine,Binding} from "./engine.pg";
+import {Metadata} from "./manifest.pg";
+import {Linear} from "./memory.pg";
+import {State,Store} from "./store.pg";
+import {Wamr} from "./api.pg";
+
+component Lib {
+    host function memchr(data:long,value:int,n:long):long;
+}
+component GuestText {
+    function literal(s:Store,index:int):int {
+        if(index<0){throw "invalid literal index";}
+        if(index>=s.meta.literals.length){throw "unknown string literal";}
+        return s.meta.literals[index].ptr;
+    }
+    function read(s:Store,ptr:int):string {
+        if(ptr<=0){throw "invalid string pointer";}
+        let n=Blocks.size(s.heap,ptr);
+        if(n==0){n=Metadata.literalSize(s.meta,ptr);}
+        if(n==0){throw "string pointer out of bounds or not a live allocation/literal";}
+        if(n>1048576){n=1048576;}
+        let p=Linear.range(s,ptr,n);let end=Lib.memchr(p,0,n);
+        if(end==0){throw "unterminated/oversized string";}
+        return Utf.decode(p,bridgeNarrow(end-p));
+    }
+    function save(s:Store,data:long,n:int):int {
+        if(n>=1048576 || Lib.memchr(data,0,n)!=0){throw "invalid/oversized string";}
+        let ptr=Linear.alloc(s,n+1);
+        let dst=Linear.range(s,ptr,n+1);
+        if(n>0){Allocator.memcpy(dst,data,n);}
+        Memory.put8(dst+n,0);
+        Blocks.markString(s.heap,ptr);
+        return ptr;
+    }
+    function store(s:Store,text:string):int {
+        let p=Utf.cstr(text);return this.save(s,p,bridgeNarrow(Bytes.strlen(p)));
+    }
+    function find(text:string,needle:string,start:int):int {
+        return Heap.find(Pointer.stringAddress(text),Pointer.stringAddress(needle),start);
+    }
+    function replace(s:Store,p:int,search:int,value:int,all:bool):int {
+        let text=this.read(s,p);let needle=this.read(s,search);let replacement=this.read(s,value);
+        if(all && needle.length==0){return p;}
+        let at=this.find(text,needle,0);
+        if(at<0){return p;}
+        let out=Out.make(1048580);let start=0;
+        while(at>=0){
+            Out.raw(out,StringUtils.substring(text,start,at));Out.raw(out,replacement);
+            start=at+needle.length;
+            if(!all){break;}
+            at=this.find(text,needle,start);
+        }
+        Out.raw(out,StringUtils.substring(text,start,text.length));
+        if(out.n>=1048576){throw "replacement exceeds string budget";}
+        return this.save(s,out.data,out.n);
+    }
+    function split(s:Store,p:int,delimiter:int):int {
+        let text=this.read(s,p);let sep=this.read(s,delimiter);let parts:int[]=[];
+        if(sep.length==0){
+            if(text.length>4096){throw "string split exceeds part budget";}
+            for(i in 0..text.length){parts.push(this.store(s,StringUtils.substring(text,i,i+1)));}
+        }else{
+            let start=0;
+            while(true){
+                if(parts.length==4096){throw "string split exceeds part budget";}
+                let at=this.find(text,sep,start);
+                parts.push(this.store(s,StringUtils.substring(text,start,at<0?text.length:at)));
+                if(at<0){break;}
+                start=at+sep.length;
+            }
+        }
+        return Linear.array(s,parts);
+    }
+    function join(s:Store,p:int,delimiter:int):int {
+        let sep=this.read(s,delimiter);
+        if(p<=0 || p%4!=0){throw "invalid string array pointer";}
+        let size=Blocks.size(s.heap,p);
+        if(size<4){throw "string array is not a live allocation";}
+        let base=Linear.range(s,p,size);
+        let n=Memory.get32(base);
+        if(n<0 || n>4096 || 4+n*4>size){throw "invalid string array length";}
+        let out=Out.make(1048580);
+        for(i in 0..n){
+            if(i>0){Out.raw(out,sep);}
+            Out.raw(out,this.read(s,Memory.get32(base+4+4*i)));
+            if(out.n>=1048576){throw "string join exceeds string budget";}
+        }
+        return this.save(s,out.data,out.n);
+    }
+}
+component Address {
+    host function textImport():long;
+}
+component TextABI {
+    function bind(list:Binding[]):void {
+        let fn=Address.textImport();
+        Engine.bind(list,"__pengu_string_literal","(i)i",fn,0);
+        Engine.bind(list,"__pengu_str_concat","(ii)i",fn,1);
+        Engine.bind(list,"__pengu_str_length","(i)i",fn,2);
+        Engine.bind(list,"__pengu_str_equal","(ii)i",fn,3);
+        Engine.bind(list,"__pengu_str_store","(i)i",fn,4);
+        Engine.bind(list,"__pengu_int_to_str","(i)i",fn,5);
+        Engine.bind(list,"__pengu_long_to_str","(I)i",fn,6);
+        Engine.bind(list,"__pengu_str_char_at","(ii)i",fn,7);
+        Engine.bind(list,"__pengu_str_substring","(iii)i",fn,8);
+        Engine.bind(list,"__pengu_str_replace","(iii)i",fn,9);
+        Engine.bind(list,"__pengu_str_replace_all","(iii)i",fn,10);
+        Engine.bind(list,"__pengu_str_split","(ii)i",fn,11);
+        Engine.bind(list,"__pengu_str_join","(ii)i",fn,12);
+    }
+    function simple(s:Store,op:long,args:long,p:int):int {
+        if(op==0){return GuestText.literal(s,p);}
+        if(op==5){return GuestText.store(s,""+p);}
+        if(op==6){return GuestText.store(s,Pointer.getString(Heap.digits(Memory.get64(args))));}
+        let a=GuestText.read(s,p);
+        if(op==2){return a.length;}
+        if(op==4){return GuestText.store(s,a);}
+        let b=GuestText.read(s,Memory.get32(args+8));
+        if(op==1){return GuestText.store(s,a+b);}
+        if(op==3){return a==b?1:0;}
+        throw "unknown string operation";
+    }
+    function run(s:Store,op:long,args:long):int {
+        let p=Memory.get32(args);
+        if(op<=6){return this.simple(s,op,args,p);}
+        let i=Memory.get32(args+8);
+        if(op==7){return Heap.charAt(Pointer.stringAddress(GuestText.read(s,p)),i);}
+        if(op==11){return GuestText.split(s,p,i);}
+        if(op==12){return GuestText.join(s,p,i);}
+        let end=Memory.get32(args+16);
+        if(op==8){return GuestText.store(s,StringUtils.substring(GuestText.read(s,p),i,end));}
+        if(op==9 || op==10){return GuestText.replace(s,p,i,end,op==10);}
+        throw "unknown string transform";
+    }
+}
+component Export {
+    function textImport(env:long,args:long):void {
+        let mark=Arena.mark();
+        try{
+            let op=Wamr.wasm_runtime_get_function_attachment(env);
+            Memory.put32(args,TextABI.run(State.get(env),op,args));
+        }catch(e){Engine.fail(env,e);}
+        finally{Arena.release(mark);}
+    }
+}
+export {GuestText,TextABI}

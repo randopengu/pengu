@@ -1,0 +1,76 @@
+import {IO,Buffer} from "../../../native/sys/io.pg";
+import {Utf} from "../../../native/sys/utf8.pg";
+import {Arena} from "../../../native/sys/memory.pg";
+import {Glue} from "../legacy/glue.pg";
+import {Timers} from "../legacy/timers.pg";
+import {NativeView} from "../legacy/render_native.pg";
+import {Build} from "./fixture.pg";
+import {Wire} from "../binary.pg";
+import {Check} from "./assert.pg";
+
+component LegacyTests {
+    function html():string {return "<div><h1>{this.title}</h1><p>Count {this.count}</p><br></div>";}
+    function header():string {
+        return "#define PENGU_COMPONENT \"Test\"\n#define PENGU_CONSTRUCTOR \"Test_ctor\"\n"+
+            "#define PENGU_ENTRY \"Test_main\"\n#define PENGU_RUN_TESTS \"Test_runTests\"\n"+
+            "static const entry pengu_static_strings[] = {\n"+
+            "{4096, \"Hello, Pengu!\"},\n{8192, \""+this.html()+"\"},\n"+
+            "{9000, \"test\\n\\\"🐧\\\"\"},\n};\n";
+    }
+    function guest():Buffer {
+        let f=Build.begin();
+        Build.env(f,"__pengu_setTimeout","ii","i");
+        Build.env(f,"__pengu_clearTimeout","i","");
+        Build.env(f,"__pengu_render_html","ii","i");
+        Build.env(f,"__console_log_int","i","");
+        Build.env(f,"__console_log","i","");
+        Build.env(f,"__pengu_str_store_from_js","i","i");
+        Build.env(f,"__pengu_malloc","i","i");
+        Build.env(f,"__pengu_realloc","ii","i");
+        Build.env(f,"__pengu_array_get","iii","i");
+        Build.env(f,"__pengu_array_set","iiii","");
+        Build.exportMemory(f);
+        Build.table(f,f.imported);
+        Build.fn(f,"onTimer","","",[65,5,16,3]);
+        // One callback survives cancellation of the second timer.
+        Build.fn(f,"Test_ctor","","",[65,0,65,0,16,0,26,65,0,65,0,16,0,16,1]);
+        Build.fn(f,"Test_initState","","",[65,1,16,3]);
+        Build.fn(f,"Test_init","","",[65,2,16,3]);
+        Build.fn(f,"Test_paint","","",[65,1,16,5,65,this.html().length,16,2,26]);
+        Build.fn(f,"get_Test_title","","i",[65,0,16,5]);
+        Build.fn(f,"get_Test_count","","i",[65,42]);
+        // Check raw array stride and copying across reallocation.
+        Build.code(f,"Test_main","","",1,[65,16,16,6,34,0,65,1,65,3,65,4,16,9,
+            32,0,65,32,16,7,65,1,65,4,16,8,16,3]);
+        Build.fn(f,"Test_runTests","","",[65,4,16,3]);
+        return Wire.view(Build.module(f));
+    }
+    function tree():void {
+        let out=NativeView.tree("<div><h1>Hello, Pengu!</h1><p>Count 42</p><br></div>");
+        let text=Utf.decode(out.data,out.n);
+        Check.contains(text,"largeTitle");Check.contains(text,"Hello, Pengu!");
+        Check.contains(text,"Count 42");Check.contains(text,"\\n");
+    }
+    function escapes():void {
+        let h=Glue.parse(this.header());
+        Check.ok(h.meta.componentName=="Test" && h.ctor=="Test_ctor","glue header names");
+        Check.equal(h.meta.literals.length,3,"static strings");
+        Check.ok(Utf.stringOf(h.meta.literals[2].data)=="test\n\"🐧\"","C string escapes");
+        Check.ok(Glue.path("dir.name/test.wasm")=="dir.name/test_glue.h","adjacent header");
+    }
+    function timers():void {
+        let q=Timers.open();
+        Timers.schedule(q,1,5,100);
+        let cancel=Timers.schedule(q,2,2,100);
+        Timers.schedule(q,3,1,100);Timers.clear(q,cancel);Timers.clear(q,-1);
+        let early=Timers.due(q,102);let late=Timers.due(q,120);
+        Check.equal(early.length,1,"timer cancellation");Check.equal(early[0],3,"due callback");
+        Check.equal(late.length,1,"pending callback");Check.equal(late[0],1,"late callback");
+        Check.equal(q.items.length,0,"queue drained");
+    }
+    function run():void {
+        let m=Arena.mark();this.tree();this.escapes();this.timers();Arena.release(m);
+        IO.out("C-host header, HTML tree and timers passed");
+    }
+}
+export {LegacyTests}

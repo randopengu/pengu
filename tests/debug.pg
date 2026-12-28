@@ -1,0 +1,110 @@
+import {Assert,TestRunner} from "packages/test";
+import {Process,System,Result,Fs,Json} from "packages/node";
+
+component DebugTests {
+    function cli(file:string,args:string[]):Result {
+        return Process.run(System.sdk()+"/bin/pengu",["debug",file].concat(args),"",60000);
+    }
+    function report(file:string,args:string[],status:int):int {
+        let p=this.cli(file,args.concat(["--json"]));
+        Assert.equal(p.status,status==0?0:1,p.stderr);
+        let r=Json.parse(p.stdout);
+        Assert.equal(Json.str(r,"schema"),"pengu-debug-v1");
+        Assert.equal(Json.num(r,"status"),status);
+        return r;
+    }
+    function bounds(file:string):void {
+        let r=this.report(file,["--args","[1]"],5);
+        let site=Json.get(r,"site");let facts=Json.get(r,"facts");
+        Assert.equal(Json.str(site,"file"),"rules.pg");Assert.equal(Json.num(site,"line"),5);
+        Assert.equal(Json.str(site,"source").trim(),"return xs[cursor];");
+        Assert.equal(Json.num(facts,"index"),2);Assert.equal(Json.num(facts,"length"),2);
+        let frames=Json.get(r,"frames");Assert.equal(Json.count(frames),2);
+        Assert.equal(Json.str(Json.item(frames,1),"file"),"main.pg");
+        Assert.equal(Json.count(Json.get(Json.item(frames,1),"locals")),2);
+        let changes=Json.get(r,"changes");let last=Json.item(changes,Json.count(changes)-1);
+        Assert.equal(Json.num(last,"line"),4);Assert.equal(Json.str(last,"name"),"cursor");
+        Assert.equal(Json.str(last,"before"),"1");Assert.equal(Json.str(last,"after"),"2");
+        Assert.isTrue(Json.yes(last,"read"));
+        Assert.equal(Json.num(last,"version"),6);
+        Assert.equal(Json.dump(Json.get(last,"inputs")),"[5]");
+        Assert.equal(Json.dump(Json.get(Json.item(changes,4),"inputs")),"[4]");
+        Assert.isTrue(!Json.yes(Json.item(changes,Json.count(changes)-2),"read"));
+    }
+    function arithmetic(file:string):void {
+        let r=this.report(file,["divide","--args","[0]"],2);
+        let facts=Json.get(r,"facts");
+        Assert.equal(Json.str(facts,"operator"),"/");
+        Assert.equal(Json.str(facts,"left"),"81");Assert.equal(Json.str(facts,"right"),"0");
+        Assert.equal(Json.num(Json.get(r,"site"),"line"),8);
+    }
+    function budget(file:string):void {
+        let r=this.report(file,["spin","--args","[20000]","--fuel","1000"],1);
+        let facts=Json.get(r,"facts");
+        Assert.equal(Json.num(facts,"line"),14);Assert.isTrue(Json.num(facts,"visits")>50);
+        Assert.equal(Json.count(Json.get(r,"changes")),32);
+        Assert.isTrue(Json.num(r,"omitted_changes")>0);Assert.equal(Json.num(r,"steps"),1000);
+    }
+    function success(file:string):void {
+        let r=this.report(file,["--args","[0]"],0);
+        let normal=Process.run(System.sdk()+"/bin/pengu",["run",file,"--vm","--args","[0]"],"",60000);
+        Assert.equal(normal.status,0,normal.stderr);
+        Assert.equal(Json.str(r,"stdout"),normal.stdout);
+        Assert.equal(normal.stdout.trim(),"42");
+        Assert.equal(Json.get(r,"error"),0);
+    }
+    function script(file:string,input:string[],args:string):Result {
+        let path=Fs.temp("")+"/commands";
+        Fs.createLines(path,input);
+        return this.cli(file,["--args",args,"--commands",path]);
+    }
+    function console(file:string):void {
+        let p=this.script(file,["break rules.pg:3","continue","watch cursor","next",
+            "print cursor","next","stack","frame 1","print xs","finish","locals","continue"],"[0]");
+        Assert.equal(p.status,0,p.stderr);Assert.equal(p.stdout.trim(),"42");
+        Assert.includes(p.stderr,"Breakpoint at rules.pg:3  Rules.lookup");
+        Assert.includes(p.stderr,"Watchpoint at rules.pg:4");
+        Assert.includes(p.stderr,"cursor: int = 0");
+        Assert.includes(p.stderr,"#1 main.pg:5");
+        Assert.includes(p.stderr,"xs: int[] = length 2 [21, 42]");
+        Assert.includes(p.stderr,"Stopped at main.pg:6");
+        Assert.includes(p.stderr,"answer: int = 42");
+    }
+    function failed(file:string):void {
+        let p=this.script(file,["step","step","continue","history","print cursor","quit"],"[-2]");
+        Assert.equal(p.status,1);
+        Assert.includes(p.stderr,"Stopped at rules.pg:3");
+        Assert.includes(p.stderr,"index -1, length 2, valid range 0..1 inclusive");
+        Assert.includes(p.stderr,"cursor = -2 -> -1");
+        Assert.includes(p.stderr,"cursor: int = -1");
+    }
+    function next(file:string):void {
+        let p=this.script(file,["break rules.pg:99","next","next","print answer","quit"],"[0]");
+        Assert.equal(p.status,0,p.stderr);Assert.equal(p.stdout,"");
+        Assert.includes(p.stderr,"no executable statement");
+        Assert.includes(p.stderr,"answer: int = 42");
+    }
+    function limits(file:string):void {
+        let p=this.report(file,["modulo","--args","[\"9223372036854775807\",0]"],4);
+        let facts=Json.get(p,"facts");
+        Assert.equal(Json.str(facts,"operator"),"%");
+        Assert.equal(Json.str(facts,"left"),"9223372036854775807");
+        let empty=this.report(file,["pop","--args","[[]]"],5);
+        Assert.equal(Json.num(Json.get(empty,"facts"),"length"),0);
+        Assert.equal(Json.num(Json.get(empty,"facts"),"index"),-1);
+    }
+    function main():void {
+        let file=System.sdk()+"/tests/programs/debug/main.pg";
+        let s=TestRunner.suite("Pengu debugger");
+        TestRunner.test(s,"nested bounds and latest writes",()=>{this.bounds(file);});
+        TestRunner.test(s,"division operands",()=>{this.arithmetic(file);});
+        TestRunner.test(s,"budget hotspot and bounded history",()=>{this.budget(file);});
+        TestRunner.test(s,"successful VM parity",()=>{this.success(file);});
+        TestRunner.test(s,"break, watch, frames and finish",()=>{this.console(file);});
+        TestRunner.test(s,"step into call and inspect failure",()=>{this.failed(file);});
+        TestRunner.test(s,"step over call and quit",()=>{this.next(file);});
+        TestRunner.test(s,"full-width integer and empty array",()=>{this.limits(file);});
+        TestRunner.finish(s);
+    }
+}
+export {DebugTests}

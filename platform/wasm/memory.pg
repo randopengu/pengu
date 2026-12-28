@@ -1,0 +1,179 @@
+import {Allocator,Arena,Memory} from "../../native/sys/memory.pg";
+import {Engine,Binding} from "./engine.pg";
+import {Store,State} from "./store.pg";
+import {Wamr} from "./api.pg";
+import {Blocks} from "./heap.pg";
+import {Buffer} from "../../native/sys/io.pg";
+import {Read,Cursor} from "../../native/sys/read.pg";
+import {Wire} from "./binary.pg";
+
+component Linear {
+    function size(s:Store):int {
+        let mem=s.machine.mem;
+        if(mem==0){throw "native memory unavailable";}
+        let n=Wamr.wasm_memory_get_cur_page_count(mem)*Wamr.wasm_memory_get_bytes_per_page(mem);
+        if(n<0 || n>67108864){throw "native memory budget exceeded";}
+        return bridgeNarrow(n);
+    }
+    function range(s:Store,ptr:int,n:int):long {
+        if(ptr<0 || n<0){throw "negative memory range";}
+        if(ptr>this.size(s)-n){throw "memory range out of bounds";}
+        return Wamr.wasm_memory_get_base_address(s.machine.mem)+ptr;
+    }
+    function ensure(s:Store,end:int):void {
+        let current=this.size(s);
+        if(end<=current){return;}
+        let pages=(end-current+65535)/65536;
+        if((Wamr.wasm_memory_enlarge(s.machine.mem,pages)&1)==0){throw "memory grow exceeds limit";}
+    }
+    function initialize(s:Store):void {
+        this.ensure(s,s.meta.pages*65536);
+        for(v of s.meta.literals){
+            Allocator.memcpy(this.range(s,v.ptr,v.n),v.data,v.n);
+        }
+    }
+    // Imported memory contains the manifest literals before instantiation.
+    // WAMR allocates that memory internally, so replay active segments after
+    // copying literals. Keep passive indices and memory.init semantics intact.
+    function restoreData(s:Store,segments:Buffer):void {
+        if(s.meta.literals.length==0 || segments.n==0){return;}
+        let c=Read.fromBuffer(segments);
+        let count=Wire.count(c);
+        for(i in 0..count){
+            let mark=Arena.mark();this.segment(s,c);Arena.release(mark);
+        }
+        Wire.finish(c);
+    }
+    function segment(s:Store,c:Cursor):void {
+        let mode=Wire.uint(c);
+        if(mode==1){Wire.payload(c);return;}
+        if(mode==2 && Wire.uint(c)!=0){throw "invalid data memory index";}
+        if((mode!=0 && mode!=2) || Wire.take(c)!=65){throw "invalid data segment offset";}
+        // WAMR already validated the signed, in-bounds wasm32 constant.
+        // ABI v1 rejects imported globals, so no global.get is possible.
+        let offset=Wire.uint(c);
+        if(Wire.take(c)!=11){throw "invalid data constant expression";}
+        let bytes=Wire.payload(c);
+        if(bytes.n>0){Allocator.memcpy(this.range(s,offset,bytes.n),bytes.data,bytes.n);}
+    }
+    function alloc(s:Store,n:int):int {
+        if(n==0){return 0;}
+        let r=Blocks.plan(s.heap,n);
+        this.ensure(s,r.ptr+r.size);
+        Blocks.commit(s.heap,r);
+        Allocator.memset(this.range(s,r.ptr,r.size),0,r.size);
+        return r.ptr;
+    }
+    function copy(s:Store,dest:int,src:int,n:int):void {
+        let a=this.range(s,src,n);let b=this.range(s,dest,n);
+        if(n>0){Allocator.memmove(b,a,n);}
+    }
+    function realloc(s:Store,old:int,n:int):int {
+        if(old==0){return this.alloc(s,n);}
+        if(n<0){throw "negative reallocation size";}
+        let available=Blocks.size(s.heap,old);
+        if(available==0){throw "invalid realloc pointer";}
+        if(n==0){Blocks.free(s.heap,old);return 0;}
+        let dst=this.alloc(s,n);
+        this.copy(s,dst,old,available<n?available:n);
+        if(Blocks.isString(s.heap,old)){Blocks.markString(s.heap,dst);}
+        Blocks.free(s.heap,old);
+        return dst;
+    }
+    function array(s:Store,values:int[]):int {
+        let ptr=this.alloc(s,4+4*values.length);
+        let base=this.range(s,ptr,4+4*values.length);
+        Memory.put32(base,values.length);
+        for(i in 0..values.length){Memory.put32(base+4+i*4,values[i]);}
+        return ptr;
+    }
+    function create(s:Store,src:int,count:int,width:int):int {
+        if(width!=4 || count<0 || src<0){throw "invalid native array creation arguments";}
+        if(count>(this.size(s)-src)/4){throw "native array source exceeds linear memory";}
+        // The allocation may grow or overwrite the source memory.
+        let n=count*4;let data=Arena.alloc(n);
+        Allocator.memcpy(data,this.range(s,src,n),n);
+        let ptr=this.alloc(s,n+4);let dest=this.range(s,ptr,n+4);
+        Memory.put32(dest,count);Allocator.memcpy(dest+4,data,n);
+        return ptr;
+    }
+    function element(s:Store,p:int,i:int,width:int):long {
+        if(width!=4){throw "native array requires four-byte elements";}
+        if(p<=0 || p%4!=0){throw "invalid native array pointer";}
+        let n=Memory.get32(this.range(s,p,4));
+        if(i<0 || i>=n){throw "array index out of bounds: "+i+" (length "+n+")";}
+        if(n>(this.size(s)-p-4)/4){throw "native array exceeds linear memory";}
+        return this.range(s,p+4+i*4,4);
+    }
+    function wide(s:Store,p:int,i:int):long {
+        if(p==0){throw "array index out of bounds: empty array";}
+        if(p<0 || p%4!=0){throw "invalid native wide array pointer";}
+        let size=Blocks.size(s.heap,p);
+        if(size<4){throw "wide array is not a live allocation";}
+        let n=Memory.get32(this.range(s,p,4));
+        if(i<0 || i>=n){throw "array index out of bounds: "+i+" (length "+n+")";}
+        if(n>(size-4)/8){throw "wide array exceeds its allocation";}
+        return this.range(s,p+4+i*8,8);
+    }
+}
+component Address {
+    host function memoryImport():long;
+    host function arrayImport():long;
+}
+component MemoryABI {
+    function bind(list:Binding[]):void {
+        let fn=Address.memoryImport();
+        Engine.bind(list,"__pengu_malloc","(i)i",fn,0);
+        Engine.bind(list,"__pengu_free","(i)",fn,1);
+        Engine.bind(list,"__pengu_realloc","(ii)i",fn,2);
+        Engine.bind(list,"__pengu_memcpy","(iii)",fn,3);
+        Engine.bind(list,"__pengu_memset","(iii)",fn,4);
+        let arr=Address.arrayImport();
+        Engine.bind(list,"__pengu_array_get","(iii)i",arr,0);
+        Engine.bind(list,"__pengu_array_set","(iiii)",arr,1);
+        Engine.bind(list,"__pengu_create_single_array","(i)i",arr,2);
+        Engine.bind(list,"__pengu_create_array","(iii)i",arr,3);
+        Engine.bind(list,"__pengu_array_get_i64","(ii)I",arr,4);
+        Engine.bind(list,"__pengu_array_get_f64","(ii)F",arr,4);
+        Engine.bind(list,"__pengu_array_set_i64","(iiI)",arr,5);
+        Engine.bind(list,"__pengu_array_set_f64","(iiF)",arr,5);
+    }
+    function memoryOp(s:Store,op:long,args:long):void {
+        let p=Memory.get32(args);
+        if(op==0){Memory.put32(args,Linear.alloc(s,p));return;}
+        if(op==1){Blocks.free(s.heap,p);return;}
+        let v=Memory.get32(args+8);
+        if(op==2){Memory.put32(args,Linear.realloc(s,p,v));return;}
+        let n=Memory.get32(args+16);
+        if(op==3){Linear.copy(s,p,v,n);return;}
+        if(op==4){Allocator.memset(Linear.range(s,p,n),v,n);return;}
+        throw "unknown memory operation";
+    }
+    function arrayOp(s:Store,op:long,args:long):void {
+        let p=Memory.get32(args);
+        if(op==2){Memory.put32(args,Linear.array(s,[p]));return;}
+        let i=Memory.get32(args+8);
+        if(op==4){Memory.put64(args,Memory.get64(Linear.wide(s,p,i)));return;}
+        if(op==5){Memory.put64(Linear.wide(s,p,i),Memory.get64(args+16));return;}
+        let v=Memory.get32(args+16);
+        if(op==0){Memory.put32(args,Memory.get32(Linear.element(s,p,i,v)));return;}
+        if(op==1){Memory.put32(Linear.element(s,p,i,Memory.get32(args+24)),v);return;}
+        if(op==3){Memory.put32(args,Linear.create(s,p,i,v));return;}
+        throw "unknown array operation";
+    }
+}
+component Export {
+    function memoryImport(env:long,args:long):void {
+        let mark=Arena.mark();
+        try{MemoryABI.memoryOp(State.get(env),Wamr.wasm_runtime_get_function_attachment(env),args);}
+        catch(e){Engine.fail(env,e);}
+        finally{Arena.release(mark);}
+    }
+    function arrayImport(env:long,args:long):void {
+        let mark=Arena.mark();
+        try{MemoryABI.arrayOp(State.get(env),Wamr.wasm_runtime_get_function_attachment(env),args);}
+        catch(e){Engine.fail(env,e);}
+        finally{Arena.release(mark);}
+    }
+}
+export {Linear,MemoryABI}

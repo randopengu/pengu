@@ -1,0 +1,50 @@
+struct Write {
+    row:int,key:string,eligible:bool,version:int,inputs:int[],before:string,after:string,frame:int,slot:int,
+    depth:int,feedsSame:bool,feedsBad:bool,sameSlot:bool,copies:bool,takesBad:bool
+}
+struct Candidate {row:int,key:string,hops:int,values:decimal[]}
+
+component Features {
+
+    function edge(prev:Write,w:Write,bad:string):void {
+        if(prev.depth<0 || prev.depth>w.depth+1){prev.depth=w.depth+1;}
+        if(prev.after==w.after){w.copies=true;prev.feedsSame=true;}
+        if(w.after==bad){prev.feedsBad=true;}
+        if(prev.after==bad){w.takesBad=true;}
+        if(prev.slot==w.slot && prev.frame==w.frame){prev.sameSlot=true;}
+    }
+    // Earlier versions may have left the bounded history. Never guess a missing edge.
+    function link(writes:Write[],i:int,bad:string):void {
+        let w=writes[i];
+        if(w.depth<0){return;}
+        for(version of w.inputs){
+            let j=version-writes[0].version;
+            if(j<0 || j>=i || writes[j].version!=version){continue;}
+            this.edge(writes[j],w,bad);
+        }
+    }
+    function bit(b:bool):decimal {return b?1.0:0.0;}
+    // No identifiers, source, program name, line number, PC or mutation labels.
+    function encode(w:Write,bad:string,frame:int,bounds:bool,age:int):decimal[] {
+        return [
+            this.bit(w.depth==0),this.bit(w.depth==1),this.bit(w.frame==frame),
+            this.bit(w.before!=""),this.bit(w.before==w.after),this.bit(w.before==bad),
+            this.bit(w.inputs.length==0),this.bit(w.inputs.length>1),this.bit(w.after==bad),
+            this.bit(w.copies),this.bit(w.feedsSame),this.bit(w.feedsBad),
+            this.bit(w.takesBad),this.bit(w.sameSlot),this.bit(w.after=="0"),
+            this.bit(bounds),this.bit(age==0),this.bit(age<=2)
+        ];
+    }
+    function linked(writes:Write[],bad:string,frame:int,bounds:bool):Candidate[] {
+        let rows:Candidate[]=[];
+        for(let i=writes.length-1;i>=0;i--){
+            this.link(writes,i,bad);
+            let w=writes[i];
+            if(w.depth<0 || !w.eligible){continue;}
+            let c:Candidate={row:w.row,key:w.key,hops:w.depth,values:this.encode(w,bad,frame,bounds,writes.length-i-1)};
+            rows.push(c);
+        }
+        return rows;
+    }
+}
+export {Features,Candidate,Write}

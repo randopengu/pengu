@@ -1,0 +1,27 @@
+import {Session,Verify} from "./session.pg";
+import {Guest} from "packages/node/instance.pg";
+import {IO,Fs} from "packages/node";
+
+component RejectModels {
+    function reject(file:string,words:int[],bytes:int,why:string):void {
+        let header:int[]=[];
+        for(word of words){
+            for(k in 0..4){header.push((word>>(k*8))&255);}
+        }
+        Fs.binary(file,header);Fs.truncate(file,bytes);
+        let id=Session.open(file);
+        Verify.expectError(id,"initModel",[],why);
+        Guest.close(id);
+    }
+    function main():void {
+        let file=Fs.temp("")+"/model.bin";
+        this.reject(file,[],11,"Invalid read");
+        this.reject(file,[1313818945,4,24,1024],512,"length mismatch");
+        this.reject(file,[1313818945,4,24,2560],512,"Use GGUF");
+        this.reject(file,[1179993927,2],1<<24,"GGUF v3");
+        this.reject(file,[1179993927,3,426,0,1025,0],1<<24,"metadata count");
+        this.reject(file,[1179993927,3,426,0,1,0,1<<25],1<<24,"Truncated metadata");
+        IO.print("Malformed AION and GGUF headers rejected.");
+    }
+}
+export {RejectModels}

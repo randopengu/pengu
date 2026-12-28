@@ -1,0 +1,132 @@
+import {State} from "../vm/state.pg";
+import {Wire} from "../vm/wire.pg";
+import {Ownership} from "./ownership.pg";
+import {Arena} from "../sys/memory.pg";
+import {Program,Func,Op} from "./model.pg";
+import {Graph,Effects} from "./graph.pg";
+import {TaskCheck} from "./tasks.pg";
+import {Schema} from "./schema.pg";
+import {Stack,Check} from "./stack.pg";
+import {Transfer} from "./transfer.pg";
+
+struct Budget { bytes:int, steps:int }
+struct Flow {
+    f:Func, active:Stack, stacks:int[][], known:long[], scheduled:bool[],
+    queue:int[], returned:bool, remaining:Budget
+}
+component Verify {
+    function schedule(g:Flow,pc:int):void {
+        if(!g.scheduled[pc]){g.scheduled[pc]=true;g.queue.push(pc);}
+    }
+    function add(g:Flow,pc:int,q:Op):void {
+        let a=g.active;
+        g.remaining.bytes-=112+g.f.locals.length+4*a.n;
+        if(g.remaining.bytes<0){throw "program verification memory budget";}
+        q.sp=a.n;
+        g.stacks[pc]=a.values.slice(0,a.n);
+        for(i in 0..4){g.known[4*pc+i]=a.locals[i];}
+        this.schedule(g,pc);
+    }
+    function merge(g:Flow,pc:int,target:bool):void {
+        if(!bridgeU32Lt(pc,g.f.code.length)){throw "branch/fallthrough outside function";}
+        let q=g.f.code[pc];let a=g.active;
+        if(target){q.block=true;}
+        if(q.sp<0){this.add(g,pc,q);return;}
+        if(q.sp!=a.n){throw "incompatible stack at control flow join";}
+        for(i in 0..a.n){
+            if(g.stacks[pc][i]!=a.values[i]){throw "incompatible stack at control flow join";}
+        }
+        for(i in 0..4){
+            let old=g.known[4*pc+i];let now=old&a.locals[i];
+            if(old!=now){g.known[4*pc+i]=now;this.schedule(g,pc);}
+        }
+    }
+    function advance(g:Flow,pc:int,q:Op):void {
+        let k=q.tag;
+        if(k==21 || (k==29 && q.x<0)){g.returned=true;return;}
+        if(k==22){return;}
+        if(k==18 || k==19){
+            this.merge(g,q.x,true);
+            if(k==18){return;}
+        }
+        if(k!=29){this.merge(g,pc+1,false);}
+        this.handler(g,pc,q);
+    }
+    function handler(g:Flow,pc:int,q:Op):void {
+        if(q.tag!=28 && q.tag!=29 && q.tag!=41){return;}
+        let to=q.tag==29?q.x:q.y;
+        if(to== -1 && q.tag==41){return;}
+        if(to<=pc){throw "exception handler must be forward";}
+        g.active.n=0;
+        Check.push(g.active,4);
+        this.merge(g,to,true);
+    }
+    function step(p:Program,g:Flow,pc:int):void {
+        g.scheduled[pc]=false;
+        let q=g.f.code[pc];
+        let a=g.active;a.n=q.sp;a.reads=0;
+        for(i in 0..a.n){a.values[i]=g.stacks[pc][i];}
+        for(i in 0..4){a.locals[i]=g.known[4*pc+i];}
+        Transfer.step(p,g.f,a,q);
+        q.arity=a.reads;
+        this.advance(g,pc,q);
+    }
+    function method(p:Program,f:Func,b:Budget):void {
+        let a=Check.fresh();let n=f.code.length;
+        let stacks:int[][]=arrayFill(n,a.values);
+        let g:Flow={f:f,active:a,stacks:stacks,known:arrayFill(4*n,0),
+            scheduled:arrayFill(n,false),queue:[],returned:false,remaining:b};
+        for(i in 0..f.params){Check.set(a,i);}
+        this.merge(g,0,true);
+        let work=n*257;
+        while(g.queue.length>0){
+            if(work--<=0 || b.steps--<=0){throw "program verification work budget";}
+            let pc=g.queue.pop();
+            try{this.step(p,g,pc);}
+            catch(e){throw f.name+" instruction "+pc+": "+e;}
+        }
+        if(!g.returned){throw "function has no reachable return";}
+    }
+    function initializers(p:Program):void {
+        let needed=p.globals.length!=0;
+        for(f of p.methods){if(f.defaults.length!=0){needed=true;break;}}
+        if(!needed){return;}
+        let r=State.create(p,2);
+        try{
+            Wire.loadGlobals(r);
+            for(f of p.methods){
+                if(f.defaults.length>f.params){throw "invalid default arity";}
+                r.used=0;r.wire=262144;
+                let first=f.params-f.defaults.length;
+                for(i in 0..f.defaults.length){Wire.initial(r,f.locals[first+i],f.defaults[i]);}
+                if(r.status!=0){throw "invalid default argument";}
+            }
+        }finally{State.destroy(r);}
+    }
+    function reset(p:Program):void {
+        for(f of p.methods){
+            f.kernel=false;f.bound=0;f.edges.resize(0,0);
+            for(q of f.code){q.sp= -1;q.arity=0;q.block=false;}
+        }
+    }
+    function program(p:Program):void {
+        let b:Budget={bytes:268435456,steps:32000000};
+        this.reset(p);
+        let mark=Arena.mark();
+        Schema.validate(p);
+        this.initializers(p);
+        Arena.release(mark);
+        for(f of p.methods){
+            this.method(p,f,b);
+            Arena.release(mark);
+        }
+        Effects.validate(p);
+        TaskCheck.validate(p);
+        Arena.release(mark);
+        Ownership.check(p);
+        Arena.release(mark);
+        Graph.links(p);
+        Graph.check(p);
+    }
+}
+export {Verify,Budget}

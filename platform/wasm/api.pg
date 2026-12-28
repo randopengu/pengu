@@ -1,0 +1,45 @@
+// WAMR 2.4.6 public C API, on LP64. C _Bool calls use only the low bit.
+// A native raw import uses one eight-byte slot per argument and overwrites
+// the first slot with its result. No guest address is a host pointer.
+component Wamr {
+    host function wasm_runtime_init():int;
+    host function wasm_runtime_destroy():void;
+    host function wasm_runtime_set_growth_limit_traps(enabled:int):void;
+    host function wasm_runtime_set_log_level(level:int):void;
+    host function wasm_runtime_register_natives_raw(name:long,table:long,n:int):int;
+    host function wasm_runtime_get_function_attachment(env:long):long;
+    host function wasm_runtime_load(data:long,n:int,error:long,cap:int):long;
+    host function wasm_runtime_unload(module:long):void;
+    host function wasm_runtime_instantiate_ex(module:long,args:long,error:long,cap:int):long;
+    host function wasm_runtime_deinstantiate(instance:long):void;
+    host function wasm_runtime_create_exec_env(instance:long,stack:int):long;
+    host function wasm_runtime_destroy_exec_env(env:long):void;
+    host function wasm_runtime_get_module_inst(env:long):long;
+    host function wasm_runtime_set_custom_data(instance:long,data:long):void;
+    host function wasm_runtime_get_custom_data(instance:long):long;
+    host function wasm_runtime_set_instruction_count_limit(env:long,count:int):void;
+    host function wasm_runtime_get_instruction_count_limit(env:long):int;
+    host function wasm_runtime_get_exception(instance:long):long;
+    host function wasm_runtime_set_exception(instance:long,message:long):void;
+    host function wasm_runtime_get_default_memory(instance:long):long;
+    host function wasm_memory_get_base_address(mem:long):long;
+    host function wasm_memory_get_cur_page_count(mem:long):long;
+    host function wasm_memory_get_bytes_per_page(mem:long):long;
+    host function wasm_memory_enlarge(mem:long,pages:long):int;
+    host function wasm_runtime_lookup_function(instance:long,name:long):long;
+    host function wasm_func_type_get_param_count(fn:long):int;
+    host function wasm_func_type_get_result_count(fn:long):int;
+    host function wasm_func_type_get_param_valkind(fn:long,index:int):int;
+    host function wasm_func_type_get_result_valkind(fn:long,index:int):int;
+    host function wasm_func_get_param_count(fn:long,instance:long):int;
+    host function wasm_func_get_result_count(fn:long,instance:long):int;
+    host function wasm_func_get_param_types(fn:long,instance:long,out:long):void;
+    host function wasm_func_get_result_types(fn:long,instance:long,out:long):void;
+    host function wasm_runtime_call_wasm_a(env:long,fn:long,nresults:int,results:long,nargs:int,args:long):int;
+    host function wasm_runtime_init_thread_env():int;
+    host function wasm_runtime_destroy_thread_env():void;
+    host function wasm_runtime_get_import_count(module:long):int;
+    host function wasm_runtime_get_export_count(module:long):int;
+    host function wasm_runtime_get_import_type(module:long,i:int,out:long):void;
+}
+export {Wamr}

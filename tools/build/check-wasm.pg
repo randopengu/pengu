@@ -1,0 +1,56 @@
+import {Build} from "packages/build";
+import {IO,Fs,Process,System} from "packages/node";
+import {NativeBuild} from "./system.pg";
+
+component WasmTests {
+    function runner():string {return ".scratch/pengu-wasm-test";}
+    function env():string[] {return ["PATH=/nonexistent"];}
+    function runCase(dir:string,name:string,args:string[],status:int=0,data:string=""):void {
+        let input="";
+        if(data!=""){input=dir+"/"+name+".in";Fs.write(input,data);}
+        let errFile=dir+"/"+name+".err";
+        let got=Process.launch("bin/pengu-wasm",args,".",this.env(),input,dir+"/"+name+".out",errFile,60000);
+        if(got!=status){System.fail(name+" expected status "+status+", got "+got+": "+Fs.utf8(errFile));}
+    }
+    function legacy(dir:string):void {
+        Build.launch(this.runner(),["--emit-legacy"],".",this.env(),dir+"/legacy.wasm");
+        Build.launch(this.runner(),["--emit-glue"],".",this.env(),dir+"/legacy_glue.h");
+        let env=this.env().concat(["PENGU_HOST_PUMP_MS=40","PENGU_RENDER_HTML_NO_OPEN=1","PENGU_NATIVE_UI_JSON="+dir+"/tree.json"]);
+        Build.launch("bin/pengu-macos-native-host",[dir+"/legacy.wasm"],".",env,dir+"/legacy.out",dir+"/legacy.err");
+    }
+    function invalid(dir:string,probe:string,ui:string):void {
+        this.runCase(dir,"trap",[probe,"--parallel-invoke","divide","3","10","0","5"],1);
+        this.runCase(dir,"fuel",[probe,"--invoke","spin"],1);
+        this.runCase(dir,"growth",[probe,"--invoke","afterLimit"],1);
+        this.runCase(dir,"import",[dir+"/invalid.wasm"],1);
+        this.runCase(dir,"signature",[probe,"--invoke","divide"],1);
+        this.runCase(dir,"workers",[probe,"--parallel-invoke","divide","17","1"],1);
+        this.runCase(dir,"metadata",[ui,"--invoke","__pengu_ui_render"],1);
+        this.runCase(dir,"flags",[ui,"--ui","--invoke"],1);
+        this.runCase(dir,"regular",[dir],1);
+        this.runCase(dir,"request",[ui,"--ui"],1,"{\"event\":2,\"export\":\"arbitrary\"}\n");
+        this.runCase(dir,"eof",[ui,"--ui"],1,"{\"event\":2}");
+    }
+    function run(mode:string):void {
+        let mac=System.os()=="darwin";
+        if(mode==""){
+            NativeBuild.wasm("");NativeBuild.wasm("--test");
+            if(mac){NativeBuild.wasm("--legacy");}
+        }else if(mode!="--built"){Build.usage("expected --built");}
+        let dir=Build.stage(".scratch");let probe=dir+"/probe.wasm";let ui=dir+"/ui.wasm";
+        Build.launch(this.runner(),Build.none(),".",this.env());
+        Build.launch(this.runner(),["--emit-cli"],".",this.env(),probe);
+        Build.launch(this.runner(),["--emit-ui"],".",this.env(),ui);
+        Build.launch(this.runner(),["--emit-invalid"],".",this.env(),dir+"/invalid.wasm");
+        this.runCase(dir,"default",[probe]);
+        this.runCase(dir,"mixed",[probe,"--invoke","mixed"]);
+        this.runCase(dir,"parallel",[probe,"--parallel-invoke","arbitrary_mapper","3","3","-2","8","0","7"]);
+        this.runCase(dir,"future",[probe,"--scheduler-stats","--invoke","future","-7"]);
+        this.invalid(dir,probe,ui);
+        let actions="{\"event\":1,\"value\":\"kept 🐧\"}\n{\"event\":2}\n{\"event\":1,\"value\":\"replacement\"}\n";
+        this.runCase(dir,"ui",[ui,"--ui","--stats"],0,actions);
+        if(mac){this.legacy(dir);}
+        Build.launch(this.runner(),["--check",dir,mac?"Darwin":"Linux"],".",this.env());
+    }
+}
+export {WasmTests}

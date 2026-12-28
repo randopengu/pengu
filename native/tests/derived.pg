@@ -1,0 +1,144 @@
+import {Model,Program,Effect} from "../image/model.pg";
+import {Graph} from "../image/graph.pg";
+import {Verify} from "../image/verify.pg";
+import {Runtime,Session} from "../vm/runtime.pg";
+import {Reload} from "../vm/reload.pg";
+import {Derived} from "../vm/derived.pg";
+import {Reactivity} from "../app/reactivity.pg";
+import {Arena} from "../sys/memory.pg";
+import {Utf} from "../sys/utf8.pg";
+import {Out} from "../sys/writer.pg";
+import {JSON} from "../sys/json.pg";
+import {Check,Fixture} from "./check.pg";
+
+component DerivedTests {
+    function startup():Program {
+        let p=Model.program();p.globals.push(Fixture.variable("n",1,1));
+        Fixture.add(p,"init",[Fixture.op(31,0),Fixture.intValue(1),Fixture.binary(43),Fixture.op(32,0),Fixture.ret()],3,false);
+        Fixture.add(p,"main",[Fixture.op(31,0),Fixture.ret()]);
+        p.lifecycle=[0];Verify.program(p);
+        return p;
+    }
+    function lifecycle():void {
+        let p=this.startup();let s=Runtime.open(p,2,1,0,2);
+        try{
+            for(i in 0..2){Check.value(s,"main","2");}
+            Check.invalidCall(s,"init","[]");
+            let next=Reload.replace(s,this.startup());
+            try{Check.value(next,"main","2");}
+            finally{Runtime.close(next);}
+        }finally{Runtime.close(s);}
+        p.methods[0].code=[Fixture.intValue(1),Fixture.intValue(0),Fixture.binary(47),Fixture.op(20),Fixture.ret()];
+        Verify.program(p);
+        try{Runtime.close(Runtime.open(p,2,1,0,2));}
+        catch(e){Check.ok(StringUtils.contains(e,"division by zero"),"startup cause");return;}
+        throw "admitted failing lifecycle method";
+    }
+    function relations():Program {
+        let p=Model.program();
+        p.globals.push(Fixture.variable("x",1,20));
+        p.globals.push(Fixture.variable("y",1,2));
+        let first=Fixture.add(p,"item",[Fixture.op(31,0),Fixture.ret()]);first.derived=true;
+        let second=Fixture.add(p,"total",[Fixture.op(17,0),Fixture.op(31,1),Fixture.binary(43),Fixture.ret()]);
+        second.derived=true;
+        Fixture.add(p,"main",[Fixture.op(17,1),Fixture.ret()]);
+        Verify.program(p);return p;
+    }
+    function depth(s:Session):void {
+        let c=s.cache;
+        Check.number(c.depth[0],1,"leaf depth");Check.number(c.depth[1],2,"transitive depth");
+        Check.number(c.depth[2],0,"non-relation depth");
+        Check.number(c.dependents[0].length,2,"shared dependencies");
+        Check.number(c.dependents[1].length,1,"unique dependency");
+        Check.number(c.dependents[1][0],1,"dependent order");
+    }
+    function cached(s:Session):void {
+        this.depth(s);
+        let before=Check.value(s,"total","22");
+        let after=Check.value(s,"total","22");
+        Check.number(before.fuel,999994,"uncached cost");
+        Check.number(after.fuel,before.fuel,"cache cost");
+        Check.number(s.cache.committed[8],1,"memoized hits");
+        Check.number(s.cache.committed[9],1,"memoized computes");
+        Runtime.begin(s,5);
+        Check.ok(!Derived.lookup(s.r,1,0),"low fuel cache hit");
+        Check.number(s.r.fuel,5,"fuel after miss");
+        s.r.fuel=6;s.r.maxDepth=1;
+        Check.ok(!Derived.lookup(s.r,1,0),"shallow cache hit");
+        Check.number(s.r.fuel,6,"fuel after depth rejection");
+        s.r.maxDepth=2;
+        Check.ok(Derived.lookup(s.r,1,0),"exact cache hit");
+        Check.number(s.r.fuel,0,"fuel after hit");
+        Check.number(s.r.cells[256],22,"cached value");
+        Derived.assign(s.r,1,7);
+        Check.number(s.cache.active[0],1,"independent cache kept");
+        Check.number(s.cache.active[5],0,"dependent cache cleared");
+        Check.number(Check.call(s,"main","[]",100,2).status,6,"cached transitive depth");
+        Check.value(s,"main","22");
+    }
+    function cache():void {
+        let p=this.relations();
+        for(i in 0..2){
+            let s=Runtime.open(p,2,i,0,2);
+            try{this.cached(s);}finally{Runtime.close(s);}
+        }
+        p.methods[0].derived=false;Verify.program(p);
+        let s=Runtime.open(p,2,0,0,2);
+        try{
+            Check.number(s.cache.depth[0],0,"non-relation cached");
+            Check.number(s.cache.depth[1],2,"relation over ordinary call");
+        }finally{Runtime.close(s);}
+        p.methods[0].derived=true;p.methods[0].code[0]=Fixture.op(17,1);Verify.program(p);
+        let cycle=Runtime.open(p,2,0,0,2);
+        try{
+            Check.number(cycle.cache.depth[0],0,"cached recursive graph");
+            Check.number(cycle.cache.depth[1],0,"cached recursive dependency");
+        }finally{Runtime.close(cycle);}
+    }
+    function effects():Program {
+        let p=Model.program();
+        p.globals.push(Fixture.variable("x",1,0));p.globals.push(Fixture.variable("y",1,0));
+        let f=Fixture.add(p,"set",[Fixture.local(0),Fixture.op(32,0),Fixture.ret()],3);
+        f.params=1;f.locals=[1];
+        Fixture.add(p,"effect",[Fixture.op(31,0),Fixture.op(32,1),Fixture.ret()],3,false);
+        let event:Effect={slot:0,target:1};p.effects.push(event);
+        Fixture.add(p,"read",[Fixture.op(31,1),Fixture.ret()]);
+        Verify.program(p);return p;
+    }
+    function access(s:Session):void {
+        let w=Out.make(8192);Reactivity.write(w,s);
+        let j=Fixture.json(Utf.decode(w.data,w.n));
+        let item=JSON.at(j,"effects").items[0];
+        Check.text(JSON.key(item,"trigger"),"x","watched slot");
+        Check.text(JSON.at(item,"reads").items[0].text,"x","read dependencies");
+        Check.text(JSON.at(item,"writes").items[0].text,"y","write dependencies");
+        let a=Check.value(s,"set","","[42]");
+        let b=Check.value(s,"set","","[42]");
+        Check.number(b.fuel-a.fuel,3,"change-only effect");
+        Check.value(s,"read","42");
+    }
+    function graph():void {
+        let p=this.effects();
+        Check.number(Graph.reachable(p,0)[1],1,"implicit effect edge");
+        for(tier in 0..2){
+            let s=Runtime.open(p,2,tier,0,2);
+            try{this.access(s);}finally{Runtime.close(s);}
+        }
+        let h=p.methods[1];
+        h.code[1].x=0;Check.reject(p,"self cycle");h.code[1].x=1;
+        h.visibility=1;Check.reject(p,"public effect");h.visibility=0;
+        p.effects[0].target=10;Check.reject(p,"unknown effect");p.effects[0].target=1;
+        p.lifecycle=[1];Check.reject(p,"startup effect");p.lifecycle=[];
+        h.code.insert(2,Fixture.op(17,1));Check.reject(p,"nested call from effect");h.code.remove(2);
+        Fixture.add(p,"second",[Fixture.op(31,1),Fixture.op(32,0),Fixture.ret()],3,false);
+        let event:Effect={slot:1,target:3};p.effects.push(event);
+        Check.reject(p,"cross-slot cycle","cyclic effect");
+    }
+    function run():void {
+        let m=Arena.mark();
+        this.lifecycle();Arena.release(m);
+        this.cache();Arena.release(m);
+        this.graph();
+    }
+}
+export {DerivedTests}

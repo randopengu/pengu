@@ -1,0 +1,87 @@
+import layout "./frame.pgl";
+import {Arena} from "./arena.pg";
+import { Draw } from "./draw.pg";
+import {Fixed} from "packages/p3d/math/fixed.pg";
+component Scene {
+    function shadow(game:Frame,x:int,y:int,z:int,r:int):void {
+        let h:int=4;
+        if(Fixed.abs(x)>1100 && z>90 && z<1970){h=340;}
+        if(z>1490 && z<1840 && y>336){h=340;}
+        if(z>6230){h=Arena.floor(game,x,y,z)+5;}
+        Draw.pulse(game,60,x,h,z,r,158);
+    }
+    function drone(game:Frame,i:int,x:int,y:int,z:int,a:int):void {
+        let bank:int=Fixed.sine(game.robots[i].age*11)*78/1024;
+        Draw.mesh(game,10,x,y,z,a,0,bank,1024,game.robots[i].flash*44);
+        let j:int=-1;
+        while(j<=1){
+            let b:int=x+j*45*Fixed.cosine(a)/1024;
+            let f:int=z-j*45*Fixed.sine(a)/1024;
+            Draw.put(game,11,b,y+27,f,(game.clock*351)&4095);
+            Draw.pulse(game,64,b,y-21,f,420,235);
+            j=j+2;
+        }
+        Draw.pulse(game,66,x+Fixed.sine(a)*48/1024,y,z+Fixed.cosine(a)*48/1024,794,255);
+        this.shadow(game,x,y,z,1202);
+    }
+    function walker(game:Frame,i:int,x:int,y:int,z:int,a:int):void {
+        let stride:int=0;
+        if(game.robots[i].alert!=0 && game.mode!=1){stride=Fixed.sine(game.robots[i].age*99)*219/1024;}
+        let j:int=-1;
+        while(j<=1){
+            let b:int=x+j*26*Fixed.cosine(a)/1024;
+            let f:int=z-j*26*Fixed.sine(a)/1024;
+            Draw.mesh(game,13,b,y-11,f,a,stride*j,0,1024,0);
+            j=j+2;
+        }
+        Draw.mesh(game,12,x,y+Fixed.abs(stride)/44,z,a,0,0,1024,game.robots[i].flash*45);
+        Draw.pulse(game,66,x+40*Fixed.sine(a)/1024,y+77,z+40*Fixed.cosine(a)/1024,642,236);
+        this.shadow(game,x,y,z,1450);
+    }
+    function robot(game:Frame,i:int):void {
+        let x:int=game.robots[i].x;
+        let y:int=game.robots[i].y;
+        let z:int=game.robots[i].z;
+        let a:int=game.robots[i].yaw;
+        if(game.robots[i].kind==1){this.drone(game,i,x,y,z,a);return;}
+        if(game.robots[i].kind==2){this.walker(game,i,x,y,z,a);return;}
+        if(game.robots[i].kind==4){Arena.suit(game,i,x,y,z,a);return;}
+        Draw.mesh(game,15,x,y,z,2048,0,0,1024,game.robots[i].flash*37);
+        Draw.mesh(game,16,x,y,z,a,0,0,1024,game.robots[i].flash*49);
+        Draw.pulse(game,64,x+158*Fixed.sine(a)/1024,y+72,z+158*Fixed.cosine(a)/1024,1920,253);
+        this.shadow(game,x,y,z,3080);
+    }
+    function world(game:Frame):void {
+        game.drawEnd=game.commands.start;
+        game.lightOffset=0;
+        Draw.put(game,18,0,game.gateLift,2077,0);
+        Draw.put(game,18,0,game.relayLift,5612,0);
+        Draw.put(game,30,0,617,725,(game.clock*9)&4095);
+        let i:int=0;
+        while(i<game.robots.length){
+            if(game.robots[i].kind!=0 && (i<11 || game.player.z>3520)){this.robot(game,i);}
+            i=i+1;
+        }
+        Arena.pads(game);
+        this.transients(game);
+        if(game.mode!=1 && game.mode!=4){Draw.weapon(game);}
+    }
+    function transients(game:Frame):void {
+        let i:int=0;
+        while(i<game.shots.length){
+            if(game.shots[i].kind!=0){Draw.bolts(game,i);}
+            i=i+1;
+        }
+        i=0;
+        while(i<game.sparks.length){
+            if(game.sparks[i].size!=0){Draw.explosion(game,i);}
+            i=i+1;
+        }
+        i=0;
+        while(i<game.items.length){
+            if(game.items[i].kind!=0 && Fixed.abs(game.items[i].z-game.player.z)<5300){Draw.item(game,i);}
+            i=i+1;
+        }
+    }
+}
+export {Scene}

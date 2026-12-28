@@ -1,0 +1,38 @@
+import {Browser} from "packages/test/browser.pg";
+import {Assert} from "packages/test";
+import {Json,Service,Fs,IO} from "packages/node";
+
+component CounterChecks {
+    function route(page:int,dir:string,name:string):void {
+        let routes=Json.object();let index=Json.object();
+        Json.set(index,"contentType","text/html");Json.set(index,"body","<div id=\"app\"></div>");
+        Json.put(routes,"/",index);
+        for(ext of ["js","wasm"]){
+            let file=Json.object();Json.set(file,"path",dir+"/"+name+"."+ext);
+            Json.set(file,"contentType",ext=="js"?"text/javascript":"application/wasm");
+            Json.put(routes,"/counter."+ext,file);
+        }
+        Service.call(page,"route",routes);Browser.action(page,"goto","http://localhost/");
+        let app=Json.object();Json.set(app,"name",name);Json.set(app,"selector","#app");
+        Json.set(app,"js","/counter.js");Json.set(app,"wasm","/counter.wasm");
+        Browser.runtime(page,"mount",app);
+    }
+    function verify(dir:string,names:string[]):void {
+        let page=Browser.start(false,true);
+        for(name of names){
+            Browser.page(page);
+            this.route(page,dir,name);
+            let typed=name=="TypedCounter";let tag=typed?"span":"p";
+            for(i in 0..3){
+                if(i>0){Browser.click(page,"button");}
+                let label="Count: "+i;Browser.wait(page,tag+":text-is('"+label+"')");
+                let values=Browser.values(page,tag);
+                let expected=typed?["Guest",""+i,""+(i*2),label]:[label];
+                Assert.array(values,expected,name);
+            }
+            Browser.clean(page,false);IO.print(name+" nested and reactive values passed.");
+        }
+        Browser.close(page);
+    }
+}
+export {CounterChecks}

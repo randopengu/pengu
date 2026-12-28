@@ -1,0 +1,88 @@
+import layout "../src/frame.pgl";
+import {IO,Fs,Path,Json,Process} from "packages/node";
+import {Assert} from "packages/test";
+import {Browser} from "packages/test/browser.pg";
+import {Records} from "./port.pg";
+import {Inputs} from "./inputs.pg";
+
+component ReplayBrowser {
+    function command(name:string,args:int,save:bool):int {
+        let item=Json.list([name]);Json.push(item,args);Json.push(item,Json.flag(save));return item;
+    }
+    function script(keys:int[]):int {
+        let commands=Json.array();
+        for(i in 0..2184){
+            let input=Json.array();
+            if(i!=0){Json.push(input,Json.words(keys.slice(3*i,3*i+3)));}
+            let args=Json.array();Json.push(args,input);
+            Json.push(commands,this.command("push",args,true));
+            if(Inputs.event(i)!=""){
+                Json.push(commands,this.command("draw",Json.array(),false));
+                Json.push(commands,this.command("mode",Json.array(),false));
+            }
+        }
+        let p=Json.object();Json.set(p,"name","flight");Json.set(p,"canvas","canvas");
+        Json.setInt(p,"count",2184);Json.setInt(p,"tail",Frame.words);
+        Json.put(p,"commands",commands);return p;
+    }
+    function graphics(reply:int,late:bool):void {
+        let events=Json.ints(Json.get(reply,"events"));let modes:int[]=[];
+        Assert.equal(events.length,39*2,"draw and mode samples");
+        for(i in 0..39){
+            Assert.equal(events[2*i],0,"WebGL draw "+i);
+            let mode=events[2*i+1];if(!modes.includes(mode)){modes.push(mode);}
+        }
+        Assert.array(modes,late?[1,2]:[1,2,5]);
+        Assert.equal(Json.num(reply,"error"),0,"final WebGL status");
+    }
+    function run(page:int,file:string,expected:string,late:bool):void {
+        let keys=Inputs.read("demos/frostline/tests/mission.trace");
+        Assert.equal(keys.length,2184*3);Assert.array(keys.slice(0,3),[0,0,0]);
+        if(late){Inputs.variant(keys);}
+        Browser.page(page);Browser.visit(page,file,"#test");Browser.action(page,"global","flight");
+        let result=Browser.runtime(page,"capture",this.script(keys));
+        this.graphics(result,late);
+        Assert.equal(Json.num(result,"offset"),2184*Frame.words,"frame buffer size");
+        let game=Frame.create();
+        Records.load(Json.ints(Json.get(result,"tail")),game);
+        Assert.equal(game.player.z,late?10013:10028);
+        Assert.equal(game.kills,16);
+        Assert.equal(game.mode,late?2:5);
+        let digest=Json.str(result,"hash");
+        Assert.equal(digest,expected,"frame digest");
+        Browser.clean(page);
+        IO.print("2184 frames, 39 views, mode "+game.mode+", kills "+game.kills+", health "+game.player.health+", armor "+game.player.armor+" "+digest);
+    }
+    function shot(page:int,tag:string,rows:int):void {
+        let commands=Json.array();let args=Json.array();Json.push(args,rows);
+        Json.push(commands,this.command("push",args,true));
+        Json.push(commands,this.command("draw",Json.array(),false));
+        let p=Json.object();Json.set(p,"name","flight");Json.set(p,"canvas","canvas");
+        Json.setInt(p,"count",1);Json.setInt(p,"tail",Frame.words);Json.put(p,"commands",commands);
+        let result=Browser.runtime(page,"capture",p);
+        Assert.equal(Json.num(result,"error"),0,"WebGL");Assert.array(Json.ints(Json.get(result,"events")),[0]);
+        let game=Frame.create();Records.load(Json.ints(Json.get(result,"tail")),game);
+        IO.print(tag+" 0 "+game.mode+" "+game.player.x+" "+game.player.y+" "+game.player.z+" "+game.player.yaw+" "+game.player.pitch+" "+game.player.health);
+        Assert.isTrue(tag!="" && Path.name(tag)==tag,"invalid capture name");
+        Browser.action(page,"screenshot",Path.absolute("logs/"+tag+".png"));
+    }
+    function shots(args:string[]):void {
+        let page=Browser.start(true);Browser.page(page);
+        let file="demos/frostline/dist/Frostline.html";
+        Browser.visit(page,file,"#test");Browser.action(page,"global","flight");
+        IO.print("artifact "+Fs.hash(file));Fs.mkdir("logs",false);
+        let text=args.length>1?Fs.utf8(args[1]):"[[\"intro\",[]],[\"spawn\",[[256,0,0]]]]";
+        for(item of Json.values(Json.parse(text))){this.shot(page,Json.text(Json.item(item,0)),Json.item(item,1));}
+        Browser.clean(page);Browser.close(page);
+    }
+    function main():void {
+        let args=Process.args();
+        if(args.length>0 && args[0]=="--shots"){this.shots(args);return;}
+        Assert.equal(args.length,2,"expected both digests");
+        let page=Browser.start(true);let file="demos/frostline/dist/Frostline.html";
+        IO.print("Offline browser "+Fs.hash(file));
+        this.run(page,file,args[0],false);this.run(page,file,args[1],true);
+        Browser.close(page);
+    }
+}
+export {ReplayBrowser}

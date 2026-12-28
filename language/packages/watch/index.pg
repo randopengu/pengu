@@ -1,0 +1,24 @@
+import {Json,Path} from "packages/node";
+import {ServicePort} from "packages/services/port.pg";
+
+struct FileEvent {kind:string, name:string}
+
+component FileWatch {
+    @instance state {io:ServicePort[]=[];}
+    constructor(){this.io.push(ServicePort("watch"));}
+    function open(path:string):int {
+        let args=Json.object();Json.set(args,"path",Path.absolute(path));
+        return Json.number(this.io[0].call("open",args));
+    }
+    function next(id:int,ms:int=5000):FileEvent {
+        let args=Json.object();Json.setInt(args,"id",id);
+        let event=this.io[0].call("next",args,ms);
+        return {kind:Json.str(event,"kind"),name:Json.str(event,"name")};
+    }
+    function close(id:int):void {
+        let args=Json.object();Json.setInt(args,"id",id);
+        this.io[0].call("close",args);
+    }
+    function dispose():void {this.io[0].close();}
+}
+export {FileWatch,FileEvent}

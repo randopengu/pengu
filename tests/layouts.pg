@@ -1,0 +1,55 @@
+import {Json,IO,Fs} from "packages/node";
+import {Bindings} from "./bindings.pg";
+import {Check} from "./check.pg";
+
+component LayoutTest {
+    function reject(dir:string):void {
+        let src=dir+"/bad.pg";let fields=dir+"/test.pgl";
+        Fs.create(fields,"layout Child { score:int; } layout Board { kids:Child[2]; }");
+        let expressions=["b.kids[1].unknown","b.kids[2].score","b.kids[-1].score","b[0]"];
+        let prefix="import layout \"./test.pgl\";\ncomponent Demo {function get(b:Board):int { return ";
+        for(expr of expressions){
+            Fs.write(src,prefix+expr+"; }}");
+            Check.reject(dir,["check",src],"PGL1001");
+        }
+        let schemas=["layout T { x,x:int; }","layout T { x:Missing; }","layout T { x:int[0]; }",
+                     "layout T { x:int[1048577]; }"];
+        for(schema of schemas){Fs.write(fields,schema);Check.reject(dir,["check",src],"PGL1001");}
+    }
+    function native(dir:string,name:string):void {
+        let src=dir+"/devices.pg";
+        Fs.write(src,"import { Media } from \"pengu:media\";\ncomponent Host { function main():int {return Media.screenWidth();} }");
+        let image=dir+"/"+name+".pgi";
+        let build=["build",Check.example("layouts/arena.pg"),"-o",image];
+        if(name=="pengu"){build.push("--frontend");build.push("pengu");}
+        Check.run(dir,build);
+        let pairs=["[0,3]","[-1,0]","[2,0]"];
+        for(tier of Check.tiers()){
+            Check.equal(Check.run(dir,["run",image,"score","--args","[1,2]",tier]),"42","named fields");
+            for(pair of pairs){Check.reject(dir,["run",image,"score","--args",pair,tier],"out of bounds");}
+            let run=["run",src,"main",tier];
+            if(name=="pengu"){run.push("--frontend");run.push("pengu");}
+            Check.reject(dir,run,"invalid execution state");
+        }
+    }
+    function web(dir:string):void {
+        for(target of Check.web()){
+            Check.run(dir,["build",Check.example("layouts/arena.pg"),"--target",target,"-o",dir+"/"+target+".wasm"]);
+        }
+        Check.expect(Fs.same(dir+"/node.wasm",dir+"/browser.wasm"),"identical browser image");
+        let src=dir+"/values.pg";
+        Fs.create(src,"component Values {\n        wasm function sink(number:decimal):int;\n        function number(v:decimal):decimal {return v;}\n        function third(v:int):decimal {return this.number(v)/3.0;}\n        function send(v:int):int {return this.sink(v*1.0);}\n        function fill(n:int,v:int):int[] {return arrayFill(n,v);}\n    }");
+        Check.run(dir,["build",src,"--target","node","-o",dir+"/values.wasm"]);
+        Bindings.layouts(dir);
+        Fs.write(src,"component Bad { function load():int[] {return arrayFill(1,true);} }");
+        Check.reject(dir,["check",src,"--target","node"],"arrayFill expects");
+    }
+    function main():void {
+        let dir=Check.temp();
+        this.reject(dir);this.native(dir,"default");this.native(dir,"pengu");
+        Check.expect(Fs.same(dir+"/default.pgi",dir+"/pengu.pgi"),"identical layout builds");
+        this.web(dir);
+        IO.print("Layout fields, bounds, storage and device errors passed on VM, LLVM and web targets.");
+    }
+}
+export {LayoutTest}

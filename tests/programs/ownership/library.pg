@@ -1,0 +1,4 @@
+function first(@borrow a:int[]):int {return a[0];}
+function add(@borrowMut a:int[], n:int):void {a[0]=a[0]+n;}
+function release(@own a:int[]):int {return a[0];}
+export {first, add, release}

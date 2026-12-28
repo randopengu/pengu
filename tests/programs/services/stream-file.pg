@@ -1,0 +1,18 @@
+import {Streams} from "packages/streams";
+
+component StreamFile {
+    function exercise(path:string):int {
+        let stream=Streams.open(path,"wx+",3);
+        try{
+            stream.write([0,1,2,3,4]);
+            stream.seek(1);
+            if(stream.read(1)[0]!=1){return 1;}
+            stream.write([42]);
+            stream.seek(2);
+            let tail=stream.read(8);
+            if(tail.length!=3 || !stream.eof() || stream.read(1).length!=0){return 2;}
+            return tail[0];
+        }finally{stream.close();}
+    }
+}
+export {StreamFile}

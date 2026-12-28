@@ -1,0 +1,53 @@
+import {Download} from "./download.pg";
+import {Fs,IO,Path,Process,System} from "packages/node";
+import {Tools,Args} from "../integration/common.pg";
+
+struct Package {url:string,sha:string,member:string}
+
+component InstallZ3 {
+    function select():Package {
+        if(System.os()=="darwin" && System.arch()=="arm64"){
+            let mac:Package={
+                url:"https://github.com/Z3Prover/z3/releases/download/z3-5.5.0/z3-5.5.0-arm64-osx-13.3.zip",
+                sha:"ee0afc8a316653cf3b81a6aeb715d69fe910b761465d2e9f0d8d42de2e6bc44b",
+                member:"z3-5.5.0-arm64-osx-13.3/bin/z3"};
+            return mac;
+        }
+        // The upstream manylinux archive ships a standalone ELF for glibc 2.27+.
+        // Extract exactly that executable, leaving the language bindings in the archive.
+        System.require(System.os()=="linux" && System.arch()=="x64","set PENGU_Z3 to a native solver on this platform");
+        let linux:Package={
+            url:"https://files.pythonhosted.org/packages/7e/46/fae38234604627a175c91baa0a02bcb4c42786e33102a0f83cd3604e5965/z3_solver-5.5.0.0-py3-none-manylinux_2_27_x86_64.whl",
+            sha:"fd14a8733748c4e5a6f8aa458ab592753436c97ee0900a17bcfd6f618bc7d060",
+            member:"z3_solver-5.5.0.0.data/data/bin/z3"};
+        return linux;
+    }
+    function version(file:string):string {
+        let args:string[]=[];
+        args.push("-version");
+        let s=Tools.trim(Download.command(file,args));
+        System.require(StringUtils.startsWith(s,"Z3 version "),"invalid Z3 version");
+        return s;
+    }
+    function main():void {
+        let argv=Process.args();
+        let dir=Args.take(argv,"--dir",Tools.file(".tools/bin"));
+        let file=Args.take(argv,"--archive",System.env("PENGU_Z3_ARCHIVE"));
+        Args.done(argv);
+        let override=System.env("PENGU_Z3");
+        if(override!=""){IO.print(this.version(Path.real(override)));return;}
+        let dest=dir+"/z3";
+        if(Fs.file(dest)){IO.print(this.version(dest));return;}
+        let pkg=this.select();
+        Fs.mkdir(dir,false);
+        let stage=Fs.temp(dir);
+        let archive=Download.verified(pkg.url,pkg.sha,stage,file);
+        Download.command("unzip",["-qj",archive,pkg.member,"-d",stage]);
+        let exe=stage+"/z3";
+        Download.command("chmod",["755",exe]);
+        let version=this.version(exe);
+        System.require(StringUtils.startsWith(version,"Z3 version 5.5.0 "),"unexpected Z3 release");
+        Tools.publish(exe,dest);IO.print(version);
+    }
+}
+export {InstallZ3}

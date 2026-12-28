@@ -1,0 +1,34 @@
+import {C, Context} from "./context.pg";
+import {Enumeration} from "./model.pg";
+
+component Enums {
+    function declare(c:C,name:int):int {
+        let index=c.ext.enums.length;
+        if(index>=1000){Context.fail(c,341);}
+        let entry:Enumeration={unit:c.unit,name:name,members:[]};
+        Context.need(c,123);
+        while(!Context.eat(c,125)){
+            let key=Context.name(c);
+            if(this.find(entry,key)>=0){Context.fail(c,341);}
+            entry.members.push(key);
+            if(Context.peek(c)!=125){Context.need(c,44);}
+        }
+        if(entry.members.length==0){Context.fail(c,341);}
+        c.ext.enums.push(entry);
+        return 20000+index;
+    }
+    function find(item:Enumeration,key:int):int {
+        let i=0;
+        while(i<item.members.length){
+            if(item.members[i]==key){return i;}
+            i=i+1;
+        }
+        return -1;
+    }
+    function ordinal(c:C,ty:int,key:int):int {
+        let ix=this.find(c.ext.enums[ty-20000],key);
+        if(ix<0){Context.fail(c,341);}
+        return ix;
+    }
+}
+export {Enums}

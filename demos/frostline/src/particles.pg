@@ -1,0 +1,21 @@
+import layout "./frame.pgl";
+import {Media} from "pengu:media";
+import {Fixed} from "packages/p3d/physics";
+
+component Particles {
+    function paint(app:Application):void {
+        if((app.visuals&4)==0){return;}
+        Media.uniformInt(app.shader.mode,7);
+        Media.triangles(0,6*3072);
+        Media.uniformInt(app.shader.mode,8);
+        for(let i=0;i<app.sparks.length;i=i+1){
+            let energy=app.sparks[i].size;
+            if(energy==0){continue;}
+            if(Fixed.abs(app.sparks[i].z-app.player.z)>4200){continue;}
+            Media.vector(app.shader.a,app.sparks[i].x,app.sparks[i].y,app.sparks[i].z,app.sparks[i].age);
+            Media.vector(app.shader.b,energy,app.sparks[i].seed,0,0);
+            Media.triangles(0,6*energy*33);
+        }
+    }
+}
+export {Particles}

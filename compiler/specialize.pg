@@ -1,0 +1,161 @@
+import {C, Context, Symbol} from "./context.pg";
+import {Symbols} from "./symbols.pg";
+import {Types} from "./types.pg";
+import {Unions} from "./unions.pg";
+import {Copies} from "./copies.pg";
+
+struct Applied { model:int, types:int[], key:int }
+component Specialize {
+    function variables(c:C):int[] {
+        Context.need(c,60);
+        let names:int[]=[];
+        while(true){
+            let key=Context.name(c);
+            if(Unions.member(names,key)>=0 || names.length>=16){Context.fail(c,350);}
+            names.push(key);
+            if(Context.eat(c,62)){return names;}
+            Context.need(c,44);
+        }
+        return names;
+    }
+    function create(c:C,model:int,args:int[]):int {
+        let base=c.symbols[model];
+        let save=c.pos;
+        let old=c.unit;
+        c.unit=base.unit;
+        c.pos=base.start;
+        let names=this.variables(c);
+        if(names.length!=args.length){Context.fail(c,351);}
+        let end=Copies.close(c,c.pos,123,125);
+        let start=c.count;
+        let key=Copies.fresh(c);
+        while(c.pos<=end){
+            let k=Context.peek(c);
+            let j=Unions.member(names,k);
+            if(j>=0){k=2000000+args[j];}
+            Copies.push(c,k,c.pos);
+            c.pos=c.pos+1;
+        }
+        c.pos=start;
+        Symbols.add(c,key,1,Symbols.componentType(c,key),true);
+        c.pos=save;
+        c.unit=old;
+        return key;
+    }
+    function argument(c:C,cache:Applied[],depth:int):int {
+        if(c.tok[c.pos+1]!=60){return Types.read(c,false);}
+        let model=this.target(c,Context.peek(c));
+        if(model<0){return Types.read(c,false);}
+        Context.take(c);
+        let key=this.key(c,cache,model,depth+1);
+        let unit=c.symbols[model].unit;
+        let t=c.symbols[Symbols.find(c,unit,key)].target;
+        return Types.sum(c,Types.array(c,t,false));
+    }
+    function close(c:C):bool {
+        if(Context.eat(c,62)){return true;}
+        // Split >> and >= only in a type argument list. Keep shifts intact.
+        if(Context.peek(c)!=15934 && Context.peek(c)!=15933){return false;}
+        c.tok[c.pos]=Context.peek(c)%256;
+        return true;
+    }
+    function key(c:C,cache:Applied[],model:int,depth:int):int {
+        if(depth>16){Context.fail(c,353);}
+        let args:int[]=[];
+        Context.need(c,60);
+        while(true){
+            args.push(this.argument(c,cache,depth));
+            if(this.close(c)){break;}
+            Context.need(c,44);
+        }
+        let i=0;
+        while(i<cache.length){
+            let a=cache[i];
+            if(a.model==model && Unions.same(a.types,args)){return a.key;}
+            i=i+1;
+        }
+        if(i>=128){Context.fail(c,353);}
+        let entry:Applied={model:model,types:args,key:this.create(c,model,args)};
+        cache.push(entry);
+        return entry.key;
+    }
+    function target(c:C,k:int):int {
+        if(!Context.identifier(k) || Symbols.find(c,c.unit,k)<0){return -1;}
+        let id=Symbols.resolve(c,c.unit,k);
+        if(c.symbols[id].category==7){return id;}
+        return -1;
+    }
+    function typeToken(k:int):bool {
+        if(k>=100000 || (k>=200 && k<320)){return true;}
+        return k==40 || k==41 || k==44 || k==63 || k==91 || k==93 || k==124;
+    }
+    // A local can shadow a component name. Stop at expression operators,
+    // skip the arrow in a callable type, and distinguish >> from a shift.
+    function arguments(c:C,end:int):bool {
+        let i=c.pos+1;
+        let nested=false;
+        while(i<end){
+            let k=c.tok[i];
+            if(k==62 || k==15933){return true;}
+            if(k==15934){return nested;}
+            if(k==60){nested=true;}
+            else if(k==61 && c.tok[i+1]==62){i=i+1;}
+            else if(!this.typeToken(k)){return false;}
+            i=i+1;
+        }
+        return false;
+    }
+    function inferred(c:C,name:int,key:int,patches:int[]):void {
+        if(Context.peek(c)!=61 || c.tok[c.pos+1]!=name || c.tok[c.pos+2]!=40){return;}
+        patches.push(c.pos+1);patches.push(key);patches.push(c.pos+2);
+        c.pos=c.pos+2;
+    }
+    function rewrite(c:C,cache:Applied[],s:Symbol):void {
+        c.pos=s.start;
+        c.unit=s.unit;
+        while(Context.peek(c)!=123){Context.take(c);}
+        let end=Copies.close(c,c.pos,123,125);
+        let src=s.start;
+        let patches:int[]=[];
+        while(c.pos<end){
+            let at=c.pos;
+            let k=Context.take(c);
+            if(Context.peek(c)!=60){continue;}
+            let model=this.target(c,k);
+            if(model<0 || !this.arguments(c,end)){continue;}
+            let key=this.key(c,cache,model,1);
+            if(Symbols.find(c,c.unit,key)<0){Symbols.add(c,key,4,c.symbols[model].unit,false);}
+            patches.push(at);patches.push(key);patches.push(c.pos);
+            this.inferred(c,k,key,patches);
+        }
+        if(patches.length==0){return;}
+        s.start=c.count;
+        let i=0;
+        while(i<patches.length){
+            Copies.span(c,src,patches[i]);
+            Copies.push(c,patches[i+1],patches[i]);
+            src=patches[i+2];
+            i=i+3;
+        }
+        Copies.span(c,src,end+1);
+    }
+    function verify(c:C,s:Symbol):void {
+        c.unit=s.unit;c.pos=s.start;
+        this.variables(c);
+        Context.need(c,123);Context.need(c,64);Context.need(c,294);Context.need(c,240);
+    }
+    function all(c:C):void {
+        let i=0;
+        while(i<c.symbols.length && c.symbols[i].category!=7){i=i+1;}
+        if(i==c.symbols.length){return;}
+        let cache:Applied[]=[];
+        i=0;
+        while(i<c.symbols.length){
+            let s=c.symbols[i];
+            if(s.category==7){this.verify(c,s);}
+            if(s.category>=1 && s.category<=3){this.rewrite(c,cache,s);}
+            i=i+1;
+        }
+    }
+}
+export {Specialize}

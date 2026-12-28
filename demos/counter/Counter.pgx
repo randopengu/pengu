@@ -1,0 +1,10 @@
+import Counter from "./counter-widget";
+
+component CounterDemo {
+    render {
+        <div>
+            <h1>Counter demo</h1>
+            <Counter />
+        </div>
+    }
+}

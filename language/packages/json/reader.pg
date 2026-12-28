@@ -1,0 +1,60 @@
+import {JsonToken,JsonCursor,JsonNode,JsonDocument} from "./tokens.pg";
+
+// Open containers stay on the explicit stack. Completed nodes are appended
+// after their children, so each child index already addresses a stored value.
+component JsonReader {
+    private function scalar(c:JsonCursor,node:JsonNode,n:int):void {
+        if(n==34){node.kind="string";node.text=JsonToken.readString(c);return;}
+        if(n==45 || (n>=48 && n<=57)){node.kind="number";node.text=JsonToken.readNumber(c);return;}
+        for(word of ["true","false","null"]){
+            if(c.src.slice(c.at,c.at+word.length)==word){
+                node.kind=word=="null"?"null":"bool";node.text=word;c.at+=word.length;return;
+            }
+        }
+        throw JsonToken.errorAt(c,"expected value");
+    }
+    private function key(c:JsonCursor,node:JsonNode):void {
+        if(node.kind!="object"){return;}
+        if(JsonToken.peek(c)!=34){throw JsonToken.errorAt(c,"expected object key");}
+        node.keys.push(JsonToken.readString(c));
+        if(JsonToken.peek(c)!=58){throw JsonToken.errorAt(c,"expected colon");}
+        c.at++;
+    }
+    private function end(node:JsonNode):int {return node.kind=="object"?125:93;}
+    private function complete(c:JsonCursor,stack:JsonNode[],node:JsonNode):void {
+        c.nodes.push(node);
+        while(stack.length>0){
+            let parent=stack[stack.length-1];
+            parent.children.push(c.nodes.length-1);
+            let sep=JsonToken.peek(c);
+            if(sep==44){c.at++;this.key(c,parent);return;}
+            if(sep!=this.end(parent)){throw JsonToken.errorAt(c,"expected comma or closing delimiter");}
+            c.at++;c.nodes.push(stack.pop());
+        }
+    }
+    private function next(c:JsonCursor,stack:JsonNode[]):void {
+        let n=JsonToken.peek(c);
+        if(stack.length>64){throw JsonToken.errorAt(c,"depth exceeds 64");}
+        let node:JsonNode={kind:"",text:"",keys:[],children:[]};
+        if(n==123 || n==91){
+            node.kind=n==123?"object":"array";
+            c.at++;
+            if(JsonToken.peek(c)!=this.end(node)){
+                stack.push(node);
+                this.key(c,node);
+                return;
+            }
+            c.at++;
+        }else{this.scalar(c,node,n);}
+        this.complete(c,stack,node);
+    }
+    function parse(source:string):JsonDocument {
+        let c:JsonCursor={src:source,at:0,nodes:[]};
+        let stack:JsonNode[]=[];
+        this.next(c,stack);
+        while(stack.length>0){this.next(c,stack);}
+        if(JsonToken.peek(c)!=-1){throw JsonToken.errorAt(c,"trailing data");}
+        return {nodes:c.nodes,root:c.nodes.length-1};
+    }
+}
+export {JsonReader}

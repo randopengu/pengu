@@ -1,0 +1,130 @@
+import {Vec,v} from "packages/p3d/math/vector3.pg";
+import {Geometry} from "packages/p3d/build/mesh.pg";
+import {Geo} from "packages/p3d/build/geo.pg";
+import {Forms} from "packages/p3d/build/forms.pg";
+import {Materials} from "./material.pg";
+
+component Props {
+    function door():void {
+        let mat=Materials.table();
+        Geometry.use(18);
+        Geo.rect(v(0,237,0),v(770,474,65),mat.DOOR,239);
+        let xList1:int[]=[-344,-167,0,167,344];
+        for(let k1=0;k1<xList1.length;k1=k1+1){
+            let x=xList1[k1];
+            Geo.rect(v(x,238,0),v(33,466,80),mat.GUN,94);
+            Geo.rect(v(x,227,0),v(8,66,91),mat.HOT);
+        }
+        let yList2:int[]=[23,450];
+        for(let k2=0;k2<yList2.length;k2=k2+1){
+            let y=yList2[k2];
+            Geo.rect(v(0,y,0),v(771,46,89),mat.DARK);
+            Geo.rect(v(0,y,0),v(760,29,92),mat.STRIPE,117);
+        }
+        let xList3:int[]=[-88,88];
+        for(let k3=0;k3<xList3.length;k3=k3+1){
+            let x=xList3[k3];
+            Forms.beam(v(x*0.28,120,-42),v(x*1.37,346,-42),34,21,mat.TRIM);
+        }
+        Geo.rect(v(0,224,-57),v(124,62,22),mat.DARK,45);
+        Geo.rect(v(0,224,-69),v(88,12,6),mat.HOT);
+    }
+    function pickups():void {
+        let mat=Materials.table();
+        let mList1:int[]=[0,1];
+        for(let k1=0;k1<mList1.length;k1=k1+1){
+            let m=mList1[k1];
+            Geometry.use(19+m);
+            let shade=m==0?mat.FIRE:mat.ICE;
+            Forms.octa(v(0,0,0),40,shade);
+            let zList2:int[]=[-27,27];
+            for(let k2=0;k2<zList2.length;k2=k2+1){
+                let z=zList2[k2];
+                Geo.rect(v(0,0,z),v(36,51,10),mat.GUN);
+                Geo.rect(v(0,0,z),v(17,29,14),shade);
+            }
+            let yList3:int[]=[-40,40];
+            for(let k3=0;k3<yList3.length;k3=k3+1){
+                let y=yList3[k3];
+                Forms.ring(v(0,y,0),33,5,7,mat.WHITE,8);
+            }
+        }
+        this.supplies();
+    }
+    function supplies():void {
+        let mat=Materials.table();
+        Geometry.use(21);
+        Forms.beam(v(0,0,-16),v(0,0,16),64,49,mat.WHITE,6,45);
+        Geo.rect(v(0,0,0),v(62,9,36),mat.GUN);
+        let zList4:int[]=[-19,19];
+        for(let k4=0;k4<zList4.length;k4=k4+1){
+            let z=zList4[k4];
+            Geo.rect(v(0,0,z),v(39,12,4),mat.HOT);
+            Geo.rect(v(0,0,z),v(12,39,4),mat.HOT);
+        }
+        Geometry.use(22);
+        Geo.rect(v(0,-4,0),v(53,38,31),mat.DARK,42);
+        Geo.rect(v(0,-2,0),v(55,14,33),mat.BRASS);
+        let xList5:int[]=[-18,-6,6,18];
+        for(let k5=0;k5<xList5.length;k5=k5+1){
+            let x=xList5[k5];
+            Forms.tube(v(x,12,0),v(x,32,0),5,mat.BRASS,8,80,0.57);
+        }
+        Geometry.use(23);
+        Forms.beam(v(0,-28,0),v(0,27,0),37,26,mat.GLASS,5,80,1.75);
+        let yList6:int[]=[1,11,21];
+        for(let k6=0;k6<yList6.length;k6=k6+1){
+            let y=yList6[k6];
+            Geo.rect(v(0,y,0),v(37,6,43),mat.ICE);
+        }
+        Geometry.use(24);
+        let xList7:int[]=[-14,14];
+        for(let k7=0;k7<xList7.length;k7=k7+1){
+            let x=xList7[k7];
+            Forms.tube(v(x,-21,0),v(x,22,0),13,mat.ICE,9);
+            let yList8:int[]=[-27,20];
+            for(let k8=0;k8<yList8.length;k8=k8+1){
+                let y=yList8[k8];
+                Forms.tube(v(x,y,0),v(x,y+9,0),16,mat.GUN,9);
+            }
+        }
+    }
+    function effects():void {
+        let mat=Materials.table();
+        let numList1:int[]=[25,26,27,28];
+        let colList1:int[]=[mat.FIRE,mat.ICE,mat.LAMP,mat.BRASS];
+        for(let k1=0;k1<numList1.length;k1=k1+1){
+            let num=numList1[k1];
+            let col=colList1[k1];
+            Geometry.use(num);
+            Forms.octa(v(0,0,0),12,col);
+        }
+        Geometry.use(29);
+        Forms.ring(v(0,0,0),63,5,3,mat.LIME,16);
+        Geometry.use(30);
+        let kList2:int[]=[0,1];
+        for(let k2=0;k2<kList2.length;k2=k2+1){
+            let k=kList2[k2];
+            Geo.rect(v(0,0,0),v(k==0?448:12,13,k==0?12:448),mat.ICE);
+        }
+        Geometry.use(40);
+        Forms.ring(v(0,0,0),109,4,3,mat.ICE,24);
+        Geometry.use(41);
+        for(let side= -1;side<=1;side=side+2){
+            Forms.beam(v(side*37,-21,0),v(0,4,0),7,6,mat.ICE);
+        }
+        Geometry.use(42);
+        Forms.tube(v(0,0,-36),v(0,0,0),3,mat.HOT,6);
+        Geometry.use(60);
+        Geo.plane(v(-82,0,-82),v(164,0,0),v(0,0,164),-3,v(0,1,0),200,0,true);
+        let nList3:int[]=[0,1,2,3,4];
+        let cList3:Vec[]=[v(1,0.21,0.02),v(0.07,0.7,1),v(1,0.05,0.025),v(0.12,1,0.48),v(1,0.75,0.29)];
+        for(let k3=0;k3<nList3.length;k3=k3+1){
+            let n=nList3[k3];
+            let c=cList3[k3];
+            Geometry.use(64+n);
+            Geo.sheet(v(-80,80,0),v(160,0,0),v(0,-160,0),-4,v(0,0,-1),c,200,0,true);
+        }
+    }
+}
+export {Props}

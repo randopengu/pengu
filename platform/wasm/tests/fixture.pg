@@ -1,0 +1,120 @@
+// Small binary writer for real guest programs. Tests need no WAT parser,
+// external assembler, JavaScript engine or prebuilt guest artifacts.
+import {Buffer} from "../../../native/sys/io.pg";
+import {Writer,Out} from "../../../native/sys/writer.pg";
+import {Utf,Bytes} from "../../../native/sys/utf8.pg";
+import {Wire} from "../binary.pg";
+
+struct Fixture {
+    types:Writer,imports:Writer,functions:Writer,globals:Writer,
+    exports:Writer,code:Writer,data:Writer,elements:Writer,
+    imported:int,memories:int,tables:int,defined:int,globalCount:int,segments:int,extraExports:int
+}
+component Build {
+    function open():Fixture {
+        let f:Fixture={types:Out.make(65536),imports:Out.make(65536),functions:Out.make(65536),
+            globals:Out.make(65536),exports:Out.make(65536),code:Out.make(131072),
+            data:Out.make(65536),elements:Out.make(65536),
+            imported:0,memories:0,tables:0,defined:0,globalCount:0,segments:0,extraExports:0};
+        return f;
+    }
+    function name(o:Writer,name:string):void {
+        let p=Utf.cstr(name);let n=bridgeNarrow(Bytes.strlen(p));
+        Wire.leb(o,n);Wire.chunk(o,p,n);
+    }
+    function begin():Fixture {
+        let f=this.open();
+        this.name(f.imports,"env");this.name(f.imports,"memory");
+        Wire.bytes(f.imports,[2,0,1]);f.memories++;
+        return f;
+    }
+    function exportMemory(f:Fixture):void {
+        this.name(f.exports,"memory");Wire.bytes(f.exports,[2,0]);f.extraExports++;
+    }
+    function tableImport(f:Fixture,limits:int[]):void {
+        this.name(f.imports,"env");this.name(f.imports,"table");
+        Wire.bytes(f.imports,[1,112]);Wire.bytes(f.imports,limits);f.tables++;
+    }
+    function table(f:Fixture,fn:int):void {
+        this.tableImport(f,[1,128,2,128,2]);
+        Wire.bytes(f.elements,[0,65,0,11,1]);Wire.leb(f.elements,fn);
+    }
+    function kind(c:int):int {
+        if(c==105){return 127;}
+        if(c==73){return 126;}
+        if(c==102){return 125;}
+        if(c==70){return 124;}
+        throw "invalid fixture type";
+    }
+    function signature(f:Fixture,params:string,results:string):void {
+        Out.byte(f.types,96);Wire.leb(f.types,params.length);
+        for(c of params){Out.byte(f.types,this.kind(c));}
+        Wire.leb(f.types,results.length);
+        for(c of results){Out.byte(f.types,this.kind(c));}
+    }
+    function host(f:Fixture,mod:string,name:string,params:string,results:string):void {
+        if(f.defined>0){throw "fixture imports must precede functions";}
+        this.signature(f,params,results);
+        this.name(f.imports,mod);this.name(f.imports,name);
+        Out.byte(f.imports,0);Wire.leb(f.imports,f.imported);f.imported++;
+    }
+    function env(f:Fixture,name:string,params:string,results:string):void {
+        this.host(f,"env",name,params,results);
+    }
+    function code(f:Fixture,name:string,params:string,results:string,locals:int,ops:int[]):void {
+        let id=f.imported+f.defined;
+        this.signature(f,params,results);Wire.leb(f.functions,id);
+        this.name(f.exports,name);Out.byte(f.exports,0);Wire.leb(f.exports,id);
+        let body=Out.make(131072);
+        if(locals>0){Wire.bytes(body,[1,locals,127]);}else{Out.byte(body,0);}
+        Wire.bytes(body,ops);Out.byte(body,11);Wire.span(f.code,Wire.view(body));f.defined++;
+    }
+    function fn(f:Fixture,name:string,params:string,results:string,ops:int[]):void {
+        this.code(f,name,params,results,0,ops);
+    }
+    function globalWord(f:Fixture,value:int):void {
+        Wire.bytes(f.globals,[127,1,65]);this.signed(f.globals,value);
+        Out.byte(f.globals,11);f.globalCount++;
+    }
+    function signed(o:Writer,value:int):void {
+        let x=value;
+        while(x< -64 || x>63){Out.byte(o,(x&127)|128);x=x>>7;}
+        Out.byte(o,x&127);
+    }
+    function segment(f:Fixture,ptr:int,bytes:int[]):void {
+        Wire.bytes(f.data,[0,65]);this.signed(f.data,ptr);Out.byte(f.data,11);
+        Wire.leb(f.data,bytes.length);Wire.bytes(f.data,bytes);f.segments++;
+    }
+    function section(o:Writer,id:int,count:int,values:Writer):void {
+        if(count==0){return;}
+        let body=Out.make(262144);
+        Wire.leb(body,count);Wire.chunk(body,values.data,values.n);Wire.section(o,id,body);
+    }
+    function module(f:Fixture):Writer {
+        let out=Wire.start();
+        this.section(out,1,f.imported+f.defined,f.types);
+        this.section(out,2,f.imported+f.memories+f.tables,f.imports);
+        this.section(out,3,f.defined,f.functions);
+        this.section(out,6,f.globalCount,f.globals);
+        this.section(out,7,f.defined+f.extraExports,f.exports);
+        this.section(out,9,f.elements.n>0?1:0,f.elements);
+        this.section(out,10,f.defined,f.code);
+        this.section(out,11,f.segments,f.data);
+        return out;
+    }
+    function meta(out:Writer,text:string):void {
+        let section=Out.make(8388608);
+        this.name(section,"pengu.host.v1");Out.raw(section,text);Wire.section(out,0,section);
+    }
+    function doc(fields:string):string {
+        return "{\"abi\":1,\"component\":\"Test\",\"init\":[],\"entry\":\"main\",\"heapBase\":1048576,"+fields+"}";
+    }
+    function pack(f:Fixture,fields:string):Buffer {
+        let out=this.module(f);this.meta(out,this.doc(fields));return Wire.view(out);
+    }
+    function normal(f:Fixture):Buffer {return this.pack(f,"\"strings\":[]");}
+    function mapped(f:Fixture):Buffer {
+        return this.pack(f,"\"strings\":[],\"parallelMappers\":[\"arbitrary_mapper\"]");
+    }
+}
+export {Build,Fixture}

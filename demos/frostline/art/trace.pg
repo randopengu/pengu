@@ -1,0 +1,56 @@
+import layout "../src/frame.pgl";
+import {MathLib} from "packages/node";
+
+// Pack the high and low corners in near-to-far order once per ray direction.
+// These ten immutable tables are shared by the vertex and floor bakers.
+component Trace {
+    state { planes:decimal[]=[]; stride:int=0; }
+    function direction(game:Frame,x:decimal,y:decimal,z:decimal):void {
+        let d=this.planes;
+        d.push(1.0/x);d.push(1.0/y);d.push(1.0/z);
+        for(let i=0;i<game.solids.index(game.solidEnd);i=i+1){
+            if(game.solids[i].material==10){continue;}
+            let l=game.solids[i].minX;
+            let r=game.solids[i].maxX;
+            let a=game.solids[i].minZ;
+            let b=game.solids[i].maxZ;
+            d.push(x>0?l:r);d.push(x>0?r:l);
+            d.push(game.solids[i].minY);d.push(game.solids[i].maxY);
+            d.push(z>0?a:b);d.push(z>0?b:a);
+        }
+    }
+    function setup(game:Frame):void {
+        this.direction(game,1,0.87,0.61);
+        this.stride=this.planes.length;
+        this.direction(game,-1,0.87,-0.61);
+        this.direction(game,0.53,0.87,-1);
+        this.direction(game,-0.53,0.87,1);
+        this.direction(game,0.001,1,0.002);
+        this.direction(game,-0.56,0.86,0.47);
+        this.direction(game,-0.60,0.86,0.55);
+        this.direction(game,-0.50,0.86,0.38);
+        this.direction(game,-0.64,0.86,0.45);
+        this.direction(game,-0.48,0.86,0.54);
+    }
+    function distance(x:decimal,y:decimal,z:decimal,ray:int):decimal {
+        let d=this.planes;
+        let at=this.stride*ray;
+        let end=at+this.stride;
+        let rx=d[at];let ry=d[at+1];let rz=d[at+2];
+        let best=4000.0;
+        for(let i=at+3;i<end;i=i+6){
+            if(d[i+3]<=y){continue;}
+            let entry=(d[i]-x)*rx;
+            let leave=(d[i+1]-x)*rx;
+            if(leave<=0.0 || entry>=best){continue;}
+            entry=MathLib.max(entry,(d[i+2]-y)*ry);
+            leave=MathLib.min(leave,(d[i+3]-y)*ry);
+            if(entry>=leave){continue;}
+            entry=MathLib.max(entry,(d[i+4]-z)*rz);
+            leave=MathLib.min(leave,(d[i+5]-z)*rz);
+            if(leave>MathLib.max(0,entry) && entry>= -4){best=MathLib.min(entry,best);}
+        }
+        return best;
+    }
+}
+export {Trace}

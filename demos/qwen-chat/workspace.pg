@@ -1,0 +1,60 @@
+import {IO} from "./io.pg";
+import {Raw} from "./raw.pg";
+import {Profile,ProfileIO} from "./profile.pg";
+
+// All mutable state belongs to a single session. Keep the key and value cache
+// in binary32 words. Recurrent state stays in the workers for the whole run.
+struct Work {
+    p:Profile, pos:int, limit:int, params:int[][],
+    x:decimal[], norm:decimal[], tmp:decimal[], packed:int[],
+    qkv:decimal[], gate:decimal[], out:decimal[],
+    key:decimal[], value:decimal[], cacheK:int[], cacheV:int[], scores:decimal[],
+    history:decimal[], alpha:decimal[], beta:decimal[],
+    ff1:decimal[], ff2:decimal[], logits:decimal[], valid:bool
+}
+component Workspace {
+    function small(p:Profile):int[][] {
+        let cache:int[][]=[];
+        let empty:int[]=[];
+        cache.push(empty);
+        cache.push(Raw.open(p.weights[1],p.width*4).data);
+        for(let l=0;l<p.layers;l=l+1){
+            let attn=ProfileIO.attention(l);
+            let widths=ProfileIO.widths(p,attn);
+            let heights=ProfileIO.heights(p,attn);
+            for(let s=0;s<14;s=s+1){
+                if(heights[s]>=0 && !ProfileIO.q8(s,attn)){
+                    let n=ProfileIO.bytes(widths[s],heights[s],false);
+                    cache.push(Raw.open(p.weights[2+14*l+s],n).data);
+                }else{cache.push(empty);}
+            }
+        }
+        return cache;
+    }
+    function make(p:Profile,context:int):Work {
+        IO.check(context>=1 && context<=1024,"Context must be within 1..1024");
+        let a=p.layers/4;
+        let channels=128*(p.keys*2+p.groups);
+        let kv=a*context*p.kv;
+        let w:Work={
+            p:p,pos:0,limit:context,params:this.small(p),
+            x:arrayFill(p.width,0.0),norm:arrayFill(p.width,0.0),tmp:arrayFill(p.width,0.0),
+            packed:arrayFill(p.width/32*34/4,0),
+            qkv:arrayFill(channels+p.groups*2+1,0.0),gate:arrayFill(p.groups*128,0.0),out:arrayFill(p.groups*128,0.0),
+            key:arrayFill(p.kv,0.0),value:arrayFill(p.kv,0.0),
+            cacheK:arrayFill(kv,0),cacheV:arrayFill(kv,0),scores:arrayFill(context,0.0),
+            history:arrayFill((p.layers-a)*channels*3,0.0),
+            alpha:arrayFill(p.groups,0.0),beta:arrayFill(p.groups,0.0),
+            ff1:arrayFill(p.ffn,0.0),ff2:arrayFill(p.ffn,0.0),
+            logits:arrayFill(248320,0.0),valid:false
+        };
+        return w;
+    }
+    function reset(w:Work):void {
+        w.pos=0;w.valid=false;
+        for(let i=0;i<w.history.length;i=i+1){w.history[i]=0.0;}
+        // Each worker clears its own state on the first visit at position zero.
+        // The next key/value pair overwrites its slot before attention can read it.
+    }
+}
+export {Work,Workspace}

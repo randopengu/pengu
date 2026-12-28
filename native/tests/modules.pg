@@ -1,0 +1,147 @@
+import {Arena} from "../sys/memory.pg";
+import {Check} from "./check.pg";
+import {Source} from "./source.pg";
+import {Model,Program} from "../image/model.pg";
+import {Runtime,Session} from "../vm/runtime.pg";
+import {Reload} from "../vm/reload.pg";
+
+component ModuleTests {
+    function forward(names:string,file:string):string {
+        return "import {"+names+"} from \"./"+file+"\";export {"+names+"};";
+    }
+    function chain(main:string,names:string,leaf:string,extra:bool):Program {
+        let paths=["main.pg","outer.pg","middle.pg","leaf.pg"];
+        let files=[main,this.forward(names,"middle.pg"),this.forward(names,"leaf.pg"),leaf];
+        let links:int[][]=[[1],[2],[3],[]];if(extra){links[0].push(3);}
+        return Source.image(Source.bundle(files,paths,links));
+    }
+    function absent(p:Program,name:string,reason:string="unknown public function"):void {
+        try{Model.resolve(p,name);}
+        catch(e){Check.ok(StringUtils.contains(e,reason),"unexpected lookup error "+e);return;}
+        throw "exposed invalid entry "+name;
+    }
+    function entries():void {
+        let p=this.chain("import {answer} from \"./outer.pg\";\n import {ordinary} from \"./leaf.pg\";export {answer};\n"+
+            " function local():int{return ordinary();}\n component Local{function suffix():int{"+
+            "return answer(1);}}","answer","export function answer(x:int=40):int{return x+2;}export function ordinary():int{return 7;}"+
+            "function hidden():int{return 99;}",true);
+        Check.number(p.entries.length,3,"barrel public entry count");
+        // PGW4 preserves main declarations in source order, then aliases.
+        Check.text(p.entries[0]+","+p.entries[1]+","+p.entries[2],"local,Local.suffix,answer","public order");
+        let id=Model.resolve(p,"answer");
+        Check.text(p.methods[id].name,"leaf.pg::answer","canonical answer owner");
+        for(name of ["ordinary","hidden","leaf.pg::answer"]){this.absent(p,name);}
+        for(tier in 0..2){
+            let s=Runtime.open(p,2,tier,0,2);
+            try{
+                Check.text(Check.value(s,"answer","42").tier,tier==0?"vm":"llvm","answer tier");
+                Check.value(s,"answer","7","[5]");Check.number(s.hits[id],2,"answer call count");
+                Check.value(s,"local","7");Check.value(s,"suffix","3");
+            }finally{Runtime.close(s);}
+        }
+    }
+    function barrel(leaf:string):Program {
+        let links:int[][]=[[1],[2],[]];
+        let files=["import {answer} from \"./middle.pg\";export {answer};",this.forward("answer","leaf.pg"),leaf];
+        return Source.image(Source.bundle(files,["main.pg","middle.pg","leaf.pg"],links));
+    }
+    function reload():void {
+        let s=Runtime.open(this.barrel("export function answer(x:int=40):int{return x+2;}"),2,1,0,2);
+        try{
+            Check.value(s,"answer","42");
+            let next=Reload.replace(s,this.barrel("export function answer(x:int=41):int{return x+2;}"));
+            try{
+                Check.number(next.counters.reused,1,"unchanged body");
+                Check.number(next.counters.invalidated,0,"default-only change");
+                Check.value(next,"answer","43");this.redirect(next);
+            }finally{Runtime.close(next);}
+        }finally{Runtime.close(s);}
+    }
+    function redirect(previous:Session):void {
+        let main="import {answer} from \"./other.pg\";export {answer};";
+        let lib="export function answer(x:int=5):int{return x*2;}";
+        let changed=Source.pair(main,lib,"other.pg");
+        let s=Reload.replace(previous,changed);
+        try{
+            Check.text(changed.methods[Model.resolve(changed,"answer")].name,"other.pg::answer","changed owner");
+            Check.value(s,"answer","10");
+            let links:int[][]=[[1],[]];
+            Source.rejected(Source.bundle([main,"function answer(x:int=5):int{return x*9;}"],["main.pg","other.pg"],links),"private");
+            Check.value(s,"answer","10");
+            let local=Source.pair("import {answer} from \"./other.pg\";function local():int{return answer();}",lib,"other.pg");
+            let next=Reload.replace(s,local);
+            try{
+                Check.number(local.entries.length,1,"hidden re-export");
+                this.absent(local,"answer");Check.value(next,"local","10");
+            }finally{Runtime.close(next);}
+        }finally{Runtime.close(s);}
+    }
+    function privacy():void {
+        let main="import {Tool} from \"./facade.pg\";export {Tool};component Local{function run():int{return 7;}}";let lib="export component Tool{\n private function hidden():int{return 2;}\n"+
+            " protected function secret():int{return 3;}\n function run(x:int=40):int{return x+this.hidden();}"+
+            "}\n export component Unrelated{function leak():int{return 99;}}";
+        let links:int[][]=[[1],[2],[]];let paths=["main.pg","facade.pg","leaf.pg"];
+        let files=[main,this.forward("Tool","leaf.pg"),lib];
+        let p=Source.image(Source.bundle(files,paths,links));
+        Check.number(p.entries.length,2,"component entries");
+        Check.text(p.entries[0]+","+p.entries[1],"Local.run,Tool.run","component order");
+        Check.tiers(p,"Tool.run","42");Check.tiers(p,"Local.run","7");
+        this.absent(p,"run","ambiguous public function");
+        for(name of ["Tool.hidden","Tool.secret","hidden","Unrelated.leak"]){this.absent(p,name);}
+        files[0]="import {Tool} from \"./facade.pg\";export {Tool};function attack():int{return Tool.hidden();}";
+        Source.rejected(Source.bundle(files,paths,links),"hidden component call");
+    }
+    function initialization():void {
+        let links:int[][]=[[1,2],[2],[]];let paths=["main.pg","barrel.pg","leaf.pg"];
+        let files=["import {Ledger} from \"./barrel.pg\";import {side} from \"./leaf.pg\";\n component Probe{state{"+
+            "snapshot:int=0;}constructor(){this.snapshot=Ledger.read();}\n function run():int{"+
+            "return this.snapshot*1000+Ledger.read()+side();}}","import {Ledger} from \"./leaf.pg\";export {Ledger};\n component Hook{state{own:int=0;}"+
+            "constructor(){this.own=this.own+1;Ledger.add(10);}\n function init():void{this.own=this.own+1;"+
+            "Ledger.add(100);log(this.own);}}","export component Ledger{state{n:int=0;}constructor(){this.n=1;}\n function add(x:int):void{"+
+            "this.n=this.n+x;}function read():int{return this.n;}}\n export function side():int{return 0;}"];
+        let p=Source.image(Source.bundle(files,paths,links));
+        Check.number(p.entries.length,1,"only main module exported");this.absent(p,"Ledger.read");
+        for(tier in 0..2){
+            let s=Runtime.open(p,2,tier,0,2);
+            try{
+                Check.number(s.startup.length,1,"single initialization");
+                Check.text(s.startup[0],"2","initialization order");Check.value(s,"run","11111");
+            }finally{Runtime.close(s);}
+        }
+    }
+    function nominal():void {
+        let p=this.chain("import {Box,Price,Base,Total,identity} from \"./outer.pg\";\n"+
+            " component Derived extends Base implements Total{}\n function run():int{let p:Price={"+
+            "n:identity<int>(40)};\n let box=Box<Price>(p);let derived=Derived(box.get());"+
+            "return derived.total();}","Box,Price,Base,Total,identity","export struct Price{n:int}\n export interface Total{function total():int;}\n"+
+            " export abstract component Base implements Total{@instance state{v:Price={n:1};}\n"+
+            " constructor(value:Price){this.v=value;}function total():int{return this.v.n+2;}}\n"+
+            " export component Box<T>{@instance state{v:T[]=[];}constructor(value:T){this.v=[value];}\n"+
+            " function get():T{return this.v[0];}}\n export function identity<T>(value:T):T{return value;}",false);
+        Check.number(p.entries.length,1,"generic barrel visibility");
+        Check.tiers(p,"run","42");
+    }
+    function rejections():void {
+        Source.reject("export {missing};");Source.reject("export function f():int{return 2;}export {f};");
+        let paths=["main.pg","facade.pg","leaf.pg"];
+        let cases=[["import {f} from \"./facade.pg\";export {f};","import {f} from \"./leaf.pg\";export {f};","function f():int{return 1;}"],
+            ["import {f} from \"./facade.pg\";export {f};","import {f} from \"./leaf.pg\";","export function f():int{return 1;}"],
+            ["import {f} from \"./facade.pg\";import {f} from \"./leaf.pg\";export {f};","import {f} from \"./leaf.pg\";export {f};","export function f():int{return 1;}"],
+            ["import {f} from \"./facade.pg\";function f():int{return 2;}","import {f} from \"./leaf.pg\";export {f};","export function f():int{return 1;}"],
+            ["import {f} from \"./facade.pg\";export {f};export {f};","import {f} from \"./leaf.pg\";export {f};","export function f():int{return 1;}"]];
+        for(i in 0..cases.length){
+            let links:int[][]=[[1],[2],[]];if(i==2){links[0].push(2);}
+            Source.rejected(Source.bundle(cases[i],paths,links),"invalid re-export "+i);
+        }
+    }
+    function run():void {
+        let mark=Arena.mark();
+        this.entries();Arena.release(mark);
+        this.reload();Arena.release(mark);
+        this.privacy();Arena.release(mark);
+        this.initialization();Arena.release(mark);
+        this.nominal();Arena.release(mark);
+        this.rejections();Arena.release(mark);
+    }
+}
+export {ModuleTests}

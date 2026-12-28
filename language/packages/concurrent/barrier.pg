@@ -1,0 +1,25 @@
+// Cyclic callback barrier. Detach the completed generation before invoking
+// user code, so a callback may join the next generation immediately.
+component Barrier {
+    @instance state { parties:int=1; waiting:(()=>void)[]=[]; }
+    constructor(parties:int){
+        if(parties<1){throw "Barrier needs at least one party";}
+        this.parties=parties;
+    }
+    function await(callback:()=>void):void {
+        this.waiting.push(callback);
+        if(this.waiting.length<this.parties){return;}
+        let group=this.waiting;
+        this.waiting=[];
+        let i=0;
+        while(i<group.length){
+            let next=group[i];
+            next();
+            i=i+1;
+        }
+    }
+    function reset():void {this.waiting=[];}
+    function getParties():int {return this.parties;}
+    function getWaiting():int {return this.waiting.length;}
+}
+export {Barrier}

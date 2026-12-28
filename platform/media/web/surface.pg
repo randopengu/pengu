@@ -1,0 +1,20 @@
+// Browser APIs and the device-neutral Session interface.
+component Surface {
+    wasm function active():bool;
+    wasm function mode():int;
+    wasm function input(kind:int,a:int,b:int):void;
+    wasm function advance(coarse:int):void;
+    wasm function paint():void;
+    wasm function present(width:int,height:int):void;
+    wasm function width():int;
+    wasm function height():int;
+    wasm function density():decimal;
+    wasm function stick(x:decimal,y:decimal):void;
+    wasm function focus(lock:bool):void;
+    wasm function unlock():void;
+    wasm function display(active:bool,pad:bool):void;
+    wasm function capture(id:int):void;
+    wasm function round(value:decimal):int;
+    wasm function ceil(value:decimal):int;
+}
+export {Surface}

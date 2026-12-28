@@ -1,0 +1,27 @@
+import {Arguments} from "../native/arguments.pg";
+import {Assert,TestRunner} from "packages/test";
+
+component ChatOptionsTests {
+    function modes():void {
+        let o=Arguments.parse(["model","--workers=5","-n3","--json","--","--literal","question"],16,true);
+        Assert.equal(o.file,"model");Assert.equal(o.workers,5);Assert.equal(o.limit,3);
+        Assert.isTrue(o.json);Assert.isFalse(o.interactive);Assert.equal(o.query.join(" "),"--literal question");
+        let live=Arguments.parse(["file","--console"],256,true);
+        Assert.isTrue(live.interactive);Assert.equal(live.mode,2);Assert.equal(live.workers,16);
+        Assert.isFalse(Arguments.parse(["file"],8,false).interactive);
+    }
+    function invalid():void {
+        Assert.throws(()=>{Arguments.parse(["m","--raw","--console"],8,false);},"conflicting");
+        Assert.throws(()=>{Arguments.parse(["m","--ids","[]"],8,false);},"--dump-logits");
+        Assert.throws(()=>{Arguments.parse(["m","--workers","65"],8,false);},"1..64");
+        Assert.throws(()=>{Arguments.parse(["m","-n"],8,false);},"missing value");
+        Assert.throws(()=>{Arguments.parse(["m","--context=999999999999"],8,false);},"1..1024");
+    }
+    function main():void {
+        let suite=TestRunner.suite("Shared Qwen Chat options");
+        TestRunner.test(suite,"interactive, pipe and single prompt",()=>{this.modes();});
+        TestRunner.test(suite,"invalid and conflicting flags",()=>{this.invalid();});
+        TestRunner.finish(suite);
+    }
+}
+export {ChatOptionsTests}

@@ -1,0 +1,160 @@
+import {Memory,Arena,Allocator} from "../sys/memory.pg";
+import {Utf} from "../sys/utf8.pg";
+import {Sink} from "../llvm/ir.pg";
+
+component LLVM {
+    host function LLVMContextCreate():long;
+    host function LLVMContextDispose(ctx:long):void;
+    host function LLVMCreateMemoryBufferWithMemoryRangeCopy(data:long,size:long,name:long):long;
+    host function LLVMParseIRInContext(ctx:long,buffer:long,module:long,message:long):int;
+    host function LLVMVerifyModule(module:long,action:int,message:long):int;
+    host function LLVMDisposeModule(module:long):void;
+    host function LLVMDisposeMessage(message:long):void;
+    host function LLVMLinkInMCJIT():void;
+    host function LLVMAddSymbol(name:long,value:long):void;
+    host function LLVMInitializeX86TargetInfo():void;
+    host function LLVMInitializeX86Target():void;
+    host function LLVMInitializeX86TargetMC():void;
+    host function LLVMInitializeX86AsmPrinter():void;
+    host function LLVMInitializeX86AsmParser():void;
+    host function LLVMInitializeAArch64TargetInfo():void;
+    host function LLVMInitializeAArch64Target():void;
+    host function LLVMInitializeAArch64TargetMC():void;
+    host function LLVMInitializeAArch64AsmPrinter():void;
+    host function LLVMInitializeAArch64AsmParser():void;
+    host function LLVMGetDefaultTargetTriple():long;
+    host function LLVMGetHostCPUName():long;
+    host function LLVMGetHostCPUFeatures():long;
+    host function LLVMGetTargetFromTriple(triple:long,target:long,err:long):int;
+    host function LLVMCreateTargetMachine(target:long,triple:long,cpu:long,features:long,
+                                         level:int,reloc:int,model:int):long;
+    host function LLVMDisposeTargetMachine(machine:long):void;
+    host function LLVMCreateTargetDataLayout(machine:long):long;
+    host function LLVMCopyStringRepOfTargetData(data:long):long;
+    host function LLVMDisposeTargetData(data:long):void;
+    host function LLVMSetTarget(module:long,triple:long):void;
+    host function LLVMSetDataLayout(module:long,layout:long):void;
+    host function LLVMCreatePassBuilderOptions():long;
+    host function LLVMDisposePassBuilderOptions(options:long):void;
+    host function LLVMRunPasses(module:long,passes:long,machine:long,options:long):long;
+    host function LLVMGetErrorMessage(error:long):long;
+    host function LLVMDisposeErrorMessage(message:long):void;
+    host function LLVMCreateJITCompilerForModule(engine:long,module:long,level:int,error:long):int;
+    host function LLVMGetFunctionAddress(engine:long,name:long):long;
+    host function LLVMDisposeExecutionEngine(engine:long):void;
+}
+struct Engine { ctx:long, module:long, handle:long, code:long, functions:int, bytes:int }
+component EngineAPI {
+    function empty():Engine {
+        let e:Engine={ctx:0,module:0,handle:0,code:0,functions:0,bytes:0};return e;
+    }
+    // Transfer ownership to storage in another allocator region. Native code
+    // contains indices into a verified program, never pointers into that region.
+    function transfer(dst:Engine,src:Engine):void {
+        dst.ctx=src.ctx;dst.module=src.module;dst.handle=src.handle;
+        dst.code=src.code;dst.functions=src.functions;dst.bytes=src.bytes;
+        src.ctx=0;src.module=0;src.handle=0;src.code=0;src.functions=0;src.bytes=0;
+    }
+    function close(e:Engine):void {
+        if(e.handle!=0){LLVM.LLVMDisposeExecutionEngine(e.handle);e.handle=0;e.code=0;}
+        if(e.module!=0){LLVM.LLVMDisposeModule(e.module);e.module=0;}
+        if(e.ctx!=0){LLVM.LLVMContextDispose(e.ctx);e.ctx=0;}
+    }
+    function arm():void {
+        LLVM.LLVMInitializeAArch64TargetInfo();LLVM.LLVMInitializeAArch64Target();
+        LLVM.LLVMInitializeAArch64TargetMC();LLVM.LLVMInitializeAArch64AsmPrinter();
+        LLVM.LLVMInitializeAArch64AsmParser();
+    }
+    function x86():void {
+        LLVM.LLVMInitializeX86TargetInfo();LLVM.LLVMInitializeX86Target();
+        LLVM.LLVMInitializeX86TargetMC();LLVM.LLVMInitializeX86AsmPrinter();
+        LLVM.LLVMInitializeX86AsmParser();
+    }
+    function target():void {
+        LLVM.LLVMLinkInMCJIT();
+        let triple=LLVM.LLVMGetDefaultTargetTriple();
+        let s=Utf.stringOf(triple);this.drop(triple);
+        if(StringUtils.startsWith(s,"aarch64") || StringUtils.startsWith(s,"arm64")){this.arm();return;}
+        if(StringUtils.startsWith(s,"x86_64")){this.x86();return;}
+        throw "LLVM JIT requires x86-64 or Apple Silicon";
+    }
+    function slot():long {
+        let p=Arena.alloc(8);Memory.put64(p,0);return p;
+    }
+    function drop(p:long):void {if(p!=0){LLVM.LLVMDisposeMessage(p);}}
+    function check(status:int,error:long,action:string):void {
+        let p=Memory.get64(error);
+        if(status!=0){
+            let text=Utf.stringOf(p);this.drop(p);
+            throw action+": "+text;
+        }
+        this.drop(p);
+    }
+    function symbol(name:string,fn:long):void {LLVM.LLVMAddSymbol(Utf.cstr(name),fn);}
+    function verify(module:long):void {
+        let err=this.slot();
+        this.check(LLVM.LLVMVerifyModule(module,2,err),err,"LLVM verification failed");
+    }
+    function layout(module:long,machine:long):void {
+        let data=LLVM.LLVMCreateTargetDataLayout(machine);
+        if(data==0){throw "LLVM data layout failed";}
+        let text=LLVM.LLVMCopyStringRepOfTargetData(data);
+        LLVM.LLVMDisposeTargetData(data);
+        if(text==0){throw "LLVM layout string failed";}
+        LLVM.LLVMSetDataLayout(module,text);this.drop(text);
+    }
+    function optimize(module:long,machine:long):void {
+        this.layout(module,machine);
+        let opts=LLVM.LLVMCreatePassBuilderOptions();
+        if(opts==0){throw "LLVM pass options failed";}
+        let err=LLVM.LLVMRunPasses(module,Utf.cstr("default<O3>"),machine,opts);
+        LLVM.LLVMDisposePassBuilderOptions(opts);
+        if(err!=0){
+            let p=LLVM.LLVMGetErrorMessage(err);
+            let message=Utf.stringOf(p);
+            if(p!=0){LLVM.LLVMDisposeErrorMessage(p);}
+            throw "LLVM optimization failed: "+message;
+        }
+        this.verify(module);
+    }
+    function configure(module:long):void {
+        let triple=LLVM.LLVMGetDefaultTargetTriple();
+        let target=this.slot();let err=this.slot();
+        let status=LLVM.LLVMGetTargetFromTriple(triple,target,err);
+        LLVM.LLVMSetTarget(module,triple);
+        if(status!=0){this.drop(triple);this.check(status,err,"LLVM target");return;}
+        let cpu=LLVM.LLVMGetHostCPUName();let flags=LLVM.LLVMGetHostCPUFeatures();
+        let machine=LLVM.LLVMCreateTargetMachine(Memory.get64(target),triple,cpu,flags,3,0,0);
+        this.drop(triple);this.drop(cpu);this.drop(flags);
+        if(machine==0){throw "LLVM target machine failed";}
+        try{this.optimize(module,machine);}
+        finally{LLVM.LLVMDisposeTargetMachine(machine);}
+    }
+    function parse(e:Engine,o:Sink):void {
+        e.ctx=LLVM.LLVMContextCreate();
+        if(e.ctx==0){throw "LLVM context failed";}
+        let data=Arena.alloc(o.n+1);
+        for(i in 0..o.n){Memory.put8(data+i,o.units[i]);}
+        Memory.put8(data+o.n,0);
+        let buf=LLVM.LLVMCreateMemoryBufferWithMemoryRangeCopy(data,o.n,Utf.cstr("pengu"));
+        if(buf==0){throw "LLVM memory buffer failed";}
+        let module=this.slot();let err=this.slot();
+        // Parsing consumes the memory buffer, including on failure.
+        let status=LLVM.LLVMParseIRInContext(e.ctx,buf,module,err);
+        e.module=Memory.get64(module);e.bytes=o.n;
+        this.check(status,err,"LLVM IR parse");
+        this.verify(e.module);
+    }
+    function finish(e:Engine):void {
+        this.configure(e.module);
+        let engine=this.slot();let err=this.slot();
+        // MCJIT takes ownership of the module on entry.
+        let module=e.module;e.module=0;
+        let status=LLVM.LLVMCreateJITCompilerForModule(engine,module,3,err);
+        e.handle=Memory.get64(engine);
+        this.check(status,err,"LLVM MCJIT creation");
+        e.code=LLVM.LLVMGetFunctionAddress(e.handle,Utf.cstr("pengu_entry"));
+        if(e.code==0){throw "LLVM JIT function missing";}
+    }
+}
+export {Engine,EngineAPI}

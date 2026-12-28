@@ -1,0 +1,62 @@
+// Coordinator-local FIFO rendezvous (capacity 0) or bounded mailbox.
+// Backpressure delays the acknowledgement, never the coordinator thread.
+component Channel<T> {
+    @instance state {
+        capacity:int=0;
+        closed:bool=false;
+        values:T[]=[];
+        pending:(()=>void)[]=[];
+        receivers:((T?)=>void)[]=[];
+    }
+    constructor(capacity:int=0){
+        if(capacity<0){throw "Negative channel capacity";}
+        this.capacity=capacity;
+    }
+    function init():void {}
+    function send(value:T,accepted:()=>void):void {
+        if(this.closed){throw "Channel is closed";}
+        if(this.receivers.length>0){
+            let receiver=this.receivers.remove(0);
+            receiver(value);
+            accepted();
+            return;
+        }
+        this.values.push(value);
+        if(this.values.length>this.capacity){this.pending.push(accepted);}
+        else{accepted();}
+    }
+    function receiveOrClosed(callback:(T?)=>void):void {
+        if(this.values.length==0){
+            if(this.closed){callback(null);}
+            else{this.receivers.push(callback);}
+            return;
+        }
+        let item=this.values.remove(0);
+        if(this.pending.length==0){callback(item);return;}
+        let accepted=this.pending.remove(0);
+        callback(item);
+        accepted();
+    }
+    function receive(callback:(T)=>void):void {
+        if(this.closed && this.values.length==0){throw "Channel is closed and empty";}
+        this.receiveOrClosed((item)=>{if(item!=null){callback(item);}});
+    }
+    // Previously submitted sends can still be drained after close.
+    function close():void {
+        if(this.closed){return;}
+        this.closed=true;
+        let waiting=this.receivers;
+        this.receivers=[];
+        let i=0;
+        while(i<waiting.length){
+            let next=waiting[i];
+            next(null);
+            i=i+1;
+        }
+    }
+    function isClosed():bool {return this.closed;}
+    function getQueueSize():int {return this.values.length-this.pending.length;}
+    function getSendQueueSize():int {return this.pending.length;}
+    function getReceiveQueueSize():int {return this.receivers.length;}
+}
+export {Channel}

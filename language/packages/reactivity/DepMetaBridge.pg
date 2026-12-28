@@ -1,0 +1,54 @@
+import { StringUtils } from 'packages/stdlib/strings.pg';
+
+component DepMetaBridge {
+    function containsName(names: string[], name: string): bool {
+        let i = 0;
+        while (i < names.length) {
+            if (names[i] == name) {
+                return true;
+            }
+            i = i + 1;
+        }
+        return false;
+    }
+
+    function registerRelationDeps(
+        compName: string,
+        statesPipe: string,
+        relationName: string,
+        depsPipe: string
+    ): string {
+        if (depsPipe == "") {
+            return "";
+        }
+        const parts = StringUtils.split(depsPipe, "|");
+        let out = "";
+        let i = 0;
+        while (i < parts.length) {
+            const name = StringUtils.trim(parts[i]);
+            if (name != "" && !this.containsNamePipe(out, name)) {
+                if (out != "") {
+                    out = out + "|";
+                }
+                out = out + name;
+            }
+            i = i + 1;
+        }
+        return out;
+    }
+
+    function containsNamePipe(pipe: string, token: string): bool {
+        if (pipe == "" || token == "") {
+            return false;
+        }
+        const parts = StringUtils.split(pipe, "|");
+        let i = 0;
+        while (i < parts.length) {
+            if (StringUtils.trim(parts[i]) == token) {
+                return true;
+            }
+            i = i + 1;
+        }
+        return false;
+    }
+}

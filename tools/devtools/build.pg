@@ -1,0 +1,26 @@
+import {Document} from "packages/pgx";
+import {Build} from "packages/build";
+import {Fs, System, Process} from "packages/node";
+
+component DevToolsBuild {
+    function main():void {
+        System.require(Process.args().length==0,"Usage: pengu make");
+        let dir=Build.stage("dist");
+        Build.pengu(["test","panel.test.pg"]);
+        // Keep styles external for the extension content security policy.
+        for(name of ["devtools","panel"]){
+            let file=name+".pgx";
+            let page=Document.page(file,Fs.utf8(file));
+            Fs.write(dir+"/"+name+".html",page.html);
+            if(name=="panel"){Fs.write(dir+"/panel.css",page.css);}
+        }
+        Build.pengu(["wasm","panel.pg",dir+"/panel.wasm"]);
+        Fs.copy(System.sdk()+"/platform/abi.mjs",dir+"/abi.mjs");
+        for(file of ["manifest.json","devtools.js","panel.mjs"]){
+            Fs.copy(file,dir+"/"+file);
+        }
+        for(file of Fs.list(dir)){Build.publish(dir+"/"+file,"dist/"+file);}
+        System.print("Load tools/devtools/dist as an unpacked extension.\n");
+    }
+}
+export {DevToolsBuild}

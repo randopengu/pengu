@@ -1,0 +1,190 @@
+import {IO} from "../sys/io.pg";
+import {Line} from "../sys/lines.pg";
+import {Arena} from "../sys/memory.pg";
+import {Parse} from "../sys/parse.pg";
+import {Run} from "../vm/state.pg";
+import {Text} from "../vm/text.pg";
+import {Ty} from "../image/model.pg";
+import {Trace,Session,Frame} from "./state.pg";
+import {Hints} from "./hints.pg";
+import {Values} from "./values.pg";
+import {DebugReport} from "./report.pg";
+
+component Console {
+    function place(r:Run,s:Session,f:Frame):string {
+        return s.files[f.id]+":"+f.line+"  "+r.p.methods[f.id].alias+"  (pc "+f.pc+", frame "+f.serial+")";
+    }
+    function source(s:Session,f:Frame):void {
+        let text=this.trim(DebugReport.source(s,f));
+        if(text==""){return;}
+        let chars:int[]=[];
+        for(c of text){
+            if(chars.length==240){break;}
+            chars.push(c<32 || (c>=127 && c<160)?32:c);
+        }
+        IO.err("  > "+StringUtils.fromUnits(chars)+(text.length>240?"...":""));
+    }
+    function stack(r:Run,s:Session):void {
+        for(let i=s.depth;i>=0;i--){IO.err("  #"+(s.depth-i)+" "+this.place(r,s,s.stack[i]));}
+    }
+    function local(r:Run,f:Frame,i:int):void {
+        let m=r.p.methods[f.id];
+        let label=m.bindings[i]+": "+Ty.name(m.locals[i]);
+        IO.err("  "+label+" = "+(f.initialized[i]?Values.local(r,f,i):"<uninitialized>")+"  [$"+i+"]");
+    }
+    function locals(r:Run,f:Frame):void {
+        let m=r.p.methods[f.id];
+        for(i in 0..m.locals.length){
+            if(f.initialized[i] && m.bindings[i]!=""){this.local(r,f,i);}
+        }
+    }
+    function find(r:Run,f:Frame,name:string):int {
+        let m=r.p.methods[f.id];let slot= -1;
+        for(i in 0..m.locals.length){
+            if(m.bindings[i]==""){continue;}
+            if(name=="$"+i){return i;}
+            if(m.bindings[i]!=name){continue;}
+            if(slot>=0){throw "ambiguous local, use $slot";}
+            slot=i;
+        }
+        if(slot<0){throw "unknown local: "+name;}
+        return slot;
+    }
+    function history(r:Run,s:Session,reads:bool):void {
+        let start=s.writes>32?s.writes-32:0;
+        for(i in start..s.writes){
+            let c=s.history[i%32];
+            if(reads && !Trace.read(s,c,i+1)){continue;}
+            let m=r.p.methods[c.id];let t=m.locals[c.slot];
+            let value=Values.saved(t,c.after);
+            if(c.known){value=Values.saved(t,c.before)+" -> "+value;}
+            IO.err("  "+s.files[c.id]+":"+c.line+"  "+m.bindings[c.slot]+" = "+value+"  (frame "+c.serial+")");
+        }
+    }
+    function explain(r:Run,s:Session,f:Frame):void {
+        let q=r.p.methods[f.id].code[f.pc];
+        if(r.status==5 && Trace.bounds(q)){
+            let limit=s.limit==0?"empty array":"valid range 0.."+(s.limit-1)+" inclusive";
+            if(q.tag==6 && q.y==3){limit="valid insertion range 0.."+s.limit+" inclusive";}
+            IO.err("  index "+bridgeNarrow(s.right)+", length "+s.limit+", "+limit);
+        }
+        if(r.status>=2 && r.status<=4 && DebugReport.arithmetic(q)){
+            IO.err("  operands: "+DebugReport.operand(q,s.left)+" "+DebugReport.operator(q)+" "+DebugReport.operand(q,s.right));
+        }
+        if(r.status==1){this.hot(r,s);}
+    }
+    function hot(r:Run,s:Session):void {
+        if(s.visits==0){return;}
+        let id=s.hotId;let pc=s.hotPc;
+        IO.err("  most visited statement: "+s.files[id]+":"+r.points[id][pc]+" ("+s.counts[id][pc]+" visits)");
+    }
+    function report(r:Run,interactive:bool,rank:string):void {
+        let s=Trace.get(r);let f=s.stack[s.depth];
+        if(r.status==0){IO.err("Completed after "+s.steps+" VM instructions.");return;}
+        IO.err(Text.failure(r)+" at "+this.place(r,s,f));
+        this.source(s,f);
+        this.explain(r,s,f);
+        IO.err("Stack:");this.stack(r,s);
+        IO.err("Locals:");this.locals(r,f);
+        IO.err("Recent writes read by active statements:");this.history(r,s,true);
+        if(rank!=""){Hints.describe(r,rank);}
+        if(interactive){this.prompt(r,s,true);}
+    }
+    function breakpoint(r:Run,s:Session,f:Frame,arg:string,set:bool):void {
+        let file=s.files[f.id];let at=0;
+        for(i in 0..arg.length){if(arg[i]==58){at=i+1;}}
+        if(at>0){file=StringUtils.substring(arg,0,at-1);}
+        let line=Parse.i32(StringUtils.substring(arg,at,arg.length));
+        if(line<1){throw "expected a positive line number";}
+        this.mark(r,s,file,line,set);
+    }
+    function mark(r:Run,s:Session,file:string,line:int,set:bool):void {
+        let n=0;
+        for(id in 0..s.files.length){
+            if(s.files[id]!=file){continue;}
+            let points=r.points[id];
+            for(pc in 0..points.length){
+                if(points[pc]==line){s.breaks[id][pc]=set;n++;}
+            }
+        }
+        if(n==0){throw "no executable statement at "+file+":"+line;}
+        IO.err((set?"Breakpoint at ":"Cleared ")+file+":"+line);
+    }
+    function inspect(r:Run,s:Session,f:Frame,cmd:string,arg:string):void {
+        if(cmd=="stack" || cmd=="bt"){this.stack(r,s);return;}
+        if(cmd=="locals"){this.locals(r,f);return;}
+        if(cmd=="history"){this.history(r,s,false);return;}
+        if(cmd=="print" || cmd=="p"){this.local(r,f,this.find(r,f,arg));return;}
+        if(cmd=="break" || cmd=="clear"){this.breakpoint(r,s,f,arg,cmd=="break");return;}
+        this.extra(r,s,f,cmd,arg);
+    }
+    function extra(r:Run,s:Session,f:Frame,cmd:string,arg:string):void {
+        if(cmd=="watch"){
+            s.watchSlot=this.find(r,f,arg);s.watchFrame=f.serial;
+            IO.err("Watching "+arg+" in frame "+f.serial);return;
+        }
+        if(cmd=="unwatch"){s.watchFrame=0;return;}
+        if(cmd=="help"){
+            IO.err("step | next | finish | continue | quit | break [FILE:]LINE | clear [FILE:]LINE");
+            IO.err("stack | frame N | locals | print NAME | watch NAME | unwatch | history");return;
+        }
+        throw "unknown command: "+cmd+" (try help)";
+    }
+    function resume(cmd:string):int {
+        if(cmd=="step" || cmd=="s"){return 1;}
+        if(cmd=="next" || cmd=="n"){return 2;}
+        if(cmd=="finish" || cmd=="f"){return 3;}
+        if(cmd=="continue" || cmd=="c"){return 0;}
+        return -1;
+    }
+    function trim(text:string):string {
+        let i=0;let n=text.length;
+        while(i<n && text[i]<=32){i++;}
+        while(n>i && text[n-1]<=32){n--;}
+        return StringUtils.substring(text,i,n);
+    }
+    function command(r:Run,s:Session,selected:int,done:bool):int {
+        let text=this.trim(s.input.line);let at=0;
+        while(at<text.length && text[at]>32){at++;}
+        let cmd=StringUtils.substring(text,0,at);
+        let arg=this.trim(StringUtils.substring(text,at,text.length));
+        if(cmd=="quit" || cmd=="q"){return -2;}
+        if(cmd==""){return selected;}
+        if(cmd=="frame"){
+            let n=Parse.i32(arg);
+            if(n<0 || n>s.depth){throw "no such frame";}
+            IO.err(this.place(r,s,s.stack[s.depth-n]));this.source(s,s.stack[s.depth-n]);
+            return s.depth-n;
+        }
+        let mode=this.resume(cmd);
+        if(mode>=0){return this.move(s,mode,done);}
+        this.inspect(r,s,s.stack[selected],cmd,arg);return selected;
+    }
+    function move(s:Session,mode:int,done:bool):int {
+        if(done){throw "execution has ended, use quit";}
+        s.mode=mode;s.target=s.depth;return -1;
+    }
+    function prompt(r:Run,s:Session,done:bool):void {
+        let selected=s.depth;
+        while(selected>=0){
+            IO.print(2,"(pengu) ");
+            let mark=Arena.mark();
+            if(!Line.next(s.input)){Arena.release(mark);s.mode= -1;return;}
+            try{selected=this.command(r,s,selected,done);}
+            catch(e){IO.err(e);}
+            Arena.release(mark);
+        }
+        if(selected== -2 && !done){throw "pengu debugger quit";}
+    }
+    function pause(r:Run,s:Session,f:Frame):void {
+        let reason="";
+        if(s.mode==1 || (s.mode==2 && s.depth<=s.target) || (s.mode==3 && s.depth<s.target)){reason="Stopped";}
+        if(s.breaks[f.id][f.pc]){reason="Breakpoint";}
+        if(s.changed){reason="Watchpoint";s.changed=false;this.local(r,f,s.watchSlot);}
+        if(reason==""){return;}
+        IO.err(reason+" at "+this.place(r,s,f));
+        this.source(s,f);
+        this.prompt(r,s,false);
+    }
+}
+export {Console}

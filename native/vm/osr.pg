@@ -1,0 +1,74 @@
+import {Run} from "./state.pg";
+import {Engine,EngineAPI} from "../jit/llvm.pg";
+import {JIT} from "../jit/compile.pg";
+import {IO} from "../sys/io.pg";
+
+// Heat is per session. Nonnegative values count backedges, negative values
+// select compiled continuations. A program can be shared by independent VMs.
+struct Loops {
+    engines:Engine[],ids:int[],heat:int[][],threshold:int,count:int,entries:int,ns:long,entered:bool,
+    compilations:int,reused:int,invalidated:int
+}
+component Pointer {
+    host function loops(x:long):Loops;
+    host function address(x:Loops):long;
+}
+component OSR {
+    function create(r:Run,threshold:int):Loops {
+        let l:Loops={engines:[],ids:arrayFill(64,-1),heat:[],threshold:threshold,count:0,entries:0,ns:0,
+            entered:false,compilations:0,reused:0,invalidated:0};
+        if(threshold!=0){
+            for(f of r.p.methods){l.heat.push(arrayFill(f.code.length,0));}
+            for(i in 0..64){l.engines.push(EngineAPI.empty());}
+            r.osr=Pointer.address(l);
+        }
+        return l;
+    }
+    function ready(r:Run,id:int,pc:int):bool {
+        if(r.osr==0 || !r.effects){return false;}
+        let l=Pointer.loops(r.osr);
+        let row=l.heat[id];
+        if(row[pc]<0){return true;}
+        if(l.count>=64){return false;}
+        row[pc]++;
+        if(row[pc]<l.threshold){return false;}
+        let at=l.count;
+        let start=IO.nanos();
+        JIT.compileInto(l.engines[at],r.p,id,2097152,pc);
+        l.ns+=IO.nanos()-start;
+        l.count++;l.ids[at]=id;l.compilations++;
+        row[pc]= -at-1;return true;
+    }
+    function resume(r:Run,id:int,base:int,pc:int):long {
+        let l=Pointer.loops(r.osr);
+        l.entries++;l.entered=true;
+        return JIT.run(l.engines[-l.heat[id][pc]-1],r,base);
+    }
+    function count(l:Loops,id:int):int {
+        let n=0;
+        for(i in 0..l.count){if(l.ids[i]==id){n++;}}
+        return n;
+    }
+    function migrate(next:Loops,old:Loops,keep:bool[]):void {
+        for(id in 0..next.heat.length){
+            if(!keep[id]){continue;}
+            for(pc in 0..next.heat[id].length){
+                let n=old.heat[id][pc];
+                if(n<0){
+                    let at=next.count++;
+                    EngineAPI.transfer(next.engines[at],old.engines[-n-1]);
+                    next.ids[at]=id;
+                    n= -at-1;
+                }
+                next.heat[id][pc]=n;
+            }
+        }
+        next.ns=old.ns;next.entries=old.entries;next.compilations=old.compilations;
+        next.reused=old.reused+next.count;
+        next.invalidated=old.invalidated+(old.count-next.count);
+    }
+    function close(l:Loops):void {
+        for(e of l.engines){EngineAPI.close(e);}
+    }
+}
+export {OSR,Loops}

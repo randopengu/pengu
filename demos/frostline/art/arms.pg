@@ -1,0 +1,140 @@
+import {Vec,v} from "packages/p3d/math/vector3.pg";
+import {Geometry} from "packages/p3d/build/mesh.pg";
+import {Geo} from "packages/p3d/build/geo.pg";
+import {Forms} from "packages/p3d/build/forms.pg";
+import {Materials} from "./material.pg";
+
+component Arms {
+    function hands():void {
+        let mat=Materials.table();
+        Forms.beam(v(-24,-12,-2),v(-8,-8,24),11,10,mat.CLOTH,3,11,0.73);
+        Forms.beam(v(-22,-11,6),v(-14,-9,16),11,11,mat.GUN,3,15,0.91);
+        Forms.beam(v(-15,-9,15),v(-12,-8,19),10,10,mat.PAINT,2,12,0.9);
+        Forms.beam(v(-12,-8,19),v(-10,-8,22),9,9,mat.RUBBER,2,10);
+        Forms.beam(v(-9,-8,21),v(-4,-7,30),8,8,mat.DARK,2,12);
+        Forms.beam(v(-6,-6,24),v(2,-6,31),7,6,mat.RUBBER,2,7);
+        for(let k=0;k<4;k=k+1){
+            let z=25+k*1.72;
+            Forms.beam(v(-5.9,-7.7,z),v(-5.6,-2.5,z+0.1),2.3,1.68,mat.CLOTH,0.57,5);
+            Forms.beam(v(-5.6,-2.5,z+0.1),v(-4.1,-1.4,z+0.1),2,1.5,mat.GUN,0.32,6);
+        }
+        Forms.beam(v(-6.45,-6.4,23),v(-6.85,-3.4,26),2.5,2.3,mat.RUBBER,0.72,5);
+        Forms.beam(v(8,-10,-3),v(3,-8,6),8,9,mat.CLOTH,2,6);
+    }
+    function sight(offset:decimal,ink:int):void {
+        let mat=Materials.table();
+        let zList1:decimal[]=[offset,offset+2];
+        for(let k1=0;k1<zList1.length;k1=k1+1){
+            let z=zList1[k1];
+            Forms.beam(v(0,5.6,z),v(0,5.6,z+1),6,1.9,mat.DARK,0.4,7);
+        }
+        for(let side= -1;side<=1;side=side+2){
+            let x=side*2.59;
+            Geo.rect(v(x,7.21,offset),v(1.12,4.1,3.65),mat.GUN,7);
+            Geo.rect(v(x,7.52,offset-1.85),v(0.42,0.72,0.16),ink);
+            Geo.rect(v(side*2.13,9.11,offset),v(1.32,1.23,3.65),mat.PLATE,6);
+            Forms.tube(v(side*3.1,6.52,offset),v(side*3.55,6.52,offset),0.64,mat.TRIM,8,4);
+        }
+        Geo.rect(v(0,9.52,offset),v(4.1,0.88,3.65),mat.DARK,7);
+        Geo.rect(v(0,7.65,offset+1.1),v(0.27,0.24,0.18),mat.HOT);
+    }
+    function rifle():void {
+        let mat=Materials.table();
+        Geometry.use(90);
+        this.hands();
+        Forms.beam(v(0,-1,-6),v(0,0,22),9.2,10,mat.DARK,1.6,14,1.09);
+        Forms.beam(v(0,0.2,12),v(0,0,38),10.9,9.8,mat.PAINT,2.24,26,0.84);
+        Forms.beam(v(0,0.15,34),v(0,0,46),9,9,mat.GUN,1.5,12,0.81);
+        Forms.beam(v(0,-2.3,17),v(0,-11,12),8,10,mat.DARK,1.5,11);
+        let zList1:int[]=[4,10,20,33,40];
+        for(let k1=0;k1<zList1.length;k1=k1+1){
+            let z=zList1[k1];
+            Forms.beam(v(0,0,z),v(0,0,z+1.7),z<=33?10.7:9,z<=33?10.6:8.8,z==10?mat.TRIM:mat.DARK,2.05,11);
+        }
+        for(let side= -1;side<=1;side=side+2){
+            let x=5.12*side;
+            Forms.beam(v(x,-0.3,10),v(x*0.87,-0.3,33),1.4,5.2,mat.GUN,0.45,6);
+            for(let k=0;k<7;k=k+1){
+                let z=15+k*2.1;
+                Geo.rect(v(x*1.055,k*0.04,z),v(1.2,2.7,0.82),mat.RUBBER,4);
+            }
+            let zList2:int[]=[11,19,32];
+            for(let k2=0;k2<zList2.length;k2=k2+1){
+                let z=zList2[k2];
+                Forms.tube(v(x,-0.47,z),v(x*1.2,-0.47,z),0.67,mat.TRIM,6,3);
+            }
+            Forms.beam(v(side*3.55,2.88,12),v(side*3.05,2.92,28),1.32,1.15,mat.WHITE,0.23,6);
+            Forms.tube(v(side*3.65,1.5,38),v(side*2.5,1.38,49),0.87,mat.COPPER,9,5);
+        }
+        this.receiver();
+    }
+    function receiver():void {
+        let mat=Materials.table();
+        Forms.beam(v(0,4.44,3),v(0,4.47,35),5.7,1.35,mat.GUN,0.49,8);
+        for(let k=0;k<17;k=k+1){
+            Geo.rect(v(0,5.24,4+k*1.8),v(5.4,0.58,1.04),mat.RUBBER,6);
+        }
+        Forms.beam(v(0,2.01,-1),v(0,3.16,8),7,3.7,mat.PLATE,0.86,8);
+        Geo.rect(v(0,5.3,6.5),v(4.2,0.54,4.1),mat.VOID);
+        for(let k=0;k<3;k=k+1){
+            Geo.rect(v(-1.28+k*1.27,5.61,6.5),v(0.76,0.17,2.7),mat.ICE);
+        }
+        this.sight(13,mat.ICE);
+        Forms.tube(v(0,0,43),v(0,0,56),2.68,mat.GUN,12,9);
+        let zList3:int[]=[44,48,52,56];
+        for(let k3=0;k3<zList3.length;k3=k3+1){
+            let z=zList3[k3];
+            Forms.tube(v(0,0,z),v(0,0,z+1.55),3.24,mat.DARK,10,8);
+        }
+        Forms.tube(v(0,0,56),v(0,0,63),3.28,mat.PLATE,10,12);
+        Forms.tube(v(0,0,59),v(0,0,60),3.34,mat.PAINT,10,9);
+        Geo.rect(v(0,4.96,43),v(1.14,4.81,1.3),mat.GUN,6);
+        Geo.rect(v(0,7.61,43),v(0.67,0.87,0.76),mat.ICE);
+    }
+    function launcher():void {
+        let mat=Materials.table();
+        Geometry.use(91);
+        this.hands();
+        Forms.tube(v(0,0,-5),v(0,0,52),7.12,mat.DARK,12,17);
+        let zList1:int[]=[3,22,36,48];
+        for(let k1=0;k1<zList1.length;k1=k1+1){
+            let z=zList1[k1];
+            Forms.tube(v(0,0,z),v(0,0,z+4.2),8.68,mat.WHITE,12,15);
+            Forms.tube(v(0,0,z+3.5),v(0,0,z+5.2),8.9,mat.GUN,12,8);
+        }
+        let zList2:int[]=[12,15,18,33,43];
+        for(let k2=0;k2<zList2.length;k2=k2+1){
+            let z=zList2[k2];
+            Forms.tube(v(0,0,z),v(0,0,z+1.67),7.52,mat.ICE,12);
+        }
+        for(let side= -1;side<=1;side=side+2){
+            Forms.beam(v(side*5.64,4,1),v(side*5.64,4,43),3.9,4.1,mat.PLATE,1,6);
+            Forms.tube(v(side*7.85,1,3),v(side*7.85,1,45),1.6,mat.COPPER,9,10);
+            Geo.rect(v(side*6.52,5.4,11),v(1.7,1.6,6.7),mat.FIRE);
+        }
+        Forms.beam(v(0,7.8,3),v(0,8,37),4.9,2.77,mat.GUN,0.78,9);
+        Geo.rect(v(0,9.3,14),v(2.05,0.42,12),mat.ICE);
+        Forms.beam(v(-9,1,6),v(-9,4,12),6.6,6,mat.PAINT,1.3,11);
+        Forms.tube(v(-9,4,8),v(-9,4,20),2.7,mat.RUBBER,10,8);
+        Forms.tube(v(-9,4,7.8),v(-9,4,8.4),2.2,mat.LAMP,12);
+        Forms.tube(v(0,0,52),v(0,0,58),7.8,mat.COPPER,12,11,1.16);
+        Forms.tube(v(0,0,57),v(0,0,59),9.06,mat.DARK,12,11);
+    }
+    function flash():void {
+        let mat=Materials.table();
+        for(let i=0;i<2;i=i+1){
+            Geometry.use(92+i);
+            let m=i==0?mat.FIRE:mat.ICE;
+            Forms.tube(v(0,0,0),v(0,0,37),6,m,12,80,0.04);
+            let xList1:int[]=[-11,11,0,-14];
+            let yList1:int[]=[7,-3,16,-5];
+            for(let k1=0;k1<xList1.length;k1=k1+1){
+                let x=xList1[k1];
+                let y=yList1[k1];
+                Forms.tube(v(0,0,0),v(x,y,19),4,m,6,80,0.01);
+            }
+            Forms.octa(v(0,0,8),7,mat.LAMP);
+        }
+    }
+}
+export {Arms}

@@ -1,0 +1,96 @@
+import {Context} from "../context.pg";
+import {W, Bytes} from "./bytes.pg";
+import {Numbers} from "./numbers.pg";
+
+component Arithmetic {
+    function compare(k:int):int {
+        if(k==15677){return 0;}
+        if(k==8509){return 1;}
+        if(k==60){return 2;}
+        if(k==62){return 3;}
+        if(k==15421){return 4;}
+        if(k==15933){return 5;}
+        return -1;
+    }
+    function intOp(w:W,k:int):int {
+        if(k==37){return 5;}
+        if(k==38){return 7;}
+        if(k==124){return 8;}
+        if(k==94){return 9;}
+        if(k==15420){return 10;}
+        if(k==15934){return 11;}
+        Context.mismatch(w.c,322,k,0);
+        return 0;
+    }
+    function offset(w:W,k:int,ty:int):int {
+        if(k==43){return 0;}
+        if(k==45){return 1;}
+        if(k==42){return 2;}
+        if(k==47){return 3;}
+        if(ty==6 || ty==8){Context.fail(w.c,163);}
+        return this.intOp(w,k);
+    }
+    function binary(w:W,k:int,ty:int):void {
+        let cmp=this.compare(k);
+        if(cmp<0){
+            let base=106;
+            if(ty==5){base=124;}
+            if(ty==6){base=160;}
+            if(ty==8){base=146;}
+            w.out.push(base+this.offset(w,k,ty));
+            return;
+        }
+        if(ty==6){w.out.push(97+cmp);return;}
+        if(ty==8){w.out.push(91+cmp);return;}
+        let base=70;
+        if(ty==5){base=81;}
+        if(cmp>2){cmp=2*cmp-2;}
+        w.out.push(base+cmp);
+    }
+    function unary(w:W,k:int,ty:int):void {
+        if(k==43){return;}
+        if(k==33){w.out.push(69);return;}
+        if(ty==6){w.out.push(154);return;}
+        if(ty==8){w.out.push(140);return;}
+        if(ty==5){w.out.push(66);w.out.push(127);w.out.push(126);}
+        else{Bytes.val(w,-1);w.out.push(108);}
+    }
+    function bits(w:W,id:int):void {
+        if(id==0){w.out.push(190);w.out.push(187);return;}
+        if(id==1 || id==2){
+            Bytes.set(w,w.local);
+            w.out.push(173);Bytes.arg(w,66,32);w.out.push(134);
+            Bytes.get(w,w.local);w.out.push(173);w.out.push(132);
+            if(id==1){w.out.push(191);}
+            return;
+        }
+        if(id==3){w.out.push(172);return;}
+        if(id==4){w.out.push(173);return;}
+        if(id==5){w.out.push(167);return;}
+        Context.fail(w.c,322);
+    }
+    function floatOp(w:W,id:int):void {
+        if(id==8){w.out.push(159);return;}
+        if(id==9){w.out.push(153);return;}
+        if(id==11 || id==12){
+            w.out.push(189);
+            if(id==11){Bytes.arg(w,66,32);w.out.push(136);}
+            w.out.push(167);return;
+        }
+        w.out.push(182);
+        if(id==10){w.out.push(188);return;}
+        if(id==7){w.out.push(145);}
+        if(id>=13){
+            w.out.push(187);Bytes.set(w,w.local+5);w.out.push(182);
+            Bytes.get(w,w.local+5);w.out.push(182);w.out.push(146+id-13);
+        }
+        w.out.push(187);
+    }
+    function bridge(w:W,id:int):void {
+        if(id<6){this.bits(w,id);return;}
+        if(id<17){this.floatOp(w,id);return;}
+        let ops:int[]=[110,112,118,73,77,75,79];
+        w.out.push(ops[id-17]);
+    }
+}
+export {Arithmetic}

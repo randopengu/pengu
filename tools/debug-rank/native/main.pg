@@ -1,0 +1,75 @@
+import {IO} from "../../../native/sys/io.pg";
+import {Read} from "../../../native/sys/read.pg";
+import {JSON,Json} from "../../../native/sys/json.pg";
+import {Out} from "../../../native/sys/writer.pg";
+import {Arena} from "../../../native/sys/memory.pg";
+import {Write,Features} from "../../../native/debug/features.pg";
+import {Fit,Sample} from "./learn.pg";
+import {Programs} from "./programs.pg";
+
+component Libm {
+    host function llround(value:decimal):long;
+}
+
+// Read the same trace corpus as the Wasm training command, directly from disk.
+component Samples {
+    function ints(obj:Json,key:string):int[] {
+        let values:int[]=[];
+        for(n of JSON.check(JSON.at(obj,key),7).items){values.push(JSON.intValue(n));}
+        return values;
+    }
+    function record(row:Json,roots:int[]):Write {
+        let id=JSON.intKey(row,"version");
+        let w:Write={
+            row:id,key:JSON.key(row,"file")+":"+JSON.intKey(row,"line"),
+            eligible:JSON.key(row,"op")=="store" && JSON.key(row,"type")=="int",
+            version:id,inputs:this.ints(row,"value_inputs"),
+            before:JSON.key(row,"before"),after:JSON.key(row,"after"),
+            frame:JSON.intKey(row,"frame"),slot:JSON.intKey(row,"slot"),
+            depth:roots.includes(id)?0:-1,feedsSame:false,feedsBad:false,
+            sameSlot:false,copies:false,takesBad:false
+        };
+        return w;
+    }
+    function read(dir:string,group:string,i:int):Sample {
+        let path=dir+"/"+group+"-"+i+".json";
+        let sample=JSON.parse(Read.fromBuffer(IO.load(path,16384)));
+        let line=Programs.build(group,i).line;
+        if(JSON.key(sample,"group")!=group || JSON.intKey(sample,"variant")!=i){throw "Unexpected example";}
+        if(JSON.intKey(sample,"line")!=line){throw "Source or label changed. Recreate the corpus.";}
+        let r=JSON.at(sample,"report");
+        let site=JSON.at(r,"site");let facts=JSON.at(r,"facts");
+        let bounds=JSON.index(facts,"index")>=0;
+        let bad=bounds?""+JSON.intKey(facts,"index"):JSON.key(facts,"right");
+        let roots=this.ints(facts,"operand_inputs");
+        let writes:Write[]=[];
+        for(row of JSON.check(JSON.at(r,"changes"),7).items){writes.push(this.record(row,roots));}
+        let rows=Features.linked(writes,bad,JSON.intKey(site,"frame"),bounds);
+        let gold= -1;
+        for(j in 0..rows.length){if(rows[j].key=="sample.pg:"+line){gold=j;break;}}
+        let e:Sample={gold:gold,rows:rows};
+        return e;
+    }
+    function run(args:string[]):void {
+        if(args.length!=1){throw "usage: pengu-train TRAINING_DIRECTORY > weights.bin";}
+        let data:Sample[]=[];
+        for(group of Programs.train()){
+            for(i in 0..18){data.push(this.read(args[0],group,i));}
+        }
+        let weights=Fit.train(data);let out=Out.make(2*weights.length);
+        for(w of weights){
+            let word=Libm.llround(w*4096.0);
+            if(word< -32768 || word>32767){throw "Quantization overflow";}
+            let n=bridgeNarrow(word);
+            Out.byte(out,n&255);Out.byte(out,(n>>8)&255);
+        }
+        Out.send(out,1);
+    }
+}
+component Export {
+    function main(argc:int,argv:long):int {
+        try{Samples.run(IO.args(argc,argv));return 0;}
+        catch(e){IO.err(e);return 1;}
+        finally{Arena.release(0);}
+    }
+}

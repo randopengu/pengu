@@ -1,0 +1,13 @@
+import {Regex} from "packages/regex";
+
+component RegexExample {
+    function main():int {
+        let pattern=Regex.compile("(src|test)/[a-z]+-[0-9]{2,4}\\.pg");
+        let match=Regex.find(pattern,"open src/job-123.pg now");
+        if(match.start!=5 || match.text!="src/job-123.pg"){return 1;}
+        if(Regex.test(pattern,"src/job-1.pg")){return 2;}
+        if(!Regex.test(pattern,"test/app-42.pg")){return 3;}
+        return 42;
+    }
+}
+export {RegexExample}

@@ -1,0 +1,53 @@
+import {MathLib} from "packages/node";
+import {Vec,v} from "packages/p3d/math/vector3.pg";
+import {Geometry} from "packages/p3d/build/mesh.pg";
+import {Geo} from "packages/p3d/build/geo.pg";
+import {Forms} from "packages/p3d/build/forms.pg";
+import {Materials} from "./material.pg";
+// Tangent, altitude and normal offsets form a local wall coordinate system.
+component Wall {
+    state {x:int=0;z:int=0;dx:int=0;dz:int=0;}
+    function point(u:decimal,y:decimal,d:decimal):Vec {
+        return v(this.x+this.dz*u+this.dx*d,y,this.z-this.dx*u+this.dz*d);
+    }
+    function bar(u:decimal,y:decimal,d:decimal,a:decimal,b:decimal,c:decimal,mat:int):void {
+        let size=this.dx!=0?v(c,b,a):v(a,b,c);
+        Geo.rect(this.point(u,y,d),size,mat,195,176);
+    }
+    function panel(u:decimal,h:int,k:int):void {
+        let m=Materials.table();
+        this.bar(u,h*0.50,6,76,h,34,m.DARK);
+        this.bar(u,h*0.53,12,28,h*0.64,38,m.PLATE);
+        for(let sign= -1;sign<=1;sign=sign+2){
+            Forms.beam(this.point(u,h-330,26),this.point(u+sign*117,h-239,26),24,21,m.TRIM);
+        }
+        this.bar(u,h*0.54,25,38,155,32,m.GUN);
+        this.bar(u,h*0.54,42,13,135,6,m.LAMP);
+        Geometry.light(this.point(u,h*0.54,73),v(1.16,0.79,0.47),464);
+        if(k%2==0){
+            this.bar(u,h+31,3,104,75,73,m.DARK);
+            this.bar(u,h+72,3,45,13,53,m.HOT);
+        }
+    }
+    function strip(x:int,z:int,w:int,h:int,dx:int,dz:int):void {
+        let m=Materials.table();
+        this.x=x;this.z=z;this.dx=dx;this.dz=dz;
+        this.bar(0,h-155,7,w,153,23,m.VENT);
+        this.bar(0,h-71,17,w,18,35,m.TRIM);
+        this.bar(0,h-241,3,w,27,53,m.DARK);
+        this.bar(0,h*0.44,2,w,65,15,m.PAINT);
+        let count=w<400?1:w/400;
+        for(let k=0;k<count;k=k+1){
+            this.panel((k+0.5)*w/count-w/2.0,h,k);
+        }
+        if(w<=675){return;}
+        for(let d=0;d<=51;d=d+51){
+            let y=h-289-d;
+            Forms.tube(this.point(-w/2.0,y,52),this.point(w/2.0,y,52),19,d==0?m.COPPER:m.GUN,9,150);
+            for(let u= -w/2+64;u<w/2;u=u+313){
+                Forms.tube(this.point(u-8,y,52),this.point(u+8,y,52),25,m.DARK,10);
+            }
+        }
+    }
+}
+export {Wall}

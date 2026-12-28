@@ -1,0 +1,78 @@
+import layout "./frame.pgl";
+import {Fixed} from "packages/p3d/math/fixed.pg";
+import {Draw} from "./draw.pg";
+import {Trace} from "./trace.pg";
+
+component Arena {
+    function label(game:Frame,i:int,k:int):void {
+        let dx=game.robots[i].x-game.player.x;
+        let dy=game.robots[i].y+128-game.camera.eyeY;
+        let dz=game.robots[i].z-game.player.z;
+        let u=Fixed.sine(game.player.yaw);
+        let v=Fixed.cosine(game.player.yaw);
+        let side=(dx*v-dz*u)/1024;
+        let forward=(dx*u+dz*v)/1024;
+        let t=Fixed.sine(game.player.pitch);
+        let h=Fixed.cosine(game.player.pitch);
+        let depth=(dy*t+forward*h)/1024;
+        if(depth<156 || depth>2450 || Fixed.abs(side)>depth*12/10){return;}
+        if(!Trace.visible(game,game.robots[i].x,game.robots[i].y+57,game.robots[i].z)){return;}
+        let x=640+515*side/depth;
+        let y=360-515*((dy*h-forward*t)/1024)/depth;
+        if(y<96 || y>643){return;}
+        let hp=130;
+        if(k==2){hp=156;}
+        Draw.mesh(game,135,x-58,y-22,224,116,23,0,0,0);
+        Draw.mesh(game,232+k,x-58,y-22,255,116,22,0,0,0);
+        Draw.mesh(game,136,x-58,y,255,116*game.robots[i].health/hp,3,0,0,0);
+    }
+    function floor(game:Frame,x:int,y:int,z:int):int {
+        let floorY=0;
+        for(let i=0;i<game.solids.index(game.solidEnd);i=i+1){
+            if(game.solids[i].maxY>y || game.solids[i].maxY<=floorY){continue;}
+            if(x<game.solids[i].minX || x>game.solids[i].maxX){continue;}
+            if(z>=game.solids[i].minZ && z<=game.solids[i].maxZ){floorY=game.solids[i].maxY;}
+        }
+        return floorY;
+    }
+    function suit(game:Frame,i:int,x:int,y:int,z:int,a:int):void {
+        let k=i-11;
+        let flash=game.robots[i].flash*41;
+        let stride=Fixed.sine(game.squad[k].stride)*304/1024;
+        let pitch=game.robots[i].pitch;
+        if(game.squad[k].grounded==0){stride=293;}
+        let c=Fixed.cosine(a);
+        let s=Fixed.sine(a);
+        Draw.mesh(game,31+k,x,y,z,a,pitch/7,0,1024,flash);
+        Draw.mesh(game,34+k,x,y+46,z,a,pitch,0,1024,flash);
+        for(let side= -1;side<=1;side=side+2){
+            Draw.mesh(game,37+k,x+12*side*c/1024,y,z-12*side*s/1024,a,side*stride,38*side,1024,flash);
+        }
+        if(game.squad[k].attack>0){
+            let d=76*Fixed.cosine(pitch)/1024;
+            let j=y+43+76*Fixed.sine(pitch)/1024;
+            Draw.pulse(game,68,x+(s*d+c*12)/1024,j,z+(c*d-s*12)/1024,960,255);
+        }
+        let floorY=this.floor(game,x,y,z);
+        Draw.pulse(game,60,x,floorY+5,z,1024,176);
+        this.label(game,i,k);
+    }
+    function pads(game:Frame):void {
+        for(let i=0;i<game.pads.length;i=i+1){
+            let x=game.pads[i].x;
+            let y=game.pads[i].y;
+            let z=game.pads[i].z;
+            if(Fixed.abs(z-game.player.z)>3400){continue;}
+            let pulse=(game.clock*3+i*23)%150;
+            Draw.pulse(game,40,x,y+10+pulse/5,z,988-pulse*3,0);
+            Draw.pulse(game,41,x,y+56+pulse/3,z,1024,0);
+            Draw.pulse(game,41,x,y+88+pulse/3,z,1024,0);
+            Draw.pulse(game,65,x,y+17,z,2200,160+pulse/2);
+        }
+        if(game.objective==5){
+            Draw.pulse(game,67,0,1060,10250,6144,215);
+            Draw.pulse(game,67,0,1390,10235,3700,180);
+        }
+    }
+}
+export {Arena}

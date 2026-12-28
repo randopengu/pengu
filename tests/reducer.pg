@@ -1,0 +1,82 @@
+import {IO,Fs,Json} from "packages/node";
+import {Check} from "./check.pg";
+
+component ReductionTest {
+    function reduce(dir:string,name:string,args:string[]):int {
+        let out=dir+"/"+name;
+        args.push("-o");args.push(out);
+        let item=Check.report(dir,args);
+        Check.expect(Json.yes(Check.report(dir,["replay",out]),"reproduced"),"replay "+name);
+        return item;
+    }
+    function direct(dir:string):void {
+        let file=Check.example("minimize/failing.pg");
+        let original=Fs.hash(file);let args="[[55,11,44,9],1024]";
+        let item=this.reduce(dir,"case",["minimize",file,"--args",args]);
+        Check.equal(Json.dump(Json.get(item,"args")),"[[0],7]","argument reduction");
+        Check.expect(!Json.yes(item,"limit_reached"),"unexpected reduction limit");
+        Check.expect(Json.num(Json.get(item,"after"),"source_bytes")<Json.num(Json.get(item,"before"),"source_bytes"),"source reduction");
+        Check.equal(Fs.hash(file),original,"original source");
+        let result=dir+"/case/src/failing.pg";
+        Check.expect(!StringUtils.contains(Fs.utf8(result),"unused"),"unused code removed");
+        Check.reject(dir,["minimize",file,"--args",args,"-o",dir+"/case"]);
+        Fs.write(result,"invalid");
+        Check.reject(dir,["replay",dir+"/case"],"modified");
+        let capped=this.reduce(dir,"capped",["minimize",file,"--args",args,"--budget","1"]);
+        Check.expect(Json.yes(capped,"limit_reached") && Json.num(capped,"attempts")==1,"one reduction attempt");
+        Check.reject(dir,["minimize",file,"--args","[[],2]","-o","none"]);
+        Check.expect(!Fs.directory(dir+"/none"),"no failure");
+        for(mode of Check.tiers()){
+            let bad=Check.example("contracts/overflow.pg");
+            let proof=this.reduce(dir,"proof"+mode,["minimize",bad,"main","--from-proof",mode]);
+            Check.equal(Json.dump(Json.get(proof,"args")),"[2147483647]","overflow counterexample");
+            let site=Json.get(Json.get(proof,"signature"),"site");
+            Check.expect(Json.num(site,"number")==1,"condition index");
+            Check.equal(Json.str(site,"condition"),"output","condition direction");
+            Check.expect(StringUtils.endsWith(Json.str(site,"function"),"Overflow.add"),"proof location");
+        }
+        IO.print("Source and input reduction, replay, proof witnesses and no overwrite passed.");
+    }
+    function arithmetic(dir:string):void {
+        let file=dir+"/ratio.pg";
+        Fs.write(file,"component Ratio {\n    function run(n:int):int input(n>=0) output(result>=0) {return 24/n;}\n}\nexport {Ratio}\n");
+        for(tier of Check.tiers()){
+            let out=this.reduce(dir,"math"+tier,["minimize",file,"run","--from-proof",tier]);
+            let site=Json.get(Json.get(out,"signature"),"site");
+            Check.equal(Json.str(site,"kind"),"/","checked arithmetic");
+            Check.expect(Json.num(site,"number")==1,"instruction index");
+        }
+    }
+    function generation(dir:string):void {
+        let prop=Check.example("minimize/property.pg");
+        let compare=this.reduce(dir,"compare",["fuzz",prop,"candidate","--against","identity","--seed","17"]);
+        Check.equal(Json.dump(Json.get(compare,"args")),"[7]","comparison");
+        Check.same(Json.get(compare,"generation"),Json.parse("{\"seed\":17,\"trials\":4}"),"seed and trials");
+        let property=this.reduce(dir,"property",["fuzz",prop,"consistent","--property"]);
+        Check.equal(Json.dump(Json.get(property,"args")),"[7]","property");
+        let passing=Check.report(dir,["fuzz",prop,"identity","--differential","--trials","12"]);
+        Check.expect(!Json.yes(passing,"failure_found") && Json.num(passing,"trials")==12,"differential");
+        let err=this.reduce(dir,"compiler",["minimize",Check.example("ownership/moved.pg"),"--compile-error"]);
+        let message=Json.str(Json.get(err,"signature"),"diagnostic");
+        Check.expect(StringUtils.contains(message,"PGO1001"),"wrong diagnostic");
+        IO.print("Generated properties, oracle comparison, diagnostics and VM/JIT checks passed.");
+    }
+    function imports(dir:string):void {
+        let path=dir+"/modules";Fs.mkdir(path,true);
+        Fs.create(path+"/main.pg","import {read} from \"./lib.pg\";\ncomponent C {function main(n:int):int{return read(n);}}");
+        Fs.create(path+"/lib.pg","function extra():int{return 20;}\nfunction read(n:int):int{let a:int[]=[20];return a[n];} export {read}");
+        Fs.create(path+"/unrelated.pg","Ignore this file");
+        let out=this.reduce(dir,"bounds",["minimize",path+"/main.pg","--args","[89]"]);
+        Check.equal(Json.dump(Json.get(out,"args")),"[1]","minimum invalid index");
+        Check.expect(Json.keys(Json.get(out,"modules")).length==2,"only required modules");
+        Check.expect(!Fs.file(dir+"/bounds/src/unrelated.pg"),"unrelated file");
+        let whereFound=Json.str(Json.get(Json.get(out,"signature"),"site"),"function");
+        Check.expect(StringUtils.endsWith(whereFound,"lib.pg::read"),"nested failure");
+        Check.expect(!StringUtils.contains(Fs.utf8(dir+"/bounds/src/lib.pg"),"extra"),"unneeded function");
+        IO.print("Reduced a multi-module bounds error to index 1 and isolated its dependencies.");
+    }
+    function main():void {
+        let dir=Check.temp();this.direct(dir);this.arithmetic(dir);this.generation(dir);this.imports(dir);
+    }
+}
+export {ReductionTest}

@@ -1,0 +1,113 @@
+import {C,Context} from "../../compiler/context.pg";
+import {Graph,Flow} from "../../compiler/ownership/flow.pg";
+import {Frame,Places} from "../../compiler/ownership/places.pg";
+import {Arena} from "../sys/memory.pg";
+import {Func,Program,Op} from "./model.pg";
+import {Loans} from "./loans.pg";
+
+component Ownership {
+    function edge(n:int,pc:int):int {
+        if(!bridgeU32Lt(pc,n)){throw "PGO1007 invalid ownership edge";}
+        return pc;
+    }
+    function next(q:Op,pc:int,n:int):int {
+        if(q.tag==21 || q.tag==22){return -1;}
+        return this.edge(n,q.tag==18?q.x:pc+1);
+    }
+    function graph(c:C,f:Func):Graph {
+        let n=f.code.length;let width=(f.locals.length+31)/32;
+        let g:Graph={offsets:[],next:[],alt:[],live:arrayFill(n*width,0),width:width,
+            queue:arrayFill(n,0),queued:arrayFill(n,false),ready:arrayFill(n,false)};
+        g.queue.resize(0,0);
+        c.code=arrayFill(n*2,0);
+        for(pc in 0..n){
+            let q=f.code[pc];
+            if((q.tag==3 || q.tag==4) && !bridgeU32Lt(q.x,f.locals.length)){
+                throw "PGO1007 invalid ownership slot";
+            }
+            g.offsets.push(2*pc);
+            c.code[2*pc]=q.tag;c.code[2*pc+1]=q.x;
+            g.next.push(this.next(q,pc,n));
+            g.alt.push(q.tag==19?this.edge(n,q.x):-1);
+        }
+        Flow.liveness(c,g);
+        return g;
+    }
+    function frames(f:Func):Frame[] {
+        let frames:Frame[]=[];let budget=268435456;
+        for(q of f.code){
+            let n=q.sp<0?0:f.locals.length;
+            let m=q.sp<0?0:q.sp;
+            budget-=(n+m)*32;
+            if(budget<0){throw "PGO1008 ownership frame budget";}
+            let frame:Frame={locals:arrayFill(n,0),stack:arrayFill(m,0)};
+            frames.push(frame);
+        }
+        return frames;
+    }
+    function stack(g:Graph,pc:int,stored:int[],src:int[]):void {
+        if(stored.length!=src.length){throw "PGO1007 ownership stack mismatch";}
+        for(i in 0..stored.length){
+            if(g.ready[pc] && stored[i]!=src[i]){throw "PGO1005 branch has ambiguous reference origins";}
+            stored[i]=src[i];
+        }
+    }
+    function merge(g:Graph,pc:int,frames:Frame[],src:Frame):void {
+        if(pc<0){return;}
+        let a=frames[pc];
+        this.stack(g,pc,a.stack,src.stack);
+        let dirty= !g.ready[pc];
+        for(i in 0..a.locals.length){
+            let v=src.locals[i];
+            if(v>0 && Places.mode(v)!=0 && !Flow.present(g,pc,i)){v=0;}
+            if(!g.ready[pc]){a.locals[i]=v;}
+            else if(a.locals[i]!=0 && a.locals[i]!=v){a.locals[i]=0;dirty=true;}
+        }
+        g.ready[pc]=true;
+        if(dirty){Flow.schedule(g,pc);}
+    }
+    function message(c:C,detail:string):string {
+        if(c.error==0){return detail;}
+        let reasons=["","use of moved or possibly moved value","conflicting borrow",
+            "cannot move or return borrowed value","simultaneous aliases",
+            "ambiguous branch","cannot borrow scalar","unsupported operation","ownership analysis budget"];
+        return "PGO"+c.error+" "+reasons[c.error-1000];
+    }
+    function line(f:Func,pc:int):int {
+        let line=0;let best= -1;
+        for(let i=0;i<f.lines.length;i=i+2){
+            let at=f.lines[i];
+            if(at<=pc && at>=best){best=at;line=f.lines[i+1];}
+        }
+        return line;
+    }
+    function analyze(p:Program,c:C,f:Func):void {
+        let at=0;
+        try{
+            let g=this.graph(c,f);
+            let frames=this.frames(f);
+            Loans.start(p,c,f,frames[0]);
+            g.ready[0]=true;
+            Flow.schedule(g,0);
+            let mark=Arena.mark();let budget=32000000;
+            while(g.queue.length>0){
+                at=g.queue.pop();g.queued[at]=false;
+                let old=frames[at];
+                budget-=1+old.locals.length+old.stack.length;
+                if(budget<0){throw "PGO1008 ownership analysis budget";}
+                let a:Frame={locals:old.locals.slice(),stack:old.stack.slice()};
+                Loans.transfer(p,c,f,a,f.code[at]);
+                this.merge(g,g.next[at],frames,a);
+                this.merge(g,g.alt[at],frames,a);
+                Arena.release(mark);
+            }
+        }catch(e){throw f.name+": ownership line "+this.line(f,at)+", instruction "+at+": "+this.message(c,e);}
+    }
+    function check(p:Program):void {
+        if(!p.strict){return;}
+        let c=Context.create([],[],[],[]);
+        let mark=Arena.mark();
+        for(f of p.methods){this.analyze(p,c,f);Arena.release(mark);}
+    }
+}
+export {Ownership}

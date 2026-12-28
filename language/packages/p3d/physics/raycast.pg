@@ -1,0 +1,32 @@
+import {Fixed} from "../math/fixed.pg";
+
+// Slab intersection without per-ray allocations or shared scratch variables.
+// An origin inside a closed box hits at zero. Parallel rays stay well defined.
+component Raycast {
+    function enter(lo:int,hi:int,d:int,limit:int):int {
+        if(d>0){return lo*1024/d;}
+        if(d<0){return hi*1024/d;}
+        return lo<=0 && hi>=0?0:limit;
+    }
+    function leave(lo:int,hi:int,d:int,limit:int):int {
+        if(d==0){return limit;}
+        if(d<0){return lo*1024/d;}
+        return hi*1024/d;
+    }
+    // Direction components use Q10. A miss returns limit, so hits can be
+    // accumulated by passing the current best distance to the next call.
+    function box(x:int,y:int,z:int,dx:int,dy:int,dz:int,
+                 left:int,bottom:int,front:int,right:int,top:int,back:int,limit:int):int {
+        let a=Fixed.max(0,this.enter(left-x,right-x,dx,limit));
+        if(a>=limit){return limit;}
+        let b=Fixed.min(limit,this.leave(left-x,right-x,dx,limit));
+        if(b<a){return limit;}
+        a=Fixed.max(a,this.enter(front-z,back-z,dz,limit));
+        b=Fixed.min(b,this.leave(front-z,back-z,dz,limit));
+        if(b<a || a>=limit){return limit;}
+        a=Fixed.max(a,this.enter(bottom-y,top-y,dy,limit));
+        b=Fixed.min(b,this.leave(bottom-y,top-y,dy,limit));
+        return b<a?limit:a;
+    }
+}
+export {Raycast}

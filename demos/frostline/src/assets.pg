@@ -1,0 +1,92 @@
+import layout "./frame.pgl";
+import {WebGLRenderer} from "packages/p3d/renderers/webgl-renderer.pg";
+import {BufferGeometry} from "packages/p3d/geometries/buffer-geometry.pg";
+import {Lighting} from "./lighting.pg";
+import { Media } from "pengu:media";
+
+// The FST3 format belongs to the game. The device just exposes a byte buffer.
+component Assets {
+    function validAtlas(w:int,h:int,bytes:int):bool {
+        return w>0 && h>0 && w<=4096 && h<=4096 && bytes==16*22050*2;
+    }
+    function validMesh(vertices:int,layers:int):bool {
+        return vertices>0 && vertices<=4000000 && layers==63;
+    }
+    function decode(app:Application):void {
+        if(Media.readWord(0)!=861164358){Media.fail(1);return;}
+        let vertices:int=Media.readWord(4);
+        let layers:int=Media.readWord(8);
+        let w:int=Media.readWord(12);
+        let h:int=Media.readWord(16);
+        let bytes:int=Media.readWord(20);
+        if(!this.validMesh(vertices,layers)){Media.fail(2);return;}
+        if(!this.validAtlas(w,h,bytes)){Media.fail(3);return;}
+
+        let pos:int=this.readMeshes(app,vertices);
+        let tiles:int=pos+vertices*48;
+        let hud:int=tiles+layers*256*256*4;
+        app.audioOffset=hud+w*h*4;
+        if(app.audioOffset+bytes!=Media.resourceSize()){Media.fail(5);return;}
+
+        WebGLRenderer.upload(pos,vertices,4);
+        Media.texture(0,256,256,layers,tiles);
+        Media.texture(1,w,h,0,hud);
+    }
+    function readMeshes(app:Application,vertices:int):int {
+        let pos:int=24;
+        let i:int=0;
+        while(i<app.meshes.length){
+            let start:int=Media.readWord(pos);
+            let count:int=Media.readWord(pos+4);
+            if(!BufferGeometry.valid(start,count,vertices)){
+                Media.fail(4);
+                return 0;
+            }
+            app.meshes[i].first=start;
+            app.meshes[i].count=count;
+            pos=pos+8;
+            i=i+1;
+        }
+        return pos;
+    }
+    function shaders(app:Application):void {
+        // Program and uniform slots are declared in media.json.
+        Media.program(0);
+        Media.program(1);
+        Media.program(2);
+        Media.useProgram(2);
+        Media.uniformInt(Media.uniform(2,9),2);
+        app.shader.time=Media.uniform(2,0);
+        app.shader.pass=Media.uniform(2,5);
+        for(let i=0;i<app.guides.length;i=i+1){app.guides[i].wind=Media.uniform(2,18+i);}
+        app.shader.eye=Media.uniform(0,0);
+        app.shader.view=Media.uniform(0,1);
+        app.shader.a=Media.uniform(0,2);
+        app.shader.b=Media.uniform(0,3);
+        app.shader.fx=Media.uniform(0,4);
+        app.shader.mode=Media.uniform(0,5);
+        app.shader.light=Media.uniform(0,6);
+        app.shader.finish=Media.uniform(1,4);
+        Lighting.setup(app);
+        Media.useProgram(1);
+        Media.uniformInt(Media.uniform(1,9),2);
+        Media.useProgram(0);
+        Media.uniformInt(Media.uniform(0,7),0);
+        Media.uniformInt(Media.uniform(0,8),1);
+    }
+    function draw(app:Application,id:int):void {
+        Media.triangles(app.meshes[id].first,app.meshes[id].count);
+    }
+    function audio(app:Application,mask:int):void {
+        if(app.audioReady==0){return;}
+        if(app.muted!=0){Media.silence();return;}
+        let i:int=0;
+        let bit:int=1;
+        while(i<16){
+            if((mask&bit)!=0){Media.playSamples(app.audioOffset+i*44100,22050);}
+            i=i+1;
+            bit=bit*2;
+        }
+    }
+}
+export {Assets}

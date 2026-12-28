@@ -1,0 +1,60 @@
+component ArrayList<T> {
+    @instance state { data:T[]=[]; }
+    // Compatibility with callers using explicit initialization. The factory
+    // has already allocated a fresh typed array for this instance.
+    function init():void {}
+    function add(item:T):void {this.data.push(item);}
+    function insert(index:int,item:T):void {
+        if(index>=0 && index<=this.data.length){this.data.insert(index,item);}
+    }
+    function get(index:int):T? {
+        if(index<0 || index>=this.data.length){return null;}
+        return this.data[index];
+    }
+    function set(index:int,item:T):void {
+        if(index>=0 && index<this.data.length){this.data[index]=item;}
+    }
+    function remove(index:int):T? {
+        if(index<0 || index>=this.data.length){return null;}
+        return this.data.remove(index);
+    }
+    function size():int {return this.data.length;}
+    function isEmpty():bool {return this.data.length==0;}
+    function clear():void {this.data=[];}
+    function free():void {this.clear();}
+    function first():T? {return this.get(0);}
+    function last():T? {return this.get(this.data.length-1);}
+    function contains(item:T):bool {return this.indexOf(item)>=0;}
+    function indexOf(item:T):int {
+        let i=0;
+        while(i<this.data.length){
+            if(this.data[i]==item){return i;}
+            i=i+1;
+        }
+        return -1;
+    }
+    function removeItem(item:T):bool {
+        let index=this.indexOf(item);
+        if(index<0){return false;}
+        this.data.remove(index);
+        return true;
+    }
+    function removeAll(item:T):int {
+        let n=this.data.length;
+        let i=0;
+        let j=0;
+        while(i<n){
+            if(this.data[i]!=item){this.data[j]=this.data[i];j=j+1;}
+            i=i+1;
+        }
+        while(this.data.length>j){this.data.pop();}
+        return n-j;
+    }
+    function toArray():T[] {
+        let result:T[]=[];
+        let i=0;
+        while(i<this.data.length){result.push(this.data[i]);i=i+1;}
+        return result;
+    }
+}
+export {ArrayList}

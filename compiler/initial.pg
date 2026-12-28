@@ -1,0 +1,78 @@
+import {C, Context, Cell} from "./context.pg";
+import {ModelTable} from "./model.pg";
+import {Write} from "./write.pg";
+import {Types} from "./types.pg";
+import {Values} from "./values.pg";
+import {Enums} from "./enums.pg";
+import {Unions} from "./unions.pg";
+
+component Initial {
+    function record(c:C,ty:int,depth:int):void {
+        let fields=c.shapes[ty-100].fields;
+        let parts:int[][]=[];
+        let i=0;
+        while(i<fields.length){let empty:int[]=[];parts.push(empty);i=i+1;}
+        Context.need(c,123);
+        while(!Context.eat(c,125)){
+            let key=Context.name(c);
+            let index=Types.field(c,ty,key);
+            if(parts[index].length!=0){Context.fail(c,141);}
+            Context.need(c,58);
+            let start=c.used;
+            Write.name(c,key);
+            this.value(c,fields[index].ty,depth+1);
+            i=start;
+            while(i<c.used){parts[index].push(c.code[i]);i=i+1;}
+            c.used=start;
+            if(Context.peek(c)!=125){Context.need(c,44);}
+        }
+        Write.word(c,3);Write.word(c,fields.length);
+        i=0;
+        while(i<fields.length){
+            if(parts[i].length==0){Context.fail(c,165);}
+            Write.data(c,parts[i],0,parts[i].length);
+            i=i+1;
+        }
+    }
+    function vector(c:C,ty:int,depth:int):void {
+        Context.need(c,91);
+        Write.word(c,2);
+        let size=c.used;
+        Write.word(c,0);
+        while(!Context.eat(c,93)){
+            this.value(c,ty-1000,depth+1);
+            c.code[size]=c.code[size]+1;
+            if(Context.peek(c)!=93){Context.need(c,44);}
+        }
+    }
+    function tag(c:C,value:int):void {Write.word(c,1);Write.word(c,value);}
+    function value(c:C,ty:int,depth:int):void {
+        if(depth>16){Context.fail(c,181);}
+        if(ModelTable.vector(ty)){this.vector(c,ty,depth);return;}
+        if(ty>=100 && ty<1000){this.record(c,ty,depth);return;}
+        if(ModelTable.enumeration(ty)){
+            Types.need(c,ty,Types.base(c));
+            Context.need(c,46);
+            this.tag(c,Enums.ordinal(c,ty,Context.name(c)));
+            return;
+        }
+        if(ModelTable.unionType(ty)){
+            let member=7;
+            if(Context.peek(c)!=300){member=Values.kind(c,c.pos);}
+            Write.word(c,2);Write.word(c,2);this.tag(c,Unions.index(c,ty,member));
+            this.value(c,member,depth+1);
+            return;
+        }
+        if(ty==7){Context.need(c,300);this.tag(c,0);return;}
+        Write.word(c,0);Write.word(c,ty);
+        Values.raw(c,Values.accept(c,ty));
+    }
+    function emit(c:C,cell:Cell):void {
+        cell.payload=c.used;
+        if(cell.initAt<0){Write.word(c,2);Write.word(c,0);return;}
+        c.unit=cell.unit;
+        c.pos=cell.initAt;
+        this.value(c,cell.ty,0);
+    }
+}
+export {Initial}

@@ -1,0 +1,32 @@
+// Coordinator-local counting semaphore. A queued callback consumes the
+// released permit before a later caller can acquire it.
+component Semaphore {
+    @instance state { permits:int=0; waiting:(()=>void)[]=[]; }
+    constructor(permits:int=1){
+        if(permits<0){throw "Negative permit count";}
+        this.permits=permits;
+    }
+    function acquire(callback:(()=>void)?=null):void {
+        if(this.tryAcquire(callback)){return;}
+        if(callback!=null){this.waiting.push(callback);return;}
+        throw "No permit available";
+    }
+    function tryAcquire(callback:(()=>void)?=null):bool {
+        if(this.permits==0){return false;}
+        this.permits=this.permits-1;
+        if(callback!=null){callback();}
+        return true;
+    }
+    function release():void {
+        if(this.waiting.length>0){
+            let next=this.waiting.remove(0);
+            next();
+            return;
+        }
+        if(this.permits==2147483647){throw "Permit count overflow";}
+        this.permits=this.permits+1;
+    }
+    function availablePermits():int {return this.permits;}
+    function getWaitQueueSize():int {return this.waiting.length;}
+}
+export {Semaphore}

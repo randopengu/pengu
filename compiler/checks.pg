@@ -1,0 +1,102 @@
+import {C, Context, Method} from "./context.pg";
+import {Instructions} from "./instructions.pg";
+
+// The same restrictions apply to portable Wasm and the native scheduler.
+// Dynamic state access or a call would make a kernel unsafe to isolate.
+component Checks {
+    function scalar(c:C,p:int):bool {
+        let op=c.code[p];
+        if(op==30){return c.code[p+1]==1 || c.code[p+1]==2;}
+        if(op==15 || op==16){return c.code[p+2]==1 || c.code[p+2]==2;}
+        if(op>0 && op<=4){return true;}
+        return op>=18 && op<=23;
+    }
+    function allowed(c:C,p:int,coordinator:bool):bool {
+        let k=c.code[p];
+        return this.scalar(c,p) || (coordinator && (k==42 || k==43));
+    }
+    function task(c:C,f:Method):void {
+        c.unit=f.unit;c.pos=f.start;
+        let i=0;
+        while(i<c.code[f.slots-1]){
+            let ty=c.code[f.slots+i];
+            if(ty!=1 && ty!=2){Context.fail(c,380);}
+            i=i+1;
+        }
+        let p=f.ops;
+        i=0;
+        while(p<f.slots-1){
+            let op=c.code[p];
+            if(!this.allowed(c,p,f.tasks)){Context.fail(c,380);}
+            if((op==18 || op==19) && c.code[p+1]<=i){Context.fail(c,380);}
+            p=Instructions.next(c,p);
+            i=i+1;
+        }
+    }
+    function handler(c:C,id:int):int[] {
+        let f=c.methods[id];
+        c.pos=f.start;c.unit=f.unit;
+        let p=f.ops;
+        let pc=0;
+        let writes:int[]=[];
+        while(pc<f.size){
+            let op=c.code[p];
+            if((op==18 || op==19) && c.code[p+1]<=pc){Context.fail(c,385);}
+            if(op==32){writes.push(c.code[p+1]);}
+            if(!this.effectOp(op)){Context.fail(c,385);}
+            p=Instructions.next(c,p);pc=pc+1;
+        }
+        return writes;
+    }
+    function effectOp(op:int):bool {
+        if(op<=4 || op==10 || op==11){return true;}
+        if(op>=15 && op<=21 && op!=17){return true;}
+        if(op>=30 && op<=32){return true;}
+        return this.effectTail(op);
+    }
+    function effectTail(op:int):bool {return op==22 || op==25 || op==45;}
+    function visit(c:C,edges:int[][],active:int[],slot:int):void {
+        if(active[slot]==2){return;}
+        if(active[slot]==1){Context.fail(c,386);}
+        active[slot]=1;
+        let i=0;
+        let list=edges[slot];
+        while(i<list.length){
+            this.visit(c,edges,active,list[i]);
+            i=i+1;
+        }
+        active[slot]=2;
+    }
+    function events(c:C):void {
+        let edges:int[][]=[];
+        let h=c.ext.handlers;
+        let i=0;
+        while(i<c.stateCount){edges.push([]);i=i+1;}
+        i=0;
+        while(i<h.length){
+            let writes=this.handler(c,h[i+1]);
+            let j=0;
+            while(j<writes.length){edges[h[i]].push(writes[j]);j=j+1;}
+            i=i+2;
+        }
+        let active:int[]=arrayFill(c.stateCount,0);
+        i=0;
+        while(i<c.stateCount){this.visit(c,edges,active,i);i=i+1;}
+    }
+    function validate(c:C):void {
+        let i=0;
+        while(i<c.ext.kernels.length){
+            this.task(c,c.methods[c.ext.kernels[i]]);
+            i=i+1;
+        }
+        if(c.ext.parallel!=0){
+            i=0;
+            while(i<c.methods.length){
+                if(c.methods[i].tasks){this.task(c,c.methods[i]);}
+                i=i+1;
+            }
+        }
+        if(c.ext.handlers.length>0){this.events(c);}
+    }
+}
+export {Checks}

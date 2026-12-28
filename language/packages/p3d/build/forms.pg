@@ -1,0 +1,89 @@
+import {Trig} from "../math/trig.pg";
+import {Vec,v,add,diff,mul,unit,cross,white} from "../math/vector3.pg";
+import {Geometry} from "./mesh.pg";
+import {Pixels} from "../math/pixels.pg";
+
+// Tubes and hard-surface beams share the same tapered extrusion.
+component Forms {
+    function corner(i:int,x:decimal,y:decimal,d:decimal):Vec {
+        if(d<=0){return v(i==0 || i==3?-x:x,i<2?-y:y,0);}
+        return this.beveled(i,x,y,d);
+    }
+    function beveled(i:int,x:decimal,y:decimal,d:decimal):Vec {
+        if(i==0){return v(-x+d,-y,0);}
+        if(i==1){return v(x-d,-y,0);}
+        if(i==2){return v(x,-y+d,0);}
+        if(i==3){return v(x,y-d,0);}
+        if(i==4){return v(x-d,y,0);}
+        if(i==5){return v(-x+d,y,0);}
+        if(i==6){return v(-x,y-d,0);}
+        return v(-x,-y+d,0);
+    }
+    function shell(a:Vec,b:Vec,x:decimal,y:decimal,cut:decimal,mat:int,count:int,
+                   scale:decimal,taper:decimal,caps:bool):void {
+        let n=unit(diff(b,a));
+        let up=bridgeF64Abs(n.y)<0.99?v(0,1,0):v(0,0,1);
+        let u=unit(cross(up,n));
+        let w=cross(n,u);
+        let back=mul(n,-1);
+        let tint=white();
+        let prev=a;
+        let end=b;
+        for(let k=0;k<=count;k=k+1){
+            let i=k%count;
+            let angle=(i+0.5)*6.283185307179586/count;
+            let xy=cut<0?v(Trig.cos(angle)*x,Trig.sin(angle)*x,0):this.corner(i,x,y,cut);
+            let r=add(mul(u,xy.x),mul(w,xy.y));
+            let p=add(a,r);
+            let q=add(b,mul(r,taper));
+            if(k>0){
+                Geometry.quad(prev,p,q,end,mat,scale,tint);
+                if(caps){
+                    Geometry.face(prev,a,p,mat,tint,scale,back);
+                    Geometry.face(end,q,b,mat,tint,scale,n);
+                }
+            }
+            prev=p;
+            end=q;
+        }
+    }
+    function tube(a:Vec,b:Vec,r:decimal,m:int,sides:int=12,scale:decimal=80,taper:decimal=1,caps:bool=true):void {
+        this.shell(a,b,r,r,-1,m,sides,scale,taper,caps);
+    }
+    function beam(a:Vec,b:Vec,w:decimal,h:decimal,m:int,bevel:decimal=0,scale:decimal=80,
+                  taper:decimal=1,caps:bool=true):void {
+        let d=Pixels.min(Pixels.min(w,h)*0.475,bevel);
+        this.shell(a,b,w*0.5,h*0.5,d,m,d>0?8:4,scale,taper,caps);
+    }
+    function ring(p:Vec,r:decimal,w:decimal,h:decimal,m:int,sides:int=16):void {
+        let a=add(p,v(0,0,r));
+        for(let i=1;i<=sides;i=i+1){
+            let t=i*6.283185307179586/sides;
+            let b=add(p,v(Trig.sin(t)*r,0,Trig.cos(t)*r));
+            this.beam(a,b,w,h,m,0,80,1,false);
+            a=b;
+        }
+    }
+    function cord(a:Vec,b:Vec,sag:decimal,thick:decimal,m:int,steps:int=15):void {
+        let prev=a;
+        for(let i=1;i<=steps;i=i+1){
+            let t=1.0*i/steps;
+            let p=add(add(a,mul(diff(b,a),t)),v(0,-4*sag*t*(1-t),0));
+            this.tube(prev,p,thick,m,5,80,1,false);
+            prev=p;
+        }
+    }
+    function octa(c:Vec,r:decimal,m:int):void {
+        let a=add(c,v(r,0,0));
+        let top=add(c,v(0,r,0));
+        let bottom=add(c,v(0,-r,0));
+        for(let i=1;i<=4;i=i+1){
+            let t=i*1.5707963267948966;
+            let b=add(c,v(r*Trig.cos(t),0,r*Trig.sin(t)));
+            Geometry.tri(a,top,b,m,white());
+            Geometry.tri(b,bottom,a,m,white());
+            a=b;
+        }
+    }
+}
+export {Forms}

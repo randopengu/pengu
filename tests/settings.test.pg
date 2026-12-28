@@ -1,0 +1,36 @@
+import {Assert,TestRunner} from "packages/test";
+import {SettingsExample} from "./programs/packages/settings.pg";
+import {Settings} from "packages/settings";
+
+component SettingsTests {
+    function main():void {
+        let suite=TestRunner.suite("Settings");
+        TestRunner.test(suite,"example",()=>{Assert.equal(SettingsExample.main(),42);});
+        TestRunner.test(suite,"ties, lower layers and snapshots",()=>{
+            let cfg=Settings();
+            cfg.put("A",1,"x","a");cfg.put("B",1,"x","b");cfg.put("C",0,"x","c");
+            let item=cfg.explain("x");item.value="rewritten";
+            Assert.equal(cfg.explain("x").source,"B");
+            Assert.equal(cfg.get("x"),"b");
+            Assert.equal(cfg.get("unknown","fallback"),"fallback");
+            Assert.throws(()=>{cfg.explain("missing");},"missing");
+            Assert.throws(()=>{cfg.layer("D",2,["x"],[]);},"differ");
+            Assert.throws(()=>{cfg.json("E",3,"[]");},"object");
+            Assert.equal(cfg.get("x"),"b");
+        });
+        TestRunner.test(suite,"validate whole layers before applying them",()=>{
+            let cfg=Settings();
+            cfg.requireType("port","number");cfg.requireType("quiet","bool");
+            cfg.json("default",1,"{\"port\":80,\"quiet\":false}");
+            cfg.layer("environment",2,["port","quiet"],["8080","true"]);
+            Assert.throws(()=>{cfg.json("file",3,"{\"port\":81,\"quiet\":\"false\"}");},"expected bool");
+            Assert.throws(()=>{cfg.layer("flags",4,["port","quiet"],["8888","0"]);},"expected bool");
+            Assert.equal(cfg.get("port"),"8080");
+            Assert.equal(cfg.explain("quiet").source,"environment");
+            Assert.throws(()=>{cfg.requireType("port","string");},"before loading");
+            Assert.throws(()=>{cfg.requireType("illegal","flag");},"unsupported");
+        });
+        TestRunner.finish(suite);
+    }
+}
+export {SettingsTests}

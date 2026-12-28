@@ -1,0 +1,123 @@
+import layout "./frame.pgl";
+import { Draw } from "./draw.pg";
+import {Fixed} from "packages/p3d/math/fixed.pg";
+// Interface quads use a uniform 1280 x 720 layout at every pixel density.
+component Display {
+    function image(game:Frame,id:int,x:int,y:int,w:int,h:int):void {
+        Draw.mesh(game,id,x,y,255,w,h,0,0,0);
+    }
+    function value(game:Frame,v:int,right:int,y:int,big:bool):void {
+        let w:int=20;
+        let h:int=31;
+        let base:int=170;
+        if(big){w=34;h=51;base=160;}
+        let x:int=right-w;
+        let n:int=Fixed.max(0,v);
+        this.image(game,base+n%10,x,y,w,h);
+        while(n>=10){
+            x=x-w+3;
+            n=n/10;
+            this.image(game,base+n%10,x,y,w,h);
+        }
+    }
+    function menuKeys(game:Frame):void {
+        if((game.buttons&131072)!=0){
+            this.image(game,156,74,572,520,37);
+            this.image(game,157,382,395,320,39);
+            return;
+        }
+        this.image(game,146,385,400,277,33);
+        if(game.mode==1){this.image(game,241,79,459,316,31);}
+        this.image(game,150,74,537,524,37);
+        this.image(game,151,74,576,535,37);
+        this.image(game,152,74,622,512,35);
+    }
+    function menu(game:Frame):void {
+        this.image(game,128,0,0,1235,720);
+        this.image(game,141,77,90,340,33);
+        if(game.mode==1){
+            this.image(game,140,64,161,653,124);
+            this.image(game,142,74,301,533,40);
+            this.image(game,143,77,382,268,62);
+        }else{
+            this.image(game,144+game.mode,76,189,613,71);
+            if(game.mode==3){
+                this.image(game,158,74,294,468,37);
+                this.image(game,144,77,382,268,62);
+            }else{
+                this.image(game,150+game.mode,74,294,506,38);
+                this.image(game,145,77,382,268,62);
+            }
+        }
+        this.menuKeys(game);
+        this.image(game,237-game.tracing,1006,600,236,31);
+        let id=238;
+        if(game.visuals==0){id=239;}
+        else if(game.visuals!=7){id=240;}
+        this.image(game,id,1006,635,236,31);
+    }
+    function health(game:Frame):void {
+        this.image(game,195,40,630,32,32);
+        this.value(game,game.player.health,179,620,true);
+        this.image(game,196,216,629,32,32);
+        this.value(game,game.player.armor,311,633,false);
+        this.image(game,134,40,678,140,6);
+        this.image(game,134,216,678,98,6);
+        if(game.player.health>0){this.image(game,133,40,678,game.player.health*140/100,6);}
+        if(game.player.armor>0){this.image(game,132,216,678,game.player.armor*98/100,6);}
+    }
+    function ammo(game:Frame):void {
+        let tag:int=180+game.gun.selected;
+        if(game.gun.selected==1){
+            this.value(game,game.gun.magazine,1155,620,true);
+            this.image(game,194,1159,633,23,28);
+            this.value(game,game.gun.reserve,1240,633,false);
+            if(game.gun.magazine+game.gun.reserve==0){tag=184;}
+            if(game.gun.reload>0){tag=183;}
+            this.image(game,134,1064,678,176,6);
+            this.image(game,133,1064,678,game.gun.magazine*176/30,6);
+        }else{
+            this.value(game,game.gun.rockets,1242,620,true);
+            if(game.gun.rockets==0){tag=184;}
+            this.image(game,132,1064,678,game.gun.rockets*176/18,6);
+        }
+        this.image(game,tag,1029,593,211,31);
+    }
+    function chip(game:Frame,k:int,x:int):void {
+        let id:int=134;
+        if((game.modules&k)!=0){id=132;}
+        this.image(game,id,x,35,31,31);
+        this.image(game,188+k,x,35,31,31);
+    }
+    function objective(game:Frame):void {
+        this.image(game,133,40,37,5,26);
+        let imageId=185+game.objective;
+        if(game.objective>=4){imageId=226+game.objective;}
+        this.image(game,imageId,57,34,280,31);
+        if(game.objective==0){this.chip(game,1,250);this.chip(game,2,287);}
+        if(game.objective==2){
+            this.image(game,191,570,29,140,27);
+            this.image(game,134,455,62,370,10);
+            this.image(game,136,455,62,game.bossHealth*370/1180,10);
+        }
+        this.image(game,193,1011,36,123,28);
+        this.value(game,game.kills,1175,35,false);
+        this.image(game,194,1182,38,20,23);
+        this.value(game,game.robots.length,1235,35,false);
+        if(game.boost>0){this.image(game,235,555,524,170,30);}
+        if(game.muted==1){this.image(game,192,1107,74,128,29);}
+        if(game.messageTicks>0){this.image(game,210+game.message,420,110,440,44);}
+    }
+    function paint(game:Frame):void {
+        if(game.mode!=2){this.menu(game);return;}
+        this.image(game,130,0,0,1280,164);
+        this.image(game,129,0,513,1280,207);
+        this.health(game);
+        this.ammo(game);
+        this.objective(game);
+        let h:int=20+game.gun.recoil/2;
+        this.image(game,197,640-h,360-h,h*2,h*2);
+        if(game.gun.hit>0){this.image(game,198,608,328,64,64);}
+    }
+}
+export {Display}

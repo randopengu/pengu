@@ -1,0 +1,64 @@
+import {Sys} from "./sys.pg";
+import {IO,Buffer} from "../../native/sys/io.pg";
+import {Arena,Memory} from "../../native/sys/memory.pg";
+import {Read} from "../../native/sys/read.pg";
+import {Json,JSON} from "../../native/sys/json.pg";
+
+component Zlib {
+    host function uncompress(dst:long,size:long,src:long,n:long):int;
+    host function compressBound(n:long):long;
+    host function compress2(dst:long,size:long,src:long,n:long,level:int):int;
+    host function crc32(seed:long,data:long,n:int):long;
+}
+struct Assets {
+    title:string,root:string,image:string,programs:string[],uniforms:string[],
+    data:long,size:int
+}
+component Resources {
+    function names(j:Json,key:string):string[] {
+        let list:string[]=[];
+        for(v of JSON.check(JSON.at(j,key),7).items){
+            list.push(Sys.safe(JSON.check(v,4).text));
+        }
+        return list;
+    }
+    function inflate(path:string,dst:long,size:int):void {
+        let mark=Arena.mark();
+        let b=Sys.load(path,268435456);
+        if(b.n<4 || Memory.get32(b.data)!=size){throw "invalid payload size";}
+        let out=Arena.alloc(8);
+        Memory.put64(out,size);
+        let status=Zlib.uncompress(dst,out,b.data+4,b.n-4);
+        if(status!=0 || Memory.get64(out)!=size){throw "invalid compressed payload";}
+        Arena.release(mark);
+    }
+    function load(path:string):Assets {
+        let file=Sys.canonical(path);
+        let root=Sys.directory(file);
+        let j=JSON.parse(Read.fromBuffer(Sys.load(file,1048576)));
+        let payload=Sys.join(root,Sys.safe(JSON.key(j,"payload")));
+        let header=IO.load(payload,4);
+        if(header.n<4){throw "missing payload size";}
+        let size=Memory.get32(header.data);
+        if(size<=0 || size>268435456){throw "inflated payload too large";}
+        let data=Arena.alloc(size);
+        this.inflate(payload,data,size);
+        let r:Assets={title:Sys.safe(JSON.key(j,"title")),root:root,
+            image:Sys.join(root,Sys.safe(JSON.key(j,"image"))),programs:this.names(j,"programs"),
+            uniforms:this.names(j,"uniforms"),data:data,size:size};
+        return r;
+    }
+    function slice(r:Assets,offset:int,bytes:long):long {
+        if(offset<0 || bytes<0 || bytes>r.size-offset){throw "resource range out of bounds";}
+        return r.data+offset;
+    }
+    function read(r:Assets,offset:int):int {return Memory.get32(this.slice(r,offset,4));}
+    function shader(r:Assets,slot:int,ext:string):string {
+        if(!bridgeU32Lt(slot,r.programs.length)){throw "unknown shader";}
+        let name=r.programs[slot];
+        if(!Sys.name(name)){throw "invalid shader basename";}
+        let text=Sys.text(r.root+"/shaders/"+name+"."+ext);
+        return "#version 330 core\n#define highp\n"+Sys.safe(text);
+    }
+}
+export {Resources,Assets,Zlib}

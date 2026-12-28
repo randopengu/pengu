@@ -1,0 +1,10 @@
+// Smoke: packages/graphics3d (Graphics3D + Primitives3D)
+import { Graphics3D, Primitives3D } from '../../../packages/graphics3d/index.pg';
+
+component Graphics3dPackageSmoke {
+    function main(): void {
+        let _s: int = Graphics3D.sinQ(90);
+        let _a: int = Primitives3D.abs(-3);
+        log("graphics3d ok");
+    }
+}

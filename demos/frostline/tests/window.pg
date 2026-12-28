@@ -1,0 +1,83 @@
+import {IO,Process,Bytes,Digest} from "packages/node";
+import {Inputs} from "./inputs.pg";
+
+struct Capture {hash:string,light:int,hud:string}
+
+component WindowCheck {
+    function ready(dir:string):bool {
+        let r=Process.run("identify",["-format","%k",dir+"/title.png"]);
+        IO.check(r.status==0,r.stderr);
+        return Inputs.number(r.stdout)>8192;
+    }
+    function levels(data:int[]):int {
+        let low:int[]=[255,255,255];
+        let high:int[]=[0,0,0];
+        let sum=0;
+        for(let i=0;i<data.length;i+=3){
+            for(k in 0..3){
+                let v=data[i+k];
+                if(v<low[k]){low[k]=v;}
+                if(v>high[k]){high[k]=v;}
+            }
+            sum+=(77*data[i]+150*data[i+1]+29*data[i+2])>>8;
+        }
+        IO.check(high[0]+high[1]+high[2]-low[0]-low[1]-low[2]>200,"Missing contrast");
+        return sum;
+    }
+    // The cross and ammo bar are drawn by Display.health and Display.ammo.
+    // Probe their centres so a slow renderer cannot pass with an old frame.
+    function hud(rgb:int[]):string {
+        let cross=(646*1280+56)*3;
+        if(rgb[cross]<200 || rgb[cross+2]>95){return "menu";}
+        let bar=(681*1280+1090)*3;
+        if(rgb[bar+2]>165 && rgb[bar]<115){return "plasma";}
+        if(rgb[bar]>160 && rgb[bar+2]<95){
+            let end=(681*1280+1236)*3;
+            if(rgb[end]>135 && rgb[end+2]<95){return "full";}
+            return "fired";
+        }
+        return "unknown";
+    }
+    function read(dir:string,name:string):Capture {
+        let path=dir+"/"+name+".png";
+        let dims=Process.run("identify",["-format","%w %h",path]);
+        IO.check(dims.status==0 && dims.stdout=="1280 720","Wrong size for "+name);
+        let source=Process.capture("convert",[path,"-depth","8","RGB:-"],"",10000);
+        let size=Bytes.size(source);
+        IO.check(Process.status(source)==0 && size==1280*720*3,"Invalid RGB capture "+name);
+        let hash=Digest.begin();
+        Digest.update(hash,source,0,size);
+        let data=Bytes.read(source,0,size);
+        Process.close(source);
+        return {hash:Digest.end(hash),light:this.levels(data),hud:this.hud(data)};
+    }
+    function frozen(dir:string):bool {
+        let paused=this.read(dir,"pause");
+        let repeat=this.read(dir,"paused");
+        let play=this.read(dir,"play");
+        return paused.hash==repeat.hash && paused.light<play.light;
+    }
+    function verify(dir:string):void {
+        let hashes:string[]=[];
+        let names:string[]=["title","play","pause","resume","restart"];
+        let expected:string[]=["menu","fired","menu","plasma","full"];
+        for(name of names){
+            let frame=this.read(dir,name);
+            IO.check(frame.hud==expected[hashes.length],"Unexpected HUD at "+name+" ("+frame.hud+")");
+            for(prior of hashes){IO.check(prior!=frame.hash,"Repeated screen at "+name);}
+            hashes.push(frame.hash);
+        }
+        IO.check(hashes[2]==this.read(dir,"paused").hash,"Simulation did not freeze");
+        IO.print("Window, movement, aim, fire, swap, pause, resume, restart and close passed.");
+    }
+    function main():int {
+        let args=Process.args();
+        let dir=args[1];
+        if(args[0]=="ready"){return this.ready(dir)?1:0;}
+        if(args[0]=="frozen"){return this.frozen(dir)?1:0;}
+        if(args[0]=="hud"){return this.read(dir,args[2]).hud==args[3]?1:0;}
+        IO.check(args[0]=="verify","Expected ready, frozen or verify");
+        this.verify(dir);
+        return 1;
+    }
+}

@@ -1,0 +1,11 @@
+component Relay {
+  function main():int {
+    let scores = [7, 10, 14, 18, 9];
+    let round = scores.slice(1, -1);
+    let total = 0;
+    for (points of round) {
+      total += points;
+    }
+    return total;
+  }
+}

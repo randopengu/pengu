@@ -1,0 +1,44 @@
+import {System,Path,Fs,Json,Process,Result} from "packages/node";
+import {Assert} from "packages/test";
+import {Browser} from "packages/test/browser.pg";
+
+component WebChecks {
+    function temp():string {
+        let dir=Fs.temp("")+"/Pengu SDK";Fs.mkdir(dir,true);return dir;
+    }
+    function run(dir:string,args:string[],error:string=""):Result {
+        let cli=[System.sdk()+"/tools/portable.mjs"].concat(args);
+        let child=Process.at(Process.node(),cli,dir,false,"",60000);
+        if(error==""){Assert.equal(child.status,0,child.stderr);}
+        else{
+            Assert.notEqual(child.status,0,"expected rejection");
+            Assert.includes(child.stderr,error);
+        }
+        return child;
+    }
+    function templates(dir:string,program:string):void {
+        let source=Path.absolute(program);
+        Fs.write(dir+"/index.html","<pengu-root></pengu-root>");
+        Fs.copy(source,dir+"/main.pgx");this.run(dir,["web"]);
+        Assert.isTrue(Fs.utf8(dir+"/dist/index.html").startsWith("<!doctype html>"));
+        this.run(dir,["web","--out","index.html"],"separate HTML output");
+        Fs.write(dir+"/wrong.html","<main></main>");
+        this.run(dir,["web","--template","wrong.html"],"Expected a pengu-root");
+        let text="<!doctype html><body><p id=\"keep\">Outside</p><pengu-root></pengu-root><pengu-root></pengu-root></body>";
+        Fs.write(dir+"/two.html",text);
+        this.run(dir,["web",source,"--template","two.html","--out","pair.html"]);
+        Assert.equal(Fs.utf8(dir+"/two.html"),text,"unaltered input");
+    }
+    function pair(dir:string,program:string):int {
+        this.templates(dir,program);
+        let id=Browser.start();Browser.page(id,1280,720,false,true);
+        for(file of ["dist/index.html","pair.html"]){
+            Browser.visit(id,dir+"/"+file);Browser.wait(id,"pengu-root[data-ready] >> nth=0");
+            if(file=="pair.html"){Browser.wait(id,"pengu-root[data-ready] >> nth=1");}
+        }
+        Assert.equal(Browser.text(id,"#keep"),"Outside");
+        Assert.equal(Browser.count(id,"pengu-root"),2);
+        return id;
+    }
+}
+export {WebChecks}

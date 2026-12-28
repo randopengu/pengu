@@ -1,0 +1,70 @@
+import {Json,Fs,IO,Process,System,MathLib} from "packages/node";
+import {Check} from "./check.pg";
+
+struct Timing {ms:decimal,stats:int}
+
+component IncrementalBench {
+    function library(i:int,width:int,name:string):string[] {
+        let rows=["component "+name+" {"];
+        for(n in 0..width){
+            rows.push("function part"+n+"(x:int):int {");
+            rows.push("    let y:int = (x+"+(i+n)+")*3;");
+            rows.push("    if (y<0){return 0-y;}");
+            rows.push("    return y+1;");rows.push("}");
+        }
+        rows.push("}");rows.push("export { "+name+" }");
+        return rows;
+    }
+    function project(work:string,count:int=20,width:int=20):string {
+        let imports:string[]=[];
+        for(i in 0..count){
+            let name="Block"+i;
+            Fs.createLines(work+"/lib"+i+".pg",this.library(i,width,name));
+            imports.push("import { "+name+" } from \"./lib"+i+".pg\";");
+        }
+        let app=work+"/bench.pg";
+        imports.push("component App { function main():int{return Block0.part0(1);} }");
+        Fs.createLines(app,imports);return app;
+    }
+    function duration(dir:string,app:string,cached:bool):Timing {
+        let exe=System.env("PENGU_BENCH_BIN");
+        if(exe==""){exe=Check.file("bin/pengu");}
+        let args=["check",app];
+        if(cached){args.push("--cache-dir");args.push(dir+"/cache");}
+        let p=Check.command(System.sdk(),exe,args,0,30000);
+        let nanos=Json.numeric(Json.get(Json.parse(p.stdout),"frontend_ns"));
+        let data:Timing={ms:nanos/1000000.0,stats:cached?Json.get(Json.parse(p.stderr),"incremental"):0};
+        return data;
+    }
+    function round(ms:decimal):int {return Json.real(MathLib.round(ms*1000.0)/1000.0);}
+    function median(samples:decimal[]):int {
+        for(i in 1..samples.length){
+            let j=i;let value=samples[i];
+            while(j>0 && samples[j-1]>value){samples[j]=samples[j-1];j--;}
+            samples[j]=value;
+        }
+        return this.round(samples[samples.length/2]);
+    }
+    function main():void {
+        let dir=Check.temp();let app=this.project(dir);let file=dir+"/lib0.pg";
+        let original=Fs.utf8(file);let first=this.duration(dir,app,true);
+        let clean:decimal[]=[];let warm:decimal[]=[];let edit:decimal[]=[];let last=0;
+        for(i in 0..7){
+            clean.push(this.duration(dir,app,false).ms);
+            let hit=this.duration(dir,app,true);warm.push(hit.ms);
+            Check.expect(Json.yes(hit.stats,"image_reused") && Json.num(hit.stats,"lowered")==0,"warm build");
+            Fs.write(file,StringUtils.replace(original,"y+1;","y+"+(i+2)+";"));
+            let changed=this.duration(dir,app,true);
+            last=changed.stats;
+            Check.expect(Json.num(last,"lowered")==1,"only one function changed");edit.push(changed.ms);
+        }
+        let report=Json.object();let medians=Json.object();
+        Json.put(report,"first_ms",this.round(first.ms));
+        Json.setInt(report,"functions",Json.num(first.stats,"lowered"));
+        Json.setInt(report,"modules",Json.num(first.stats,"parsed"));Json.setInt(report,"runs",warm.length);
+        Json.put(medians,"clean",this.median(clean));Json.put(medians,"warm",this.median(warm));
+        Json.put(medians,"one_edit",this.median(edit));Json.put(report,"frontend_median_ms",medians);
+        Json.put(report,"change",last);IO.print(Json.dump(report));
+    }
+}
+export {IncrementalBench}

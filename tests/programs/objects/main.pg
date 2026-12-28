@@ -1,0 +1,17 @@
+import { Depot } from "./depot.pg";
+component World {
+    state { depots:Depot[]=[]; started:int=0; }
+    constructor(){ this.depots=[Depot(1),Depot(21)]; }
+    function init():void { this.started=this.started+1; }
+    function total():int { return this.depots[0].combined(this.depots[1]); }
+    function increase():int {
+        this.depots[0].add(4);
+        return this.depots[0].count();
+    }
+    function available():int {return this.depots[0].available;}
+    function staticValue():int{return Depot.base();}
+    function startedNow():int{return this.started;}
+    function label():string{return this.depots[0].name();}
+    function identity():bool{return this.depots[0].self()==this.depots[0] && this.depots[0]!=this.depots[1];}
+    function main():int{return this.total();}
+}

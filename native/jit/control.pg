@@ -1,0 +1,155 @@
+import {Counted} from "./counted.pg";
+import {IR} from "../llvm/ir.pg";
+import {Frame,Context} from "./frame.pg";
+import {Op} from "../image/model.pg";
+import {Value} from "./value.pg";
+
+component Control {
+    function raise(c:Context,q:Op):void {
+        let v=Frame.arg(c,0);
+        if(q.x>=0){
+            IR.fmt(c.o,"  store i64 %v$, ptr %s0\n",v);
+            Frame.jump(c,q.x);
+        }else{
+            IR.fmt(c.o,"  store i64 %v$, ptr %thrown\n",v);
+            Frame.fail(c,11);c.live=false;
+        }
+    }
+    function branch(c:Context,q:Op):void {
+        if(q.tag==18){Frame.jump(c,q.x);return;}
+        let yes=IR.expr(c.o,"icmp ne i64 %v$, 0",Frame.arg(c,0));
+        IR.fmt(c.o,"  br i1 %v$, label %then#, label %b~\nthen#:\n",yes,Frame.target(c,c.pc),Frame.target(c,q.x));
+    }
+    function simple(c:Context,q:Op):void {
+        if(q.tag==20){return;}
+        if(q.tag==21){
+            Frame.result(c);
+            c.live=false;return;
+        }
+        if(q.tag==22){Frame.fail(c,9);c.live=false;return;}
+        if(q.tag==23){Frame.guard(c,IR.expr(c.o,"icmp eq i64 %v$, 0",Frame.arg(c,0)),7);return;}
+        IR.fmt(c.o,"  call void @pg_log(i64 %run, i32 $, i64 %v#)\n",q.x,Frame.arg(c,0));
+        Frame.check(c);
+    }
+    function direct(c:Context,id:int,handler:int):void {
+        let v=IR.expr(c.o,"call i64 @f$(i64 %run, i32 %next, i1 false)",id);
+        Frame.check(c,handler);
+        if(c.p.methods[id].result!=3){Frame.put(c,v);}
+    }
+    function invoke(c:Context,q:Op):void {
+        if(q.arity>0){
+            IR.fmt(c.o,"  call void @llvm.memcpy.p0.p0.i64(ptr %child, ptr %s$, i64 #, i1 false)\n",c.slot,q.arity*8);
+        }
+        this.direct(c,q.x,q.tag==28?q.y:-1);
+    }
+    function targets(c:Context,q:Op):int[] {
+        let out:int[]=[];
+        for(t of c.p.closures){
+            if(t.ty!=q.x){continue;}
+            let dup=false;
+            for(id of out){if(id==t.target){dup=true;break;}}
+            if(!dup){out.push(t.target);}
+        }
+        return out;
+    }
+    function closure(c:Context,q:Op):void {
+        let o=c.o;
+        let target=IR.expr(o,"call i32 @pg_capture(i64 %run, i32 %v$, i32 %next, i32 #)",Frame.address(c),q.arity-1);
+        let possible=this.targets(c,q);
+        IR.fmt(o,"  switch i32 %v$, label %invalid# [\n",target,c.pc);
+        for(id of possible){IR.fmt(o,"    i32 $, label %invoke#_$\n",id,c.pc);}
+        IR.fmt(o,"  ]\ninvalid$:\n",c.pc);
+        Frame.fail(c,9);
+        for(id of possible){
+            IR.fmt(o,"invoke$_#:\n",c.pc,id);
+            this.direct(c,id,q.y);
+            IR.fmt(o,"  br label %joined$\n",c.pc);
+        }
+        IR.fmt(o,"joined$:\n",c.pc);
+    }
+    function store(c:Context,q:Op):void {
+        let changed=IR.expr(c.o,"call i32 @pg_change(i64 %run, i32 $, i64 %v#)",q.x,Frame.arg(c,0));
+        if(c.p.effects.length==0){return;}
+        Frame.check(c);
+        let yes=IR.expr(c.o,"icmp ne i32 %v$, 0",changed);
+        IR.fmt(c.o,"  br i1 %v$, label %watch#, label %done#\nwatch#:\n",yes,c.pc);
+        for(event of c.p.effects){
+            if(event.slot==q.x){this.direct(c,event.target,-1);}
+        }
+        IR.fmt(c.o,"  br label %done$\ndone$:\n",c.pc);
+    }
+    function emit(c:Context,q:Op):void {
+        let k=q.tag;
+        if(k==17 || k==28){this.invoke(c,q);return;}
+        if(k==18 || k==19){this.branch(c,q);return;}
+        if(k==29){this.raise(c,q);return;}
+        if(k==32){this.store(c,q);return;}
+        if(k==41){this.closure(c,q);return;}
+        if(k<=24){this.simple(c,q);return;}
+        let result=IR.expr(c.o,"call i64 @pg_task(i64 %run, i32 $, i32 #, i32 %v~)",c.id,c.pc,Frame.address(c));
+        Frame.check(c);
+        if(k!=42){Frame.put(c,result);}
+    }
+    function isControl(k:int):bool {
+        return (k>=17 && k<=24) || k==28 || k==29 || k==32 || (k>=41 && k<=44);
+    }
+    // Debit adjacent, infallible scalar work as one region. Stop at each
+    // edge, side effect, call, allocation or potential failure, including
+    // the terminating instruction in the charge.
+    function scalar(q:Op):bool {
+        let k=q.tag;
+        if(k<=4 || k==16 || k==20 || k==25){return true;}
+        if(k==15){return q.x!=47 && q.x!=37 && q.x!=65536;}
+        return this.constant(k);
+    }
+    function constant(k:int):bool {return k==26 || k==27 || k==30 || k==31 || k==36 || k==45;}
+    function cost(c:Context):int {
+        let code=c.f.code;
+        let i=c.pc;
+        while(i+1<code.length && this.scalar(code[i])){
+            if(code[i+1].block || code[i+1].sp<0){break;}
+            i++;
+        }
+        return i-c.pc+1;
+    }
+    function dispatch(c:Context,q:Op):void {
+        if(q.tag==47){
+            let at=Frame.address(c);
+            Frame.push(c,IR.expr(c.o,"call i64 @pg_utf8(i64 %run, i32 $, i32 %v#)",q.x,at));
+        }else if(this.isControl(q.tag)){this.emit(c,q);}
+        else{Value.emit(c,q);}
+    }
+    function fast(c:Context,head:int):void {
+        let end=Counted.proof(c.f,head,c.osr);
+        if(end==0){return;}
+        Counted.dispatch(c.o,c.f,head,end);
+        c.live=false;c.fastEnd=end;
+        this.span(c,head,end);
+        IR.fmt(c.o,"slow$:\n",head);
+        c.live=true;c.fastEnd=0;c.pc=head;c.slot=0;
+    }
+    function span(c:Context,start:int,end:int):void {
+        let charged=0;
+        for(pc in start..end){
+            let q=c.f.code[pc];
+            if(q.sp<0){continue;}
+            c.pc=pc;c.slot=q.sp-q.arity;
+            if(q.block){
+                Frame.label(c);
+                if(c.fastEnd==0){this.fast(c,pc);}
+            }
+            if(!c.live){throw "missing verifier block";}
+            if(c.points.length!=0 && c.points[pc]!=0){
+                IR.fmt(c.o,"  call void @pg_profile_line(i64 %run, i32 $)\n",c.points[pc]);
+            }
+            if(charged==0){charged=this.cost(c);Frame.charge(c,charged);}
+            charged--;
+            this.dispatch(c,q);
+        }
+    }
+    function body(c:Context):void {
+        this.span(c,0,c.f.code.length);
+        IR.text(c.o,"}\n");
+    }
+}
+export {Control}

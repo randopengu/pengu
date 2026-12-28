@@ -1,0 +1,36 @@
+import {Source,Scan} from "packages/source";
+import {Binding,Bind} from "./bindings.pg";
+import {Styles} from "./styles.pg";
+import {Render} from "./render.pg";
+
+struct PageSource {name:string,html:string,css:string}
+struct Fragments {name:string,parts:string[],css:string}
+component Document {
+    function page(file:string,data:string):PageSource {
+        let args:Binding[]=[];
+        return this.parse(file,data,args);
+    }
+    function parse(file:string,data:string,bindings:Binding[]):PageSource {
+        let page=this.compile(file,data,bindings);
+        return {name:page.name,html:page.parts.join(""),css:page.css};
+    }
+    function compile(file:string,data:string,bindings:Binding[]):Fragments {
+        let s=Scan.open(file,data);Scan.space(s);
+        if(Scan.name(s)!="document"){Scan.fail(s,"Expected a PGX document");}
+        Scan.space(s);let name=Scan.name(s);Scan.space(s);Scan.want(s,123);
+        let css="";let slots:Binding[]=[];
+        for(b of bindings){slots.push(b);}
+        Scan.space(s);
+        if(Scan.starts(s,"style")){
+            Scan.name(s);Scan.space(s);css=Styles.block(s);
+            slots.push(Bind.markup("styles","<style>"+css+"</style>"));
+            Scan.space(s);
+        }
+        if(Scan.name(s)!="render"){Scan.fail(s,"Expected render");}
+        Scan.space(s);
+        let html=Render.block(s,slots);
+        Scan.space(s);Scan.want(s,125);Scan.end(s);
+        return {name:name,parts:html,css:css};
+    }
+}
+export {Document,PageSource,Fragments,Bind,Binding,Styles}

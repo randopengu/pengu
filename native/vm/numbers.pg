@@ -1,0 +1,141 @@
+import {Run,State} from "./state.pg";
+import {Pointer} from "../sys/memory.pg";
+component Numeric {
+    function unary(k:int,t:int,x:long):long {
+        if(k==43){return x;}
+        if(k==33){return x^1;}
+        if(t==1){return bridgeZeroExtend(-bridgeNarrow(x));}
+        if(t==5){return -x;}
+        if(t==8){return x^2147483648;}
+        return x^ -9223372036854775808;
+    }
+    function intBits(k:int,a:int,b:int):int {
+        if(k==38){return a&b;}
+        if(k==124){return a|b;}
+        if(k==94){return a^b;}
+        if(k==15420){return a<<b;}
+        return a>>b;
+    }
+    function intMath(r:Run,k:int,a:int,b:int):int {
+        if(k==43){return a+b;}
+        if(k==45){return a-b;}
+        if(k==42){return a*b;}
+        if(k==47 || k==37 || k==65536){return this.divideInt(r,k,a,b);}
+        return this.intBits(k,a,b);
+    }
+    function divideInt(r:Run,k:int,a:int,b:int):int {
+        if(b==0){r.status=k==37?4:2;return 0;}
+        if(k==65536){return bridgeU32Div(a,b);}
+        if(k==37){return b== -1?0:a%b;}
+        if(a== -2147483648 && b== -1){r.status=3;return 0;}
+        return a/b;
+    }
+    function longMath(r:Run,k:int,a:long,b:long):long {
+        if(k==43){return a+b;}
+        if(k==45){return a-b;}
+        if(k==42){return a*b;}
+        if(k==47 || k==37){return this.divideLong(r,k,a,b);}
+        return this.longBits(k,a,b);
+    }
+    function longBits(k:int,a:long,b:long):long {
+        if(k==38){return a&b;}
+        if(k==124){return a|b;}
+        if(k==94){return a^b;}
+        if(k==15420){return a<<b;}
+        return a>>b;
+    }
+    function divideLong(r:Run,k:int,a:long,b:long):long {
+        if(b==0){r.status=k==37?4:2;return 0;}
+        if(k==37){return b== -1?0:a%b;}
+        if(a== -9223372036854775808 && b== -1){r.status=3;return 0;}
+        return a/b;
+    }
+    function order(k:int):bool {return k==60 || k==62 || k==15421 || k==15933;}
+    function compare(k:int,a:long,b:long):bool {
+        if(k==60){return a<b;}
+        if(k==62){return a>b;}
+        if(k==15421){return a<=b;}
+        return a>=b;
+    }
+    function relation(k:int,a:decimal,b:decimal):bool {
+        if(k==15677){return a==b;}
+        if(k==8509){return a!=b;}
+        if(k==60){return a<b;}
+        if(k==62){return a>b;}
+        if(k==15421){return a<=b;}
+        return a>=b;
+    }
+    function realMath(k:int,a:decimal,b:decimal):long {
+        if(k==43){return Pointer.number(a+b);}
+        if(k==45){return Pointer.number(a-b);}
+        if(k==42){return Pointer.number(a*b);}
+        if(k==47){return Pointer.number(a/b);}
+        return Pointer.boolean(this.relation(k,a,b));
+    }
+    function singleMath(k:int,a:decimal,b:decimal):long {
+        if(k==43){return this.low(bridgeF32Add(a,b));}
+        if(k==45){return this.low(bridgeF32Sub(a,b));}
+        if(k==42){return this.low(bridgeF32Mul(a,b));}
+        if(k==47){return this.low(bridgeF32Div(a,b));}
+        return Pointer.boolean(this.relation(k,a,b));
+    }
+    function low(x:decimal):long {return bridgeZeroExtend(bridgeF32ToBits(x));}
+    function integer(r:Run,k:int,t:int,a:long,b:long):long {
+        if(k==15677){return Pointer.boolean(a==b);}
+        if(k==8509){return Pointer.boolean(a!=b);}
+        if(this.order(k)){
+            if(t==1){return Pointer.boolean(this.compare(k,bridgeNarrow(a),bridgeNarrow(b)));}
+            return Pointer.boolean(this.compare(k,a,b));
+        }
+        if(t==1){return bridgeZeroExtend(this.intMath(r,k,bridgeNarrow(a),bridgeNarrow(b)));}
+        return this.longMath(r,k,a,b);
+    }
+    function binary(r:Run,k:int,t:int,a:long,b:long):long {
+        if(t==6){return this.realMath(k,Pointer.real(a),Pointer.real(b));}
+        if(t==8){return this.singleMath(k,bridgeF32Bits(bridgeNarrow(a)),bridgeF32Bits(bridgeNarrow(b)));}
+        return this.integer(r,k,t,a,b);
+    }
+    function cast(a:int,b:int,x:long):long {
+        if(b==5){return bridgeSignExtend(bridgeNarrow(x));}
+        if(a==1){
+            let v:decimal=bridgeNarrow(x);
+            if(b==6){return Pointer.number(v);}
+            return this.low(v);
+        }
+        if(a==8){return Pointer.number(bridgeF32Bits(bridgeNarrow(x)));}
+        return this.low(Pointer.real(x));
+    }
+    function bridge(k:int,x:long,y:long):long {
+        if(k==0){return Pointer.number(bridgeF32Bits(bridgeNarrow(x)));}
+        if(k<=2){return bridgeI64Bits(bridgeNarrow(x),bridgeNarrow(y));}
+        if(k==3){return bridgeSignExtend(bridgeNarrow(x));}
+        if(k==4){return x;}
+        if(k==5 || k==12){return bridgeZeroExtend(bridgeNarrow(x));}
+        if(k==11){return bridgeZeroExtend(bridgeNarrow(x>>32));}
+        return this.floatBridge(k,Pointer.real(x),Pointer.real(y));
+    }
+    function floatBridge(k:int,x:decimal,y:decimal):long {
+        if(k==6){return Pointer.number(bridgeRoundF32(x));}
+        if(k==7){return Pointer.number(bridgeF32Sqrt(x));}
+        if(k==8){return Pointer.number(bridgeF64Sqrt(x));}
+        if(k==9){return Pointer.number(bridgeF64Abs(x));}
+        if(k==10){return this.low(x);}
+        if(k==13){return Pointer.number(bridgeF32Add(x,y));}
+        if(k==14){return Pointer.number(bridgeF32Sub(x,y));}
+        if(k==15){return Pointer.number(bridgeF32Mul(x,y));}
+        return Pointer.number(bridgeF32Div(x,y));
+    }
+    function unsignedOp(r:Run,k:int,a:int,b:int):long {
+        if(k==17){return bridgeZeroExtend(this.divideInt(r,65536,a,b));}
+        if(k==18){
+            if(b==0){return State.fail(r,4);}
+            return bridgeZeroExtend(bridgeU32Rem(a,b));
+        }
+        if(k==19){return bridgeZeroExtend(bridgeU32Shr(a,b));}
+        if(k==20){return Pointer.boolean(bridgeU32Lt(a,b));}
+        if(k==21){return Pointer.boolean(bridgeU32Le(a,b));}
+        if(k==22){return Pointer.boolean(bridgeU32Gt(a,b));}
+        return Pointer.boolean(bridgeU32Ge(a,b));
+    }
+}
+export {Numeric}

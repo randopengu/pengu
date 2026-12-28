@@ -1,0 +1,39 @@
+document Player {
+style {
+html,body{margin:0;background:#050b10;color:#c7f6ff}
+pengu-root{display:grid;placeItems:center;position:relative;width:100%;height:100dvh;
+  overflow:hidden;font:600 15px system-ui;touchAction:none;userSelect:none}
+pengu-root canvas{display:block;width:min(100%,177.77778dvh);height:auto;aspectRatio:16/9;outline:0}
+#load{position:absolute;display:grid;justifyItems:center;gap:20px;lineHeight:1.65;
+  textAlign:center;maxWidth:90%;whiteSpace:pre-wrap;pointerEvents:none}
+#load progress{appearance:none;display:block;width:56px;height:56px;border:0;borderRadius:50%;
+  background:conic-gradient(#ff893c 0 12%,#23424d 12% 42%,#6beaff 86%,#ecffff);
+  maskImage:radial-gradient(farthest-side,transparent calc(100% - 5px),black calc(100% - 4px));
+  animation:pengu-spin 1s linear infinite}
+#load progress::-webkit-progress-bar{background:none}
+#load progress::-webkit-progress-value{background:none}
+#load progress::-moz-progress-bar{background:none}
+@keyframes pengu-spin{to{transform:rotate(1turn)}}
+@media(prefers-reduced-motion:reduce){#load progress{animationDuration:6s}}
+@media(forced-colors:active){#load progress{forcedColorAdjust:none;background:conic-gradient(CanvasText 65%,Canvas 65%)}}
+#touch{position:absolute;inset:0;pointerEvents:none}
+#touch button,#stick{color:white;border:1.3px solid #ddf9ff92;background:#0c20348c;backdropFilter:blur(2px);
+  borderRadius:50%;width:13vmin;height:13vmin;font:700 3.5vmin system-ui;position:absolute;pointerEvents:auto}
+#stick{width:26vmin;height:26vmin;left:9vmin;bottom:18vmin;pointerEvents:none;display:grid;placeItems:center}
+#knob{width:44%;height:44%;background:#c6f1ff88;borderRadius:50%}
+#touch button:active{background:#fb6c2bea}
+#touch button:nth-of-type(1){bottom:25vmin;right:7vmin}
+#touch button:nth-of-type(2){bottom:17vmin;right:24vmin}
+#touch button:nth-of-type(3){bottom:42vmin;right:7vmin}
+#touch button:nth-of-type(4){top:12vmin;right:7vmin;width:10vmin;height:10vmin}
+@media(orientation:portrait){
+  #stick{bottom:12%}
+  #touch button:nth-of-type(1){bottom:17%}
+  #touch button:nth-of-type(2){bottom:12%}
+  #touch button:nth-of-type(3){bottom:24%}
+  #touch button:nth-of-type(4){top:38%}
+}
+}
+render {
+<div id="load"><progress aria-labelledby="load-text"></progress><span id="load-text">{message}</span></div>}
+}

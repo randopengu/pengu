@@ -1,0 +1,91 @@
+import {IO} from "./io.pg";
+import {Raw,Cursor} from "./raw.pg";
+import {Lex,Vocab} from "./vocabulary.pg";
+
+struct Index {pos:int[],id:int[]}
+component Gpt {
+    function decoder():int[] {
+        let table:int[]=arrayFill(512,-1);
+        let code=256;
+        for(let i=0;i<256;i=i+1){
+            if(i<33 || (i>126 && i<161) || i==173){
+                table[code]=i;
+                code=code+1;
+            }else{table[i]=i;}
+        }
+        return table;
+    }
+    function decode(c:Cursor,v:Lex,id:int,at:int,table:int[]):void {
+        let end=v.offsets[id];
+        let i=at;
+        while(i<c.at){
+            let x=Raw.byte(c.data,i);
+            if(x>=194 && x<=199 && i+1<c.at){
+                let ch=((x&31)<<6)|(Raw.byte(c.data,i+1)&63);
+                if(table[ch]>=0){x=table[ch];i=i+1;}
+            }
+            v.pieces[end]=x;
+            end=end+1;
+            i=i+1;
+        }
+        Vocab.insert(v,id,end);
+    }
+    // Resolve the encoded merge strings against the original UTF-8 bytes.
+    // Ignore exactly one separator for the joined token. This avoids allocating
+    // three transient strings per rule or conflating non-ASCII special tokens.
+    function equal(c:Cursor,at:int,first:int,end:int,skip:int):bool {
+        let n=end-first;
+        if(skip>=first && skip<end){n=n-1;}
+        if(Raw.word(c.data,at-8)!=n){return false;}
+        let p=at;
+        for(let i=first;i<end;i=i+1){
+            if(i!=skip){
+                if(Raw.byte(c.data,p)!=Raw.byte(c.data,i)){return false;}
+                p=p+1;
+            }
+        }
+        return true;
+    }
+    function slot(c:Cursor,t:Index,first:int,end:int,skip:int):int {
+        let h=5381;
+        for(let i=first;i<end;i=i+1){
+            if(i!=skip){h=h*33+Raw.byte(c.data,i);}
+        }
+        h=(h^(h>>16))&524287;
+        for(let j=0;j<524288;j=j+1){
+            let id=t.id[h];
+            if(id<0 || this.equal(c,t.pos[id],first,end,skip)){return h;}
+            h=(h+1)&524287;
+        }
+        IO.check(false,"Token dictionary full");
+        return 0;
+    }
+    function rule(c:Cursor,t:Index,v:Lex,i:int):void {
+        let start=Raw.stringAt(c);
+        let sp=start;
+        while(sp<c.at && Raw.byte(c.data,sp)!=32){sp=sp+1;}
+        if(sp<=start || sp+1>=c.at){IO.check(false,"Invalid GGUF merge");}
+        let left=t.id[this.slot(c,t,start,sp,-1)];
+        let right=t.id[this.slot(c,t,sp+1,c.at,-1)];
+        let joined=t.id[this.slot(c,t,start,c.at,sp)];
+        Vocab.rule(v,i,left,right,joined);
+    }
+    function load(c:Cursor,tokens:int,merges:int):Lex {
+        let t:Index={pos:arrayFill(248320,0),id:arrayFill(524288,-1)};
+        let v=Vocab.make();
+        let table=this.decoder();
+        c.at=tokens;
+        for(let i=0;i<248320;i=i+1){
+            let pos=Raw.stringAt(c);
+            t.pos[i]=pos;
+            let h=this.slot(c,t,pos,c.at,-1);
+            if(t.id[h]<0){t.id[h]=i;}
+            this.decode(c,v,i,pos,table);
+        }
+        Vocab.check(v);
+        c.at=merges;
+        for(let i=0;i<247587;i=i+1){this.rule(c,t,v,i);}
+        return v;
+    }
+}
+export {Gpt}

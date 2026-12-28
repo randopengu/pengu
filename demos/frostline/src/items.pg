@@ -1,0 +1,75 @@
+import layout "./frame.pgl";
+import {Events} from "./events.pg";
+import { Damage } from "./damage.pg";
+import {Slabs} from "./slabs.pg";
+import {Relay} from "./relay.pg";
+import {Fixed} from "packages/p3d/math/fixed.pg";
+component Supplies {
+    function put(game:Frame,n:int,k:int,x:int,y:int,z:int):void {
+        let i:int=n;
+        game.items[i].kind=k;game.items[i].x=x;game.items[i].y=y+62;game.items[i].z=z;
+    }
+    function load(game:Frame):void {
+        this.put(game,0,1,-1370,336,1135);
+        this.put(game,1,2,1370,336,1240);
+        this.put(game,2,3,-912,0,135);
+        this.put(game,3,3,885,0,1560);
+        this.put(game,4,4,935,0,460);
+        this.put(game,5,5,-111,336,1645);
+        this.put(game,6,6,-615,0,1290);
+        this.put(game,7,3,0,0,2400);
+        this.put(game,8,4,-182,0,2730);
+        this.put(game,9,6,185,0,2730);
+        this.put(game,10,5,0,0,2730);
+        this.put(game,11,6,-1215,0,4310);
+        this.put(game,12,3,1220,0,4265);
+        this.put(game,13,4,-596,0,5060);
+        this.put(game,14,4,-290,0,-1440);
+        this.put(game,15,5,1450,336,798);
+        this.put(game,16,3,0,0,5810);
+        this.put(game,17,5,0,0,6040);
+        this.put(game,18,4,0,0,6260);
+        this.put(game,19,6,-138,0,6260);
+        this.put(game,20,3,-1805,400,8060);
+        this.put(game,21,6,1805,400,8060);
+        this.put(game,22,5,550,400,8390);
+        this.put(game,23,4,0,400,7830);
+    }
+    function take(game:Frame,k:int):bool {
+        if(k<=2){game.modules=game.modules|k;Events.note(game,k);return true;}
+        if(k==3 && game.player.health<100){game.player.health=Fixed.min(100,game.player.health+41);return true;}
+        if(k==4 && game.gun.reserve<180){game.gun.reserve=Fixed.min(180,game.gun.reserve+75);return true;}
+        if(k==5 && game.player.armor<100){game.player.armor=Fixed.min(100,game.player.armor+50);return true;}
+        if(k==6 && game.gun.rockets<18){game.gun.rockets=Fixed.min(18,game.gun.rockets+6);return true;}
+        return false;
+    }
+    function check(game:Frame,i:int):void {
+        if(game.items[i].kind==0){
+            if(game.items[i].respawn>0){game.items[i].respawn=game.items[i].respawn-1;}
+            if(game.items[i].respawn==1){game.items[i].kind=game.items[i].original;}
+            return;
+        }
+        if(!Fixed.near(game.items[i].x-game.player.x,game.items[i].y-game.player.y-77,game.items[i].z-game.player.z,128)){return;}
+        if(!this.take(game,game.items[i].kind)){return;}
+        if(game.items[i].kind>2){game.items[i].original=game.items[i].kind;game.items[i].respawn=1420;}
+        game.items[i].kind=0;
+        game.pickupFlash=18;
+        Events.sound(game,512);
+    }
+    function gate(game:Frame):void {
+        if(game.modules!=3){return;}
+        if(game.objective==0){game.objective=1;Events.note(game,3);Events.sound(game,1024);}
+        if(game.gateLift<480){
+            game.gateLift=Slabs.lift(game,game.gateOffset,game.gateLift);
+        }
+        if(game.player.z>2820){Damage.alert(game);}
+        Relay.progress(game);
+    }
+    function tick(game:Frame):void {
+        let i:int=0;
+        game.pickupFlash=Fixed.max(0,game.pickupFlash-1);
+        while(i<game.items.length){this.check(game,i);i=i+1;}
+        this.gate(game);
+    }
+}
+export {Supplies}

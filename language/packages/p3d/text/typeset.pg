@@ -1,0 +1,42 @@
+import {TrueType,Face} from "./truetype.pg";
+import {Outlines} from "./outlines.pg";
+import {Ink} from "./ink.pg";
+import {Pixels} from "../math/pixels.pg";
+
+component Type {
+    state {fonts:Face[]=[];}
+    function clear():void {this.fonts=[];}
+    function load(bytes:int[]):int {
+        this.fonts.push(TrueType.face(bytes));
+        return this.fonts.length-1;
+    }
+    function width(word:string,size:int,face:int=0):decimal {
+        let f=this.fonts[face];
+        let total=0;
+        for(let i=0;i<word.length;i=i+1){
+            total=total+TrueType.advance(f,TrueType.id(f,word[i]));
+        }
+        return total*1.0*size/f.em;
+    }
+    function write(word:string,x:decimal,y:decimal,size:int,color:int,face:int=0):decimal {
+        let f=this.fonts[face];
+        let scale=size*1.0/f.em;
+        let pos=x;
+        for(let i=0;i<word.length;i=i+1){
+            let g=TrueType.id(f,word[i]);
+            Outlines.draw(f,g,pos,y,scale,color);
+            pos=pos+scale*TrueType.advance(f,g);
+        }
+        return pos;
+    }
+    function label(word:string,size:int,ink:int,face:int=0,align:int=0):void {
+        let w=Ink.width();
+        let len=this.width(word,size,face);
+        if(len>w-4){throw "Label too wide: "+word+" "+StringUtils.intToString(Pixels.ceil(len));}
+        let x=(w-len)/2.0;
+        if(align<0){x=4.0;}
+        if(align>0){x=w-len-5;}
+        this.write(word,x,Ink.height()*0.5+size*0.345,size,ink,face);
+    }
+}
+export {Type}

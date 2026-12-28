@@ -1,0 +1,28 @@
+import {PortableJson} from "./portable.pg";
+
+// Compatibility surface for the original fragment helpers.
+component JsonMinimal {
+    function trimWs(s:string):string {return s.trim();}
+    function escapeCharCode(c:int):string {return this.encodeString(StringUtils.fromUnits([c])).slice(1,-1);}
+    function encodeString(value:string):string {
+        return PortableJson.quote(value);
+    }
+    function encodeInt(n:int):string {return `${n}`;}
+    function encodeBool(b:bool):string {return b?"true":"false";}
+    function encodeNull():string {return "null";}
+    function encodeIntArray2(a:int,b:int):string {return `[${a},${b}]`;}
+    function encodeIntArray3(a:int,b:int,c:int):string {return `[${a},${b},${c}]`;}
+    function parseIntFragment(s:string):int {
+        let t=this.trimWs(s);
+        let neg=t.startsWith("-");
+        let n=0;
+        for(let i=neg?1:0;i<t.length;i++){
+            if(t[i]<48 || t[i]>57){return 0;}
+            n=n*10+(t[i]-48);
+        }
+        return neg?-n:n;
+    }
+    function parseBoolFragment(s:string):bool {return this.trimWs(s)=="true";}
+    function isNullFragment(s:string):bool {return this.trimWs(s)=="null";}
+}
+export {JsonMinimal}

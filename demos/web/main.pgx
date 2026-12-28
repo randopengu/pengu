@@ -1,0 +1,15 @@
+component Score {
+    state { hits:int=0; }
+    relation points():int { this.hits*100 }
+    function hit():void {this.hits++;}
+    function reset():void {this.hits=0;}
+    render {
+        <main>
+            <header>FROSTLINE  /  TRAINING</header>
+            <h1>{this.points}</h1>
+            <p>{"Targets hit: "+this.hits}</p>
+            <button on:click={this.hit}>Hit target</button>
+            <button on:click={this.reset}>Reset</button>
+        </main>
+    }
+}

@@ -1,0 +1,63 @@
+import {Arena,Memory} from "../../../native/sys/memory.pg";
+import {IO} from "../../../native/sys/io.pg";
+import {Parse} from "../../../native/sys/parse.pg";
+import {Utf} from "../../../native/sys/utf8.pg";
+import {Machine} from "../engine.pg";
+import {Call} from "../call.pg";
+
+struct Timer { id:int,deadline:long,index:int }
+struct Queue { next:int,items:Timer[] }
+component TableAPI {
+    host function wasm_runtime_get_export_table_inst(inst:long,name:long,table:long):int;
+    host function wasm_table_get_func_inst(inst:long,table:long,index:int):long;
+    host function usleep(micros:int):int;
+}
+component Timers {
+    function open():Queue {let q:Queue={next:0,items:[]};return q;}
+    function now():long {return IO.nanos()/1000000;}
+    function schedule(q:Queue,index:int,delay:int,now:long):int {
+        if(index<0 || delay<0){return 0;}
+        let t:Timer={id:q.next,deadline:now+delay,index:index};
+        q.next++;q.items.push(t);return t.id;
+    }
+    function clear(q:Queue,id:int):void {
+        if(id<0){return;}
+        let keep:Timer[]=[];
+        for(item of q.items){if(item.id!=id){keep.push(item);}}
+        q.items=keep;
+    }
+    function due(q:Queue,now:long):int[] {
+        let indices:int[]=[];let keep:Timer[]=[];
+        for(item of q.items){
+            if(item.deadline<=now){indices.push(item.index);}else{keep.push(item);}
+        }
+        q.items=keep;return indices;
+    }
+    function call(m:Machine,table:long,index:int):void {
+        if(table==0 || index<0 || index>=Memory.get32(table+4)){return;}
+        let fn=TableAPI.wasm_table_get_func_inst(m.instance,table,index);
+        if(fn==0){return;}
+        if(!Call.typed(m,fn,0,0)){throw "timer callback must have signature () -> ()";}
+        Call.perform(m,fn,"timer callback",0,0,0,0);
+    }
+    function pump(m:Machine,q:Queue,millis:long):void {
+        if(millis<=0){return;}
+        let table=Arena.alloc(32);
+        let name=Utf.cstr("__pengu_host_timer_table");
+        if((TableAPI.wasm_runtime_get_export_table_inst(m.instance,name,table)&1)==0){table=0;}
+        let start=this.now();
+        while(this.now()-start<millis){
+            if(q.items.length>0){
+                let now=this.now();
+                for(index of this.due(q,now)){this.call(m,table,index);}
+            }
+            TableAPI.usleep(16000);
+        }
+    }
+    function duration():long {
+        let raw=IO.env("PENGU_HOST_PUMP_MS");
+        if(raw.length==0){return 0;}
+        try{return Parse.integer(raw);}catch(e){return 0;}
+    }
+}
+export {Timers,Queue}

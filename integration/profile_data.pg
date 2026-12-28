@@ -1,0 +1,112 @@
+import {Json,System,Fs} from "packages/node";
+component ProfileData {
+    function value(row:int,key:string):decimal {return Json.numeric(Json.get(row,key));}
+    function add(row:int,key:string,v:decimal):void {
+        Json.put(row,key,Json.real(this.value(row,key)+v));
+    }
+    function prepare(report:int):void {
+        let byId=Json.object();let files=Json.object();let grouped=Json.object();
+        let sources=Json.array();let lines=Json.array();
+        for(f of Json.values(Json.get(report,"functions"))){
+            let file=Json.str(f,"name").split("::")[0];
+            Json.set(f,"file",file);Json.put(byId,""+Json.num(f,"id"),f);
+            let row=Json.get(files,file);
+            if(row==0){
+                row=Json.parse("{\"self_ns\":0,\"arena_bytes\":0,\"calls\":0}");
+                Json.set(row,"file",file);Json.put(files,file,row);Json.push(sources,row);
+            }
+            for(key of ["self_ns","arena_bytes","calls"]){this.add(row,key,this.value(f,key));}
+        }
+        for(site of Json.values(Json.get(report,"lines"))){
+            let id=""+Json.num(site,"id");
+            let hash=id+"/"+Json.num(site,"line");
+            let row=Json.get(grouped,hash);
+            if(row==0){
+                Json.set(site,"file",Json.str(Json.get(byId,id),"file"));
+                Json.put(grouped,hash,site);Json.push(lines,site);
+            }else{
+                for(key of ["self_ns","arena_bytes","visits"]){this.add(row,key,this.value(site,key));}
+            }
+        }
+        Json.put(report,"files",sources);Json.put(report,"lines",lines);
+    }
+    function index(report:int):int {
+        let byId=Json.object();
+        for(f of Json.values(Json.get(report,"functions"))){Json.put(byId,""+Json.num(f,"id"),f);}
+        return byId;
+    }
+    function method(byId:int,row:int):int {return Json.get(byId,""+Json.num(row,"id"));}
+    function short(f:int):string {
+        let full=Json.str(f,"name");
+        let parts=full.split("::");
+        return parts[parts.length-1];
+    }
+    function delta(changes:int,report:int,sign:int):void {
+        for(f of Json.values(Json.get(report,"functions"))){
+            let name=Json.str(f,"name");
+            let row=Json.get(changes,name);
+            if(row==0){
+                row=Json.parse("{\"self_ns\":0,\"inclusive_ns\":0,\"calls\":0,\"arena_bytes\":0}");
+                Json.set(row,"name",name);Json.put(changes,name,row);
+            }
+            for(key of ["self_ns","inclusive_ns","calls","arena_bytes"]){
+                this.add(row,key,sign*this.value(f,key));
+            }
+        }
+    }
+    function compare(report:int,path:string):void {
+        let old=Json.parse(Fs.utf8(path));
+        for(key of ["schema","tier","entry","runs","functions_only"]){
+            System.require(Json.same(Json.get(report,key),Json.get(old,key)),"incompatible profile baseline: "+key);
+        }
+        System.require(Json.get(old,"error")==0 && Json.get(report,"error")==0,"comparison requires two successful profiles");
+        let changes=Json.object();let rows=Json.array();
+        this.delta(changes,report,1);this.delta(changes,old,-1);
+        for(name of Json.keys(changes)){Json.push(rows,Json.get(changes,name));}
+        Json.put(report,"changes",rows);
+        Json.put(report,"baseline_sha256",Json.get(old,"image_sha256"));
+        Json.put(report,"delta_ns",Json.real(this.value(report,"duration_ns")-this.value(old,"duration_ns")));
+    }
+    function frames(report:int,index:int):int {
+        let frames=Json.array();
+        for(f of Json.values(Json.get(report,"functions"))){
+            let frame=Json.object();
+            Json.set(frame,"name",this.short(f));
+            Json.put(frame,"file",Json.get(f,"file"));
+            if(Json.num(f,"line")>0){Json.put(frame,"line",Json.get(f,"line"));}
+            Json.setInt(index,""+Json.num(f,"id"),Json.count(frames));
+            Json.push(frames,frame);
+        }
+        return frames;
+    }
+    function sample(stacks:int,index:int,i:int):int {
+        let sample:int[]=[];
+        let at=i;
+        while(at>=0){
+            let row=Json.item(stacks,at);
+            sample.insert(0,Json.num(index,""+Json.num(row,"id")));
+            at=Json.num(row,"parent");
+        }
+        return Json.words(sample);
+    }
+    function speedscope(report:int):string {
+        System.require(this.value(report,"omitted_calls")==0,"stack table full, cannot export complete stacks");
+        let output=Json.object();let shared=Json.object();let index=Json.object();
+        Json.set(output,"$schema","https://www.speedscope.app/file-format-schema.json");
+        Json.put(shared,"frames",this.frames(report,index));Json.put(output,"shared",shared);
+        let profile=Json.parse("{\"type\":\"sampled\",\"unit\":\"nanoseconds\",\"startValue\":0}");
+        Json.set(profile,"name",Json.str(report,"entry")+" ("+Json.str(report,"tier")+", grouped stacks)");
+        Json.put(profile,"endValue",Json.get(report,"duration_ns"));
+        let samples=Json.array();let weights=Json.array();let stacks=Json.get(report,"stacks");
+        for(i in 0..Json.count(stacks)){
+            let row=Json.item(stacks,i);
+            if(this.value(row,"self_ns")==0.0){continue;}
+            Json.push(samples,this.sample(stacks,index,i));
+            Json.push(weights,Json.get(row,"self_ns"));
+        }
+        Json.put(profile,"samples",samples);Json.put(profile,"weights",weights);
+        let list=Json.array();Json.push(list,profile);Json.put(output,"profiles",list);
+        return Json.dump(output);
+    }
+}
+export {ProfileData}

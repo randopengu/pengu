@@ -1,0 +1,100 @@
+import {Arena,Allocator} from "../../native/sys/memory.pg";
+import {Json,JSON} from "../../native/sys/json.pg";
+import {Read} from "../../native/sys/read.pg";
+import {Lines,Line} from "../../native/sys/lines.pg";
+import {Writer,Out} from "../../native/sys/writer.pg";
+import {Utf,Bytes} from "../../native/sys/utf8.pg";
+import {Call} from "./call.pg";
+import {Blocks} from "./heap.pg";
+import {Wamr} from "./api.pg";
+import {Fields} from "./manifest.pg";
+import {Linear} from "./memory.pg";
+import {Store} from "./store.pg";
+import {Session} from "./session.pg";
+import {Wire} from "./binary.pg";
+import {Frame,Builder} from "./ui.pg";
+import {Roots} from "./ui_gc.pg";
+import {UIStats} from "./ui_stats.pg";
+
+component UI {
+    function initialize(s:Store):void {
+        Roots.validate(s);Session.initialize(s);
+    }
+    function render(s:Store,seq:long,fuel:int):Frame {
+        Wamr.wasm_runtime_set_instruction_count_limit(s.machine.env,fuel);
+        let f=Builder.open(s.meta.events,seq);Builder.enter(s,f);
+        try{Call.lifecycle(s.machine,"__pengu_ui_render",true);}
+        finally{s.frame=0;}
+        Builder.finish(f);Roots.collect(s);return f;
+    }
+    function input(s:Store,value:string):int {
+        let data=Utf.cstr(value);let length=bridgeNarrow(Bytes.strlen(data));
+        if(length>65536 || !Utf.valid(value)){throw "input exceeds budget or contains NUL";}
+        let name="__pengu_ui_allocate_input";
+        let fn=Call.require(s.machine,name,1,1,"invalid input allocator ");
+        let ptr=Call.word(s.machine,fn,name,1,length+1,1);
+        if(ptr<=0){throw "input allocation failed";}
+        let n=Blocks.size(s.heap,ptr);
+        if(n==0){throw "input allocator returned an unowned pointer";}
+        if(n<length+1){throw "input allocator returned a short allocation";}
+        Blocks.markString(s.heap,ptr);
+        Allocator.memcpy(Linear.range(s,ptr,length+1),data,length+1);
+        return ptr;
+    }
+    function event(s:Store,id:int,provided:bool,value:string,fuel:int):void {
+        if(id<=0 || id>s.meta.events.length){throw "unknown native UI event";}
+        Wamr.wasm_runtime_set_instruction_count_limit(s.machine.env,fuel);
+        let name="__pengu_ui_event_"+id;
+        if(s.meta.events[id-1]=="click"){
+            if(provided){throw "click event does not accept a value";}
+            Call.lifecycle(s.machine,name,true);return;
+        }
+        if(!provided){throw "input event requires string value";}
+        let ptr=this.input(s,value);
+        let fn=Call.require(s.machine,name,1,0,"invalid native input handler ");
+        Call.word(s.machine,fn,"native input handler",1,ptr,0);
+    }
+    function decode(line:Writer):Json {
+        try{
+            let request=JSON.parse(Read.fromBuffer(Wire.view(line)));
+            Fields.only(request,["event","value"]);
+            JSON.intKey(request,"event");
+            let value=Fields.optional(request,"value");
+            if(value.kind!=0){JSON.check(value,4);}
+            return request;
+        }catch(e){throw "invalid native UI request: "+e;}
+    }
+    function request(s:Store,stream:Lines,fuel:int):bool {
+        let line=Out.make(524288);
+        while(true){
+            let b=Line.take(stream);
+            if(b<0 && line.n==0){return false;}
+            if(b<0){throw "incomplete native UI request";}
+            if(line.n>=524288){throw "native UI request too large";}
+            if(b==10){break;}
+            Out.byte(line,b);
+        }
+        let request=this.decode(line);
+        let value=Fields.optional(request,"value");
+        this.event(s,JSON.intKey(request,"event"),value.kind==4,value.text,fuel);
+        return true;
+    }
+    function run(s:Store,diagnostics:bool,fuel:int):void {
+        this.initialize(s);
+        let stats=UIStats.open();let stream=Line.open(0);
+        let seq:long=0;
+        while(true){
+            let mark=Arena.mark();
+            let frame=this.render(s,seq,fuel);
+            if(diagnostics){UIStats.observe(stats,s);}
+            Out.line(Builder.encode(frame),1);
+            Arena.release(mark);
+            if(!this.request(s,stream,fuel)){break;}
+            Arena.release(mark);
+            if(seq==9223372036854775807){throw "native UI sequence overflow";}
+            seq++;
+        }
+        if(diagnostics){UIStats.emit(stats);}
+    }
+}
+export {UI}

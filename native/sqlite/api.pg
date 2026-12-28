@@ -1,0 +1,26 @@
+// System SQLite C API. Pointer values are private to the device.
+component Sql {
+    host function sqlite3_open_v2(path:long,outputSlot:long,flags:int,vfs:long):int;
+    host function sqlite3_errmsg(db:long):long;
+    host function sqlite3_close(db:long):int;
+    host function sqlite3_prepare_v2(db:long,sql:long,n:int,stmt:long,tail:long):int;
+    host function sqlite3_finalize(stmt:long):int;
+    host function sqlite3_reset(stmt:long):int;
+    host function sqlite3_step(stmt:long):int;
+    host function sqlite3_clear_bindings(stmt:long):int;
+    host function sqlite3_bind_null(stmt:long,i:int):int;
+    host function sqlite3_bind_int64(stmt:long,i:int,x:long):int;
+    host function sqlite3_bind_double(stmt:long,i:int,x:decimal):int;
+    host function sqlite3_bind_text(stmt:long,i:int,x:long,n:int,destructor:long):int;
+    host function sqlite3_bind_blob(stmt:long,i:int,x:long,n:int,destructor:long):int;
+    host function sqlite3_bind_zeroblob(stmt:long,i:int,n:int):int;
+    host function sqlite3_column_count(stmt:long):int;
+    host function sqlite3_column_name(stmt:long,i:int):long;
+    host function sqlite3_column_type(stmt:long,i:int):int;
+    host function sqlite3_column_int64(stmt:long,i:int):long;
+    host function sqlite3_column_double(stmt:long,i:int):decimal;
+    host function sqlite3_column_text(stmt:long,i:int):long;
+    host function sqlite3_column_blob(stmt:long,i:int):long;
+    host function sqlite3_column_bytes(stmt:long,i:int):int;
+}
+export {Sql}

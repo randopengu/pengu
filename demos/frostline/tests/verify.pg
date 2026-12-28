@@ -1,0 +1,18 @@
+import {Mission} from "./mission.pg";
+import {InputChecks} from "./controls.pg";
+import {Inspection} from "./inspection.pg";
+import {Encounters} from "./encounters.pg";
+import {Inputs} from "./inputs.pg";
+import {Port,Replay} from "./port.pg";
+
+component Verify {
+    function main():void {
+        let keys=Inputs.start();
+        for(i in 0..100){Inputs.hold(keys,1,17,7*i%29-5,i%11-3);}
+        Port.close(Replay.compare(keys));
+        Inspection.check();
+        InputChecks.check();
+        Mission.check();
+        Encounters.check();
+    }
+}

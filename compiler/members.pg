@@ -1,0 +1,79 @@
+import {C, Context} from "./context.pg";
+import {Types} from "./types.pg";
+import {Write} from "./write.pg";
+import {Objects} from "./objects.pg";
+import {Operators} from "./operators.pg";
+
+import {Locals} from "./locals.pg";
+import {Storage} from "./storage.pg";
+import {Layouts} from "./layouts.pg";
+import {Packed} from "./packed.pg";
+import {Unions} from "./unions.pg";
+import {ModelTable} from "./model.pg";
+import {Generics} from "./generics.pg";
+import {Lambda} from "./lambda.pg";
+import {Callable} from "./callable.pg";
+import {Symbols} from "./symbols.pg";
+component Members {
+    function extension(c:C):bool {
+        if(c.owner==285 || c.tok[c.pos+1]!=46){return false;}
+        if(Symbols.find(c,c.unit,285)<0){return false;}
+        let owner=c.symbols[Symbols.resolve(c,c.unit,285)];
+        return Types.method(c,owner.unit,285,c.tok[c.pos+2])>=0;
+    }
+    function finish(c:C,want:int,slots:int[]):int {
+        let i=0;
+        while(i<slots.length){
+            if(slots[i]<0){Context.fail(c,165);}
+            Write.one(c,3,slots[i]);
+            i=i+1;
+        }
+        Write.one(c,12,want);
+        return want;
+    }
+    function resolve(c:C,ty:int,key:int):int {
+        if(ty<100 || ty>=1000){return -1;}
+        let id=Objects.info(c,ty);
+        if(id<0){return -1;}
+        let meta=c.ext.instances[id];
+        let fn=Types.method(c,meta.unit,meta.owner,key);
+        if(fn<0){return -1;}
+        let f=Types.descriptor(c,fn);
+        if(f.hidden && (c.unit!=meta.unit || c.owner!=meta.owner)){Context.fail(c,137);}
+        if(f.receiver!=ty){Context.fail(c,336);}
+        return fn;
+    }
+    function project(c:C,ty:int,key:int,id:int):int {
+        if(id>=0 && id<1000000 && c.methods[id].flavor==1){Operators.call(c,id);return c.methods[id].res;}
+        if(id>=0 && id<1000000 && c.methods[id].flavor==0){return Callable.make(c,id,1);}
+        if(key==220 && ty==4){Write.one(c,11,3);return 1;}
+        let ix=Types.field(c,ty,key);
+        Write.two(c,13,ty,ix);
+        return c.shapes[ty-100].fields[ix].ty;
+    }
+    function value(c:C):int {
+        let key=Context.take(c);
+        let slot=Locals.find(c,key);
+        if(slot>=0){return -Unions.read(c,slot);}
+        if(key==300){c.ext.nullSource=c.last;Write.two(c,36,7,0);return -7;}
+        let layoutType=Layouts.imported(c,key);
+        if(layoutType!=0){return -Packed.staticMember(c,layoutType);}
+        let owner=0;
+        if(Context.eat(c,46)){owner=key;key=Context.name(c);}
+        if(!Generics.invocation(c)){
+            let ref=Lambda.plain(c,owner,key);
+            if(ref>=0){return -Callable.make(c,ref,0);}
+            return -Storage.value(c,owner,key);
+        }
+        return Types.target(c,owner,key);
+    }
+    function element(c:C,ty:int):int {
+        if(ModelTable.packed(ty)){Context.fail(c,308);}
+        Context.need(c,93);
+        if(ty==4){Write.one(c,11,4);return 1;}
+        if(!ModelTable.vector(ty)){Context.fail(c,169);}
+        Write.one(c,8,ty);
+        return ty-1000;
+    }
+}
+export {Members}

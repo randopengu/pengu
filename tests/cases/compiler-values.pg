@@ -1,0 +1,16 @@
+component ValuesProbe {
+    function counter(base:int):(int)=>int {
+        let n:int=base;
+        return (step:int)=>{n=n+step;return n;};
+    }
+    function independent():int {
+        let a=this.counter(10);
+        let b=this.counter(20);
+        a(2);
+        return a(3)+b(7);
+    }
+    function identity<T>(value:T):T{return value;}
+    function fraction():decimal {return this.identity<decimal>(3.5);}
+    function divide():decimal {return 35.0/10.0;}
+    function units():int {return "A🐧B"[2];}
+}

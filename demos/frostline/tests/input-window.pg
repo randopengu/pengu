@@ -1,0 +1,92 @@
+import {Build,Jobs} from "packages/build";
+import {Process,System,Json,Fs,Path,IO} from "packages/node";
+import {Assert} from "packages/test";
+
+struct Window {mode:string,dir:string,id:string}
+component WindowInputs {
+    function shoot(w:Window,name:string):void {
+        Build.run("import",["-window",w.id,"-silent","-define","png:compression-level=1",w.dir+"/"+name+".png"]);
+    }
+    function check(w:Window,kind:string,name:string="",expected:string=""):bool {
+        let args=["node","demos/frostline/tests/window.pg","--root","demos/frostline","--",kind,w.dir,name,expected];
+        let value=Build.read("bin/pengu",args);
+        if(kind=="verify"){IO.print(value);return value.endsWith("1");}
+        return value=="1";
+    }
+    function delay(seconds:string):void {Build.run("sleep",[seconds]);}
+    function before(start:long,seconds:int):bool {return (System.now()-start)/1000000000<seconds;}
+    function hud(w:Window,name:string,expected:string):void {
+        let start=System.now();
+        while(this.before(start,18)){
+            this.shoot(w,name);
+            if(this.check(w,"hud",name,expected)){return;}
+            this.delay(".22");
+        }
+        throw w.mode+" did not display "+expected+" at "+name;
+    }
+    function title(w:Window):void {
+        let start=System.now();
+        while(this.before(start,40)){
+            this.shoot(w,"title");
+            if(this.check(w,"ready")){return;}
+            this.delay(".4");
+        }
+        throw w.mode+" title did not render";
+    }
+    function paused(w:Window):void {
+        let start=System.now();
+        while(this.before(start,12)){
+            this.shoot(w,"pause");this.delay(".3");this.shoot(w,"paused");
+            if(this.check(w,"frozen")){return;}
+        }
+        throw w.mode+" never entered pause";
+    }
+    function colors(w:Window,name:string):int {
+        let s=Build.read("identify",["-format","%k",w.dir+"/"+name+".png"]);
+        return Json.number(Json.parse(s));
+    }
+    function menu(w:Window):void {
+        let start=System.now();
+        while(this.before(start,15)){
+            this.shoot(w,"menu");this.delay(".35");this.shoot(w,"menu2");
+            let one=Build.read("identify",["-format","%#",w.dir+"/menu.png"]);
+            let two=Build.read("identify",["-format","%#",w.dir+"/menu2.png"]);
+            if(one==two && this.colors(w,"menu2")<this.colors(w,"resume")){return;}
+        }
+        throw w.mode+" missed the restart menu";
+    }
+    function key(k:string):void {Build.run("xdotool",["key",k]);}
+    function exercise(w:Window):void {
+        Build.run("xdotool",["windowactivate","--sync",w.id]);
+        this.title(w);this.key("Return");this.hud(w,"start","full");
+        Build.run("xdotool",["keydown","w","keydown","Shift_L","mousemove_relative","42","12","mousedown","1"]);
+        this.delay(".55");
+        Build.run("xdotool",["mouseup","1","keyup","Shift_L","keyup","w"]);
+        this.hud(w,"play","fired");this.key("2");this.hud(w,"swap","plasma");
+        this.key("p");this.paused(w);
+        this.key("Return");this.hud(w,"resume","plasma");
+        this.key("Escape");this.menu(w);this.key("r");this.hud(w,"restart","full");
+        Build.run("wmctrl",["-i","-c",w.id]);
+    }
+    function play(pool:int,mode:string):void {
+        let dir=Path.absolute("logs/window/"+mode);Fs.mkdir(dir,false);
+        let file=dir+"/player.log";
+        let child=Jobs.start(pool,"bin/pengu",["demo","frostline","--"+mode],file);
+        let ids=Build.read("timeout",["25","xdotool","search","--onlyvisible","--sync","--name","FROSTLINE"]).split("\n");
+        let w:Window={mode:mode,dir:dir,id:ids[0]};
+        this.exercise(w);
+        Assert.equal(Jobs.wait(pool,child),0,"window process");
+        Assert.includes(Fs.utf8(file),"Pengu media calls");
+        Assert.isTrue(this.check(w,"verify"));
+    }
+    function main():void {
+        System.require(System.env("PENGU_TEST_DISPLAY")=="1" && System.env("XAUTHORITY").includes("xvfb-run"),
+            "Run the window checks inside the private Xvfb display only");
+        Fs.mkdir("logs/window",false);
+        let pool=Jobs.open();
+        Jobs.start(pool,"openbox",Build.none(),"logs/window/desktop.log");this.delay(".4");
+        for(mode of ["vm","node","native","self"]){this.play(pool,mode);}
+        Jobs.close(pool);
+    }
+}
+export {WindowInputs}

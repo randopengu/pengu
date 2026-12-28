@@ -1,0 +1,164 @@
+import {Run,State} from "./state.pg";
+import {Allocator,Memory} from "../sys/memory.pg";
+
+// A direct object is [length, values...]. Growth sets the top bit in the
+// original header, referring to [2,length,backing]. All aliases stay valid.
+component Arrays {
+    function mark(word:long):int {return bridgeNarrow(word);}
+    function size(r:Run,h:long):int {
+        let v=r.data[bridgeNarrow(h)];
+        if(v<0){return bridgeNarrow(r.data[this.mark(v)+1]);}
+        return bridgeNarrow(v);
+    }
+    function base(r:Run,h:long):int {
+        let v=r.data[bridgeNarrow(h)];
+        if(v<0){return bridgeNarrow(r.data[this.mark(v)+2])+1;}
+        return bridgeNarrow(h)+1;
+    }
+    function descriptor(r:Run,marker:long):bool {
+        let at=marker&9223372036854775807;
+        if(at>r.used-3){return false;}
+        let d=bridgeNarrow(at);
+        if(r.data[d]!=2){return false;}
+        let len=r.data[d+1];let back=r.data[d+2];
+        if(back<0 || back>=r.used){return false;}
+        let capacity=r.data[bridgeNarrow(back)];
+        return len>=0 && len<=capacity && capacity<r.used-back;
+    }
+    function valid(r:Run,h:long):bool {
+        if(h<0 || h>=r.used || r.used>r.data.length){r.status=5;return false;}
+        let header=r.data[bridgeNarrow(h)];
+        if(header<0?this.descriptor(r,header):header<r.used-h){return true;}
+        r.status=5;return false;
+    }
+    function at(r:Run,h:long,index:long):int {
+        if(!this.valid(r,h) || index<0 || index>=this.size(r,h)){
+            r.status=5;return 0;
+        }
+        return this.base(r,h)+bridgeNarrow(index);
+    }
+    function get(r:Run,h:long,i:long):long {
+        let k=this.at(r,h,i);
+        if(r.status!=0){return 0;}
+        return r.data[k];
+    }
+    function set(r:Run,h:long,i:long,v:long):void {
+        let k=this.at(r,h,i);
+        if(r.status==0){r.data[k]=v;}
+    }
+    function newObject(r:Run,n:int):int {
+        if(n<0 || n>=r.data.length-r.used){r.status=8;return 0;}
+        let h=r.used;
+        r.used+=1+n;r.data[h]=n;
+        return h;
+    }
+    function copy(r:Run,source:long,n:int):long {
+        let h=this.newObject(r,n);
+        if(r.status==0){Allocator.memcpy(r.dataPtr+8*(h+1),source,n*8);}
+        return h;
+    }
+    function pack(r:Run,tag:int,payload:long):long {
+        let h=this.newObject(r,2);
+        if(r.status==0){r.data[h+1]=tag;r.data[h+2]=payload;}
+        return h;
+    }
+    function fill(r:Run,base:int,n:int,v:long):void {
+        if(n<=0){return;}
+        if(v==0){Allocator.memset(r.dataPtr+8*base,0,n*8);return;}
+        for(i in base..base+n){r.data[i]=v;}
+    }
+    function repeat(r:Run,count:long,value:long):long {
+        if(count<0 || count>2147483647){return State.fail(r,5);}
+        let n=bridgeNarrow(count);
+        if(n>=r.data.length-r.used){return State.fail(r,8);}
+        if(!State.spend(r,n)){return 0;}
+        let h=this.newObject(r,n);
+        this.fill(r,h+1,n,value);
+        return h;
+    }
+    function bound(i:int,n:int):int {
+        if(i<0){return i< -n?0:i+n;}
+        return i>n?n:i;
+    }
+    function slice(r:Run,h:long,a:long,b:long):long {
+        let n=this.size(r,h);
+        let start=this.bound(bridgeNarrow(a),n);
+        let size=this.bound(bridgeNarrow(b),n)-start;
+        if(size<0){size=0;}
+        if(size>=r.data.length-r.used){return State.fail(r,8);}
+        if(!State.spend(r,size)){return 0;}
+        return this.copy(r,r.dataPtr+8*(this.base(r,h)+start),size);
+    }
+    function reserve(r:Run,h:int,n:int,work:int):void {
+        let len=this.size(r,h);let base=this.base(r,h);
+        let cap=bridgeNarrow(r.data[base-1]);
+        if(n<=cap){State.spend(r,work);return;}
+        let extra=r.data[h]<0?1:4;
+        let free=r.data.length-r.used-extra;
+        if(n>free){r.status=8;return;}
+        cap=cap*2;
+        if(cap<4){cap=4;}
+        if(cap>free){cap=free;}
+        if(cap<n){cap=n;}
+        if(!State.spend(r,work+cap+extra+len)){return;}
+        this.grow(r,h,base,len,cap);
+    }
+    function grow(r:Run,h:int,base:int,len:int,cap:int):void {
+        let backing=this.newObject(r,cap);
+        let to=r.dataPtr+8*(backing+1);
+        Allocator.memcpy(to,r.dataPtr+8*base,len*8);
+        Allocator.memset(to+len*8,0,8*(cap-len));
+        let descriptor=this.mark(r.data[h]);
+        if(r.data[h]>=0){
+            descriptor=this.newObject(r,2);
+            r.data[h]=bridgeI64Bits(-2147483648,descriptor);
+            r.data[descriptor+1]=len;
+        }
+        r.data[descriptor+2]=backing;
+    }
+    function lengthAt(r:Run,h:int,n:int):void {
+        let at=h;
+        if(r.data[h]<0){at=this.mark(r.data[h])+1;}
+        r.data[at]=n;
+    }
+    function increase(r:Run,h:int,n:int,i:int,v:long):long {
+        if(i<0 || i>n){return State.fail(r,5);}
+        this.reserve(r,h,n+1,n-i+1);
+        if(r.status!=0){return 0;}
+        let dest=this.base(r,h)+i;
+        let address=r.dataPtr+dest*8;
+        if(i!=n){Allocator.memmove(address+8,address,8*(n-i));}
+        r.data[dest]=v;this.lengthAt(r,h,n+1);
+        return 0;
+    }
+    function erase(r:Run,h:int,n:int,i:int):long {
+        if(i<0 || i>=n){return State.fail(r,5);}
+        if(!State.spend(r,n-i-1)){return 0;}
+        let at=this.base(r,h)+i;let v=r.data[at];
+        let address=r.dataPtr+at*8;
+        if(i+1<n){Allocator.memmove(address,address+8,8*(n-i-1));}
+        this.lengthAt(r,h,n-1);
+        return v;
+    }
+    function resize(r:Run,h:int,n:int,size:int,v:long):long {
+        if(size<0){return State.fail(r,5);}
+        this.reserve(r,h,size,size>n?size-n:0);
+        if(r.status==0){
+            this.fill(r,this.base(r,h)+n,size-n,v);
+            this.lengthAt(r,h,size);
+        }
+        return 0;
+    }
+    function method(r:Run,k:int,a:long,b:long,c:long):long {
+        if(k==0){return this.repeat(r,a,b);}
+        if(!this.valid(r,a)){return 0;}
+        let n=this.size(r,a);let h=bridgeNarrow(a);let i=bridgeNarrow(b);
+        if(k==1){return this.increase(r,h,n,n,b);}
+        if(k==2){return this.erase(r,h,n,n-1);}
+        if(k==3){return this.increase(r,h,n,i,c);}
+        if(k==4){return this.erase(r,h,n,i);}
+        if(k==5){return this.resize(r,h,n,i,c);}
+        return this.slice(r,a,b,c);
+    }
+}
+export {Arrays}

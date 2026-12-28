@@ -1,0 +1,26 @@
+import {Session,Verify} from "./session.pg";
+import {Guest} from "packages/node/instance.pg";
+import {Process,Json,IO,System} from "packages/node";
+import {Assert} from "packages/test";
+
+component ParallelTest {
+    function bench(file:string,count:int):void {
+        let id=Session.open(file,count,"tests/parallel-kernel.pg");
+        Guest.invoke(id,"Benchmark_prepare",[]);
+        for(k in 0..3){
+            let start=System.now();Guest.invoke(id,"Benchmark_run",[]);
+            let delta=System.now()-start;
+            let first=Guest.invoke(id,"Benchmark_cell",[0]);
+            let last=Guest.invoke(id,"Benchmark_cell",[248319]);
+            let speed=bridgeI64Bits(0,248320*1024)*1000/delta;
+            IO.print(""+count+" "+((delta+500000)/1000000)+" ms "+speed+" M/s "+Json.dump(first)+" "+Json.dump(last));
+        }
+        Guest.close(id);
+    }
+    function main():void {
+        let args=Process.args();
+        Assert.isTrue(args.length>1,"Supply an AION 0.8B file and at least one worker count");
+        for(i in 1..args.length){this.bench(args[0],Verify.number(args,i,1));}
+    }
+}
+export {ParallelTest}

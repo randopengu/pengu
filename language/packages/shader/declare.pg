@@ -1,0 +1,82 @@
+import {Token,Lex} from "./lex.pg";
+import {ShaderState,Read,Slot,Signature} from "./state.pg";
+import {Types,Type} from "./types.pg";
+import {Symbols} from "./symbols.pg";
+import {Expr} from "./expr.pg";
+
+component Declare {
+    function storage(c:ShaderState,t:Token):string {
+        if(t.key!="input" && t.key!="output"){return "";}
+        if(Read.key(c)!="("){return "";}
+        Read.pop(c);let loc=Read.pop(c);Read.expect(c,")");
+        if(loc.kind!=2){Lex.fail(loc,"Expected a location");}
+        return loc.key;
+    }
+    function prefix(t:Token,loc:string):string {
+        let prefix=t.gap;
+        if(loc!=""){prefix+="layout(location="+loc+") ";}
+        if(t.key=="input"){return prefix+"in ";}
+        if(t.key=="output"){return prefix+"out ";}
+        if(t.key=="let"){return prefix;}
+        return prefix+t.key+" ";
+    }
+    function variable(c:ShaderState):void {
+        let t=Read.pop(c);let loc=this.storage(c,t);
+        let prefix=this.prefix(t,loc);let first="";
+        while(true){
+            let name=Read.name(c);let ty=Types.annotation(c);
+            if(ty.kind=="void"){Lex.fail(name,"A variable needs a value type");}
+            if(first==""){c.out.push(prefix+ty.code+" ");first=ty.code;}
+            else{Types.require(name,first,ty.code);c.out.push(name.gap);}
+            c.out.push(name.key+ty.suffix);
+            this.initialize(c,name,ty,t.key,loc);
+            if(!Read.accept(c,",")){break;}
+        }
+        Read.emit(c,";");
+    }
+    function initialize(c:ShaderState,name:Token,ty:Type,mode:string,loc:string):void {
+        if(Read.accept(c,"=")){
+            if(mode!="let" && mode!="const"){Lex.fail(name,"Cannot initialize a shader port");}
+            Types.require(name,ty.kind,Expr.parse(c,1).kind);
+        }else if(mode=="const"){Lex.fail(name,"A constant requires a value");}
+        let slot:Slot={name:name.key,kind:ty.kind,mode:mode,location:loc};
+        Symbols.declare(c,slot,name);
+    }
+    function field(c:ShaderState,record:bool):Slot {
+        let how="";
+        if(!record && ["inout","out"].includes(Read.key(c))){how=Read.take(c);}
+        let name=Read.name(c);let ty=Types.annotation(c);
+        if(ty.kind=="void"){Lex.fail(name,"Invalid parameter type");}
+        c.out.push(name.gap+ty.code+" "+name.key+ty.suffix);
+        let s:Slot={name:name.key,kind:ty.kind,mode:how,location:""};
+        Symbols.declare(c,s,name);
+        return s;
+    }
+    function fields(c:ShaderState,record:bool):Slot[] {
+        let params:Slot[]=[];
+        if(record){
+            while(Read.key(c)!="}"){params.push(this.field(c,true));Read.emit(c,";");}
+        }else if(Read.key(c)!=")"){
+            while(true){
+                params.push(this.field(c,false));
+                if(!Read.accept(c,",")){break;}
+            }
+        }
+        Read.emit(c,record?"}":")");
+        return params;
+    }
+    function signature(c:ShaderState):Signature {
+        let start=Read.pop(c);let name=Read.name(c);
+        if(Symbols.find(c,name.key)>=0 || Types.known(c,name.key)){Lex.fail(name,"Duplicate shader type or function "+name.key);}
+        let record=start.key=="struct";
+        let at=c.out.length;c.out.push("");
+        Read.emit(c,record?"{":"(");
+        let params=this.fields(c,record);
+        let result=record?name.key:Types.annotation(c).kind;
+        c.out[at]=start.gap+(record?"struct":Types.lower(result))+" "+name.key;
+        let sig:Signature={name:name.key,params:params,result:result,record:record};
+        c.funcs.push(sig);
+        return sig;
+    }
+}
+export {Declare}

@@ -1,0 +1,26 @@
+import {Arena} from "../../native/sys/memory.pg";
+import {IO} from "../../native/sys/io.pg";
+import {Wamr} from "./api.pg";
+import {Engine} from "./engine.pg";
+import {OptionsReader,Options} from "./options.pg";
+import {Runtime} from "./runtime.pg";
+import {Session} from "./session.pg";
+import {Files} from "./file.pg";
+
+component Export {
+    function main(argc:int,argv:long):int {
+        try{
+            Files.ignoreBrokenPipe();
+            let o=OptionsReader.parse(IO.args(argc,argv));
+            Engine.begin();
+            try{this.run(o);}finally{Wamr.wasm_runtime_destroy();}
+            return 0;
+        }catch(e){IO.err("Error: "+e);return 1;}
+        finally{Arena.release(0);}
+    }
+    function run(o:Options):void {
+        let symbols=Runtime.register();
+        let p=Session.load(Files.read(o.path),symbols,o.ui);
+        try{Runtime.execute(p,o,50000000);}finally{Session.unload(p);}
+    }
+}

@@ -1,0 +1,98 @@
+import {Context} from "../context.pg";
+import {Unions} from "../unions.pg";
+import {W, Bytes} from "./bytes.pg";
+import {Services} from "./services.pg";
+
+// Station handles its own scheduler. Node and browser modules share a
+// dispatch import: zero selects the ordered Wasm path on a local host.
+component Parallel {
+    function external(w:W):bool {return w.c.profile==2 || w.c.ext.services[11]>=0;}
+    function kernel(w:W,id:int):int {
+        return Unions.member(w.c.ext.kernels,id);
+    }
+    function task(w:W,id:int,slot:int):void {
+        if(w.c.profile==2){
+            if(w.c.methods[id].aux== -1){Bytes.val(w,0);}
+            Bytes.set(w,w.local);Bytes.val(w,this.kernel(w,id));Bytes.get(w,w.local);
+            Services.call(w,9);
+        }else{Bytes.call(w,id);}
+        Bytes.set(w,w.local+8+slot);
+    }
+    function join(w:W,slot:int):void {
+        Bytes.get(w,w.local+8+slot);
+        if(w.c.profile==2){Services.call(w,10);}
+    }
+    function host(w:W,id:int,n:int,sum:bool):void {
+        let x=w.local;
+        Bytes.val(w,this.kernel(w,id));
+        Bytes.get(w,x);Bytes.get(w,x+1);
+        Bytes.val(w,n);
+        Services.call(w,sum?8:7);
+        if(!sum){Bytes.get(w,x+1);}
+    }
+    function address(w:W,src:int,index:int):void {
+        Bytes.get(w,src);Bytes.get(w,index);
+        Bytes.val(w,4);w.out.push(108);w.out.push(106);
+    }
+    function ordered(w:W,id:int,sum:bool):void {
+        let x=w.local;
+        let dest=x+1;
+        let n=x+2;
+        let i=x+3;
+        Bytes.val(w,0);Bytes.set(w,i);
+        Bytes.arg(w,2,64);Bytes.arg(w,3,64);
+        Bytes.get(w,i);Bytes.get(w,n);w.out.push(79);Bytes.arg(w,13,1);
+        if(sum){Bytes.get(w,dest);}
+        else{this.address(w,dest,i);}
+        this.address(w,x,i);Bytes.transfer(w,1,false,4);
+        if(id>=0){Bytes.call(w,id);}
+        if(sum){w.out.push(106);Bytes.set(w,dest);}
+        else{Bytes.transfer(w,1,true,4);}
+        Bytes.get(w,i);Bytes.val(w,1);w.out.push(106);Bytes.set(w,i);
+        Bytes.arg(w,12,0);w.out.push(11);w.out.push(11);
+        Bytes.get(w,dest);
+    }
+    function map(w:W,id:int,n:int,sum:bool):void {
+        let x=w.local;
+        if(sum){Bytes.set(w,x+1);}
+        Bytes.sys(w,11);Bytes.arg(w,34,x);Bytes.sys(w,12);Bytes.set(w,x+2);
+        let dispatched=w.c.ext.services[11]>=0;
+        if(dispatched){
+            // The host returns a fully populated array, never a partial result.
+            Bytes.val(w,this.kernel(w,id));Bytes.get(w,x);Bytes.val(w,n);
+            Services.call(w,11);Bytes.arg(w,34,x+6);
+            Bytes.arg(w,4,127);
+            Bytes.get(w,x+6);
+            if(sum){Bytes.set(w,x);this.ordered(w,-1,true);}
+            w.out.push(5);
+        }
+        if(!sum){
+            Bytes.get(w,x+2);Bytes.val(w,4);
+            Bytes.sys(w,10);Bytes.set(w,x+1);
+        }
+        if(w.c.profile==2){this.host(w,id,n,sum);}
+        else{this.ordered(w,id,sum);}
+        if(dispatched){w.out.push(11);}
+    }
+    function step(w:W,p:int,op:int,x:int):int {
+        if(op==42){this.task(w,x,w.c.code[p+2]);return p+3;}
+        if(op==43){this.join(w,x);return p+2;}
+        if(op==44){this.map(w,x,w.c.code[p+2],w.c.code[p+3]==1);return p+4;}
+        Context.mismatch(w.c,322,op,x);
+        return 0;
+    }
+    function name(w:W,n:int):void {
+        if(n>=10){this.name(w,n/10);}
+        w.out.push(48+n%10);
+    }
+    function exports(w:W):void {
+        let i=0;
+        while(i<w.c.ext.kernels.length){
+            let at=Bytes.begin(w);
+            Bytes.ascii(w,"__pengu_kernel_");this.name(w,i);Bytes.close(w,at);
+            Bytes.arg(w,0,w.index[w.c.ext.kernels[i]]);
+            i=i+1;
+        }
+    }
+}
+export {Parallel}

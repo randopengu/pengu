@@ -1,0 +1,80 @@
+import {Json,JSON} from "../sys/json.pg";
+import {Parse} from "../sys/parse.pg";
+import {Ty} from "./model.pg";
+
+// Version-one JSON uses textual type identities and unsigned decimal
+// strings for the exact 64-bit cells. Never parse those through a double.
+component Fields {
+    function check(j:Json,names:string[]):void {
+        if(j.kind!=8){throw "expected JSON object";}
+        for(k of j.keys){
+            let found=false;
+            for(name of names){if(k==name){found=true;break;}}
+            if(!found){throw "unknown field "+k;}
+        }
+    }
+    function optional(j:Json,key:string):Json {
+        let pos=JSON.index(j,key);
+        return pos<0?JSON.make(0):j.items[pos];
+    }
+    function list(j:Json,key:string,limit:int,required:bool=false):Json[] {
+        let pos=JSON.index(j,key);
+        if(pos<0 && !required){return [];}
+        let v=JSON.check(JSON.at(j,key),7);
+        if(v.items.length>limit){throw "image table limit "+key;}
+        return v.items;
+    }
+    function natural(j:Json):int {
+        let i=JSON.intValue(j);
+        if(i<0){throw "negative image index";}
+        return i;
+    }
+    function index(j:Json,key:string):int {return this.natural(JSON.at(j,key));}
+    function nullable(j:Json,key:string):int {
+        let v=this.optional(j,key);
+        return v.kind==0?-1:this.natural(v);
+    }
+    function bits(s:string):long {
+        if(s.length==0 || s.length>20){throw "invalid 64-bit value";}
+        let result:long=0;
+        for(ch of s){
+            if(!Parse.digit(ch)){throw "invalid 64-bit value";}
+            if(result<0 || result>1844674407370955161 || (result==1844674407370955161 && ch>53)){
+                throw "64-bit value out of range";
+            }
+            result=result*10+(ch-48);
+        }
+        return result;
+    }
+    function lookup(names:string[],key:string):int {
+        for(i in 0..names.length){if(names[i]==key){return i;}}
+        throw "unknown operation "+key;
+    }
+    function base(s:string):int {
+        let names=["","int","bool","void","string","long","decimal","null","f32","rust_string"];
+        for(i in 1..names.length){if(names[i]==s){return i;}}
+        let pair=StringUtils.split(s,":");
+        if(pair.length!=2){throw "unknown type "+s;}
+        let id=Parse.i32(pair[1]);
+        if(!bridgeU32Lt(id,4096)){throw "nominal type id limit";}
+        let groups=[100,20000,30000,40000];
+        return Ty.nominal(groups[this.lookup(["record","enum","sum","fn"],pair[0])],id);
+    }
+    function type(s:string):int {
+        let n=s.length;let rank=0;
+        while(n>=2 && s[n-2]==91 && s[n-1]==93){
+            n-=2;rank++;
+            if(rank>4){throw "array rank limit";}
+        }
+        let t=this.base(rank==0?s:StringUtils.substring(s,0,n));
+        if(rank!=0 && t==3){throw "void array";}
+        return t+rank*1000;
+    }
+    function ty(j:Json,key:string="ty"):int {return this.type(JSON.key(j,key));}
+    function types(j:Json,key:string,limit:int):int[] {
+        let values:int[]=[];
+        for(v of this.list(j,key,limit,true)){values.push(this.type(JSON.check(v,4).text));}
+        return values;
+    }
+}
+export {Fields}

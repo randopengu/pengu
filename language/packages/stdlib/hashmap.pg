@@ -1,0 +1,113 @@
+// Open addressing over typed, dense key/value storage. Bucket entries are
+// indices, so zero, negative numbers and the empty string are ordinary keys.
+component HashMap<K,V> {
+    @instance state { table:int[]=[]; used:int=0; names:K[]=[]; items:V[]=[]; }
+    function init():void {if(this.table.length==0){this.table=arrayFill(16,-1);}}
+    function size():int {return this.names.length;}
+    function getSize():int {return this.size();}
+    function isEmpty():bool {return this.names.length==0;}
+    function clear():void {
+        this.table=arrayFill(16,-1);this.used=0;
+        this.names=[];this.items=[];
+    }
+    function free():void {this.clear();}
+    function hashString(text:string):int {
+        let h=0;
+        let i=0;
+        while(i<text.length){h=h*31+text[i];i=i+1;}
+        return h;
+    }
+    function hashInteger(value:int):int {return value^bridgeU32Shr(value,16);}
+    function hashBoolean(value:bool):int {return value?1:0;}
+    function hashCode(k:K):int {
+        let key:int|bool|string|decimal|long=k;
+        if(key is int){return this.hashInteger(key);}
+        if(key is string){return this.hashString(key);}
+        if(key is bool){return this.hashBoolean(key);}
+        if(key is long){return this.hashInteger(bridgeNarrow(key));}
+        let d=key as decimal;
+        if(d==0.0){return 0;}
+        return this.hashInteger(bridgeF64Hi(d)^bridgeF64Lo(d));
+    }
+    // -1 is empty, -2 marks a hole in an existing probe chain.
+    private function locate(key:K):int {
+        let mask=this.table.length-1;
+        let pos=this.hashCode(key)&mask;
+        let vacant= -1;
+        while(this.table[pos]!= -1){
+            let i=this.table[pos];
+            if(i>=0 && this.names[i]==key){return pos;}
+            if(i<0 && vacant<0){vacant=pos;}
+            pos=(pos+1)&mask;
+        }
+        return vacant<0?pos:vacant;
+    }
+    function shouldResize():bool {return (this.used+1)*4>=this.table.length*3;}
+    function resize():void {
+        let n=this.table.length;
+        if(this.names.length*2>=n){n=n*2;}
+        this.table=arrayFill(n,-1);
+        this.used=this.names.length;
+        let i=0;
+        while(i<this.used){
+            let pos=this.locate(this.names[i]);
+            this.table[pos]=i;
+            i=i+1;
+        }
+    }
+    function put(key:K,value:V):V? {
+        if(this.shouldResize()){this.resize();}
+        let pos=this.locate(key);
+        let i=this.table[pos];
+        if(i>=0){
+            let old=this.items[i];
+            this.items[i]=value;
+            return old;
+        }
+        if(i== -1){this.used=this.used+1;}
+        this.table[pos]=this.names.length;
+        this.names.push(key);this.items.push(value);
+        return null;
+    }
+    function get(key:K):V? {
+        let i=this.table[this.locate(key)];
+        if(i<0){return null;}
+        return this.items[i];
+    }
+    function containsKey(key:K):bool {return this.table[this.locate(key)]>=0;}
+    function containsValue(value:V):bool {
+        let i=0;
+        while(i<this.items.length){if(this.items[i]==value){return true;}i=i+1;}
+        return false;
+    }
+    function remove(key:K):bool {
+        let pos=this.locate(key);
+        let i=this.table[pos];
+        if(i<0){return false;}
+        let last=this.names.length-1;
+        if(i!=last){
+            let moved=this.locate(this.names[last]);
+            this.table[moved]=i;
+            this.names[i]=this.names[last];this.items[i]=this.items[last];
+        }
+        this.table[pos]= -2;
+        this.names.pop();this.items.pop();
+        return true;
+    }
+    function putIfAbsent(key:K,value:V):V? {
+        if(this.containsKey(key)){return this.get(key);}
+        return this.put(key,value);
+    }
+    function getOrDefault(key:K,other:V):V {return this.get(key)??other;}
+    function keys():K[] {
+        let copy:K[]=[];let i=0;
+        while(i<this.names.length){copy.push(this.names[i]);i=i+1;}
+        return copy;
+    }
+    function values():V[] {
+        let copy:V[]=[];let i=0;
+        while(i<this.items.length){copy.push(this.items[i]);i=i+1;}
+        return copy;
+    }
+}
+export {HashMap}

@@ -1,0 +1,80 @@
+import {IO} from "./io.pg";
+import {Profile,ProfileIO} from "./profile.pg";
+import {Raw,Cursor} from "./raw.pg";
+import {Metadata} from "./metadata.pg";
+
+struct Directory {name:int[],width:int[],height:int[],kind:int[],offset:decimal[]}
+component Gguf {
+    function directory(c:Cursor,n:int):Directory {
+        let t:Directory={name:[],width:[],height:[],kind:[],offset:[]};
+        for(let i=0;i<n;i=i+1){
+            t.name.push(Raw.stringAt(c));
+            let rank=Raw.u32(c);
+            IO.check(rank==1 || rank==2,"Expected vector or matrix");
+            t.width.push(Raw.size(c));
+            t.height.push(rank==2?Raw.size(c):0);
+            t.kind.push(Raw.u32(c));
+            t.offset.push(Raw.offset(c));
+        }
+        return t;
+    }
+    function tensor(c:Cursor,t:Directory,base:decimal,name:string,w:int,h:int,q:bool):decimal {
+        for(let i=0;i<t.name.length;i=i+1){
+            if(Raw.named(c,t.name[i],name)){
+                IO.check(t.width[i]==w && t.height[i]==h,"Tensor shape mismatch");
+                IO.check(t.kind[i]==(q?8:0),"Expected Q8_0 matrices and F32 vectors");
+                let at=base+t.offset[i];
+                ProfileIO.validSpan(at,ProfileIO.bytes(w,h,q));
+                return at;
+            }
+        }
+        IO.check(false,"Missing tensor: "+name);
+        return 0.0;
+    }
+    function bind(c:Cursor,t:Directory,p:Profile,l:int):void {
+        let attn=ProfileIO.attention(l);
+        let widths=ProfileIO.widths(p,attn);
+        let heights=ProfileIO.heights(p,attn);
+        let names:string[]=["attn_norm.weight","attn_qkv.weight","attn_gate.weight","ssm_conv1d.weight",
+            "ssm_a","ssm_dt.bias","ssm_alpha.weight","ssm_beta.weight","ssm_norm.weight","ssm_out.weight"];
+        if(attn){
+            names=["attn_norm.weight","attn_q.weight","attn_q_norm.weight","attn_k.weight",
+                "attn_k_norm.weight","attn_v.weight","attn_output.weight","","",""];
+        }
+        names.push("post_attention_norm.weight");
+        names.push("ffn_gate.weight");names.push("ffn_up.weight");names.push("ffn_down.weight");
+        let prefix="blk."+StringUtils.intToString(l)+".";
+        for(let i=0;i<14;i=i+1){
+            if(heights[i]>=0){
+                p.weights[2+14*l+i]=this.tensor(c,t,p.base,prefix+names[i],widths[i],heights[i],
+                    ProfileIO.q8(i,attn));
+            }
+        }
+    }
+    function spans(t:Directory):void {
+        let ends:decimal[]=[];
+        for(let i=0;i<t.name.length;i=i+1){
+            let at=t.offset[i];
+            let end=at+ProfileIO.bytes(t.width[i],t.height[i],t.kind[i]==8);
+            for(let j=0;j<i;j=j+1){
+                if(at<ends[j] && end>t.offset[j]){IO.check(false,"Overlapping tensor data");}
+            }
+            ends.push(end);
+        }
+    }
+    function load(c:Cursor):Profile {
+        IO.check(Raw.u32(c)==1179993927 && Raw.u32(c)==3,"Expected GGUF v3");
+        let n=Raw.size(c);
+        let fields=Metadata.parse(c);
+        let p=Metadata.profile(c,fields);
+        IO.check(n==2+14*p.layers-3*(p.layers/4),"Unexpected tensor count");
+        let t=this.directory(c,n);
+        p.base=((c.at+31)/32)*32;
+        p.weights[0]=this.tensor(c,t,p.base,"token_embd.weight",p.width,248320,true);
+        p.weights[1]=this.tensor(c,t,p.base,"output_norm.weight",p.width,0,false);
+        for(let l=0;l<p.layers;l=l+1){this.bind(c,t,p,l);}
+        this.spans(t);
+        return p;
+    }
+}
+export {Gguf}

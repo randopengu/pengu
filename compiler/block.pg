@@ -1,0 +1,244 @@
+import {C, Context} from "./context.pg";
+import {Expr} from "./expr.pg";
+import {Simple} from "./simple.pg";
+import {Locals} from "./locals.pg";
+import {Operators} from "./operators.pg";
+import {Write} from "./write.pg";
+import {Functions} from "./functions.pg";
+import {Guards} from "./guards.pg";
+import {ModelTable} from "./model.pg";
+import {Cleanup} from "./cleanup.pg";
+import {Iteration} from "./iteration.pg";
+component Block {
+    function body(c:C):bool {
+        Context.need(c,123);
+        let ended=false;
+        let previous=0;
+        while(!Context.eat(c,125)){
+            // R12 permitted a sentinel return after throw and try/catch.
+            if(ended && (Context.peek(c)!=207 || (previous!=239 && previous!=237))){Context.fail(c,175);}
+            previous=Context.peek(c);
+            ended=this.statement(c);
+        }
+        return ended;
+    }
+    function scoped(c:C):bool {
+        let old=c.base;
+        let live=c.live;
+        c.base=live;
+        c.depth=c.depth+1;
+        if(c.depth>3){Context.fail(c,176);}
+        let ended=this.body(c);
+        c.depth=c.depth-1;
+        c.base=old;
+        c.live=live;
+        return ended;
+    }
+    function branch(c:C):bool {
+        Locals.decision(c);
+        Context.need(c,40);
+        Expr.read(c,2);
+        Context.need(c,41);
+        Write.mark(c,4,3);
+        let guard=Guards.current(c);
+        Guards.select(c,guard);
+        let skip=Write.branch(c,19);
+        let yes=this.scoped(c);
+        Guards.select(c,-guard);
+        Write.mark(c,5,0);
+        let end=Write.branch(c,18);
+        Write.patch(c,skip);
+        let no=false;
+        if(Context.eat(c,205)){
+            if(Context.eat(c,204)){no=this.branch(c);}
+            else{no=this.scoped(c);}
+        }
+        Write.patch(c,end);
+        Write.mark(c,11,0);
+        if(yes==no){Guards.clear(c,guard);}
+        if(no && !yes){Guards.select(c,guard);}
+        return yes && no;
+    }
+    function tail(c:C):int {
+        Context.need(c,59);
+        let at=c.pos;
+        let level=0;
+        while(level>0 || Context.peek(c)!=41){
+            let k=Context.take(c);
+            if(k==40){level=level+1;}
+            if(k==41){level=level-1;}
+            if(k==123 || k==125){Context.fail(c,177);}
+        }
+        return at;
+    }
+    function repeat(c:C,hasInit:bool):void {
+        Locals.decision(c);
+        let loopLine=0;
+        if(c.profileMap.length>0){loopLine=c.profileMap[c.profileMap.length-1];}
+        let oldBase=c.base;
+        let live=c.live;
+        c.base=live;
+        Context.need(c,40);
+        let it=Iteration.begin(c,hasInit);
+        let head=c.pc;
+        Write.loopStart(c);
+        Iteration.condition(c,it);
+        Write.mark(c,13,1);
+        let done=Write.branch(c,19);
+        Write.mark(c,2,2);
+        let update=-1;
+        if(hasInit && it.kind==0){update=this.tail(c);}
+        Context.need(c,41);
+        Iteration.bind(c,it);
+        let br=c.breaks;
+        let cont=c.continues;
+        c.breaks=-1;
+        c.continues=-1;
+        c.loops=c.loops+1;
+        this.scoped(c);
+        Write.chain(c,c.continues);
+        Write.mark(c,11,0);
+        if(loopLine>0){c.profileMap.push(c.pc);c.profileMap.push(loopLine);}
+        Iteration.step(c,it);
+        if(update>=0){
+            let save=c.pos;
+            c.pos=update;
+            if(Context.peek(c)!=41){Simple.eval(c);}
+            Context.need(c,41);
+            c.pos=save;
+        }
+        Write.loopEnd(c);
+        Write.one(c,18,head);
+        Write.patch(c,done);
+        Write.chain(c,c.breaks);
+        c.breaks=br;
+        c.continues=cont;
+        c.loops=c.loops-1;
+        c.base=oldBase;
+        c.live=live;
+    }
+    function tryBody(c:C):bool {
+        let kind=Cleanup.suffix(c);
+        if(kind==0){return this.protectedBlock(c);}
+        let old=c.catcher;
+        let f=Cleanup.enter(c);
+        let stopped=false;
+        if(kind==1){stopped=this.scoped(c);}
+        else{stopped=this.protectedBlock(c);}
+        Cleanup.catchError(c,f,old);
+        Context.need(c,302);
+        let override=this.scoped(c);
+        if(!override){Cleanup.resume(c,f);}
+        return stopped || override;
+    }
+    function protectedBlock(c:C):bool {
+        Locals.decision(c);
+        let old=c.catcher;
+        Write.mark(c,2,0);
+        Write.mark(c,2,3);
+        c.catcher=-2;
+        let a=this.scoped(c);
+        let end=Write.branch(c,18);
+        Write.mark(c,14,0);
+        Write.chain(c,c.catcher);
+        c.catcher=old;
+        Context.need(c,238);
+        let live=c.live;
+        if(Context.eat(c,40)){
+            let name=Context.name(c);
+            Context.need(c,41);
+            Write.one(c,4,Locals.bind(c,name,4,false));
+        }else{Write.op(c,20);}
+        let b=this.scoped(c);
+        c.live=live;
+        Write.patch(c,end);
+        Write.mark(c,11,0);
+        return a && b;
+    }
+    function arm(c:C,slot:int,ty:int):bool {
+        Locals.decision(c);
+        Write.one(c,3,slot);
+        let rhs=Expr.read(c,ModelTable.unionType(ty)?0:ty);
+        Operators.binary(c,15677,ty,rhs);
+        Context.need(c,58);
+        Write.mark(c,4,3);
+        let skip=Write.branch(c,19);
+        let ended=this.scoped(c);
+        if(!ended){
+            Write.mark(c,12,1);
+            Write.one(c,18,c.breaks);
+            c.breaks=c.used-1;
+        }
+        Write.patch(c,skip);
+        Write.mark(c,11,0);
+        return ended;
+    }
+    function select(c:C):bool {
+        Context.need(c,40);
+        let ty=Expr.read(c,0);
+        let slot=Locals.alloc(c,ty);
+        Write.one(c,4,slot);
+        Context.need(c,41);
+        Context.need(c,123);
+        let prev=c.breaks;
+        c.breaks=-1;
+        Write.mark(c,2,1);
+        c.switches=c.switches+1;
+        let terminal=true;
+        let count=0;
+        while(Context.eat(c,242)){
+            let ended=this.arm(c,slot,ty);
+            terminal=ended && terminal;
+            count=count+1;
+        }
+        if(Context.eat(c,243)){
+            Context.need(c,58);
+            let finalArm=this.scoped(c);
+            terminal=finalArm && terminal;
+        }else{
+            if(count==0){Context.fail(c,184);}
+            terminal=false;
+        }
+        Context.need(c,125);
+        if(c.breaks>=0){terminal=false;}
+        Write.chain(c,c.breaks);
+        c.breaks=prev;
+        c.switches=c.switches-1;
+        Write.mark(c,11,0);
+        return terminal;
+    }
+    function other(c:C,k:int):bool {
+        if(k==206 || k==224){Context.take(c);this.repeat(c,k==224);return false;}
+        if(k==225 || k==226){Context.take(c);Context.need(c,59);Cleanup.route(c,k-222);return true;}
+        if(Context.eat(c,239)){Simple.raise(c);return true;}
+        if(Context.eat(c,237)){return this.tryBody(c);}
+        Simple.eval(c);
+        Context.need(c,59);
+        return false;
+    }
+    function statement(c:C):bool {
+        if(c.profileMap.length>0){
+            c.profileMap.push(c.pc);c.profileMap.push(Functions.sourceLine(c));
+        }
+        if(c.strict){
+            c.lines.push(c.pc);c.lines.push(Functions.sourceLine(c));
+            c.ext.positions.push(c.pc);c.ext.positions.push(c.pos);
+        }
+        if(Context.eat(c,207)){Simple.give(c);Cleanup.route(c,1);return true;}
+        if(Context.eat(c,204)){return this.branch(c);}
+        if(Context.eat(c,241)){return this.select(c);}
+        if(Context.eat(c,236)){
+            Context.need(c,40);
+            let ty=Expr.read(c,0);
+            Context.need(c,41);
+            Context.need(c,59);
+            if(ty==8){ty=Operators.widen(c,6,ty);}
+            if(ty==3 || ty>6){Context.fail(c,173);}
+            c.ext.logging=c.ext.logging|(1<<ty);
+            Write.one(c,24,ty);
+            return false;
+        }
+        return this.other(c,Context.peek(c));
+    }
+}
+export {Block}

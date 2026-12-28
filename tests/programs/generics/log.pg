@@ -1,0 +1,12 @@
+component Probe {
+ state { n:int=1; }
+ constructor(){log("startup");}
+ function identity<T>(x:T):T{return x;}
+ function main():void{
+    log(this.identity<string>("North"));
+    log(this.identity<long>(3000000000));
+    log(this.identity<int>(42));
+    log(true);
+    log(1.5);
+ }
+}

@@ -1,0 +1,81 @@
+import {IO} from "./io.pg";
+import {Raw,Cursor} from "./raw.pg";
+import {Profile,ProfileIO} from "./profile.pg";
+
+struct Fields { name:int[],value:int[],kind:int[] }
+component Metadata {
+    function array(c:Cursor):void {
+        let kind=Raw.u32(c);
+        let n=Raw.size(c);
+        IO.check(n<=1000000 && kind!=9,"Unsupported GGUF array");
+        if(kind==8){
+            for(let i=0;i<n;i=i+1){Raw.stringAt(c);}
+        }else{Raw.take(c,n*this.width(kind));}
+    }
+    function width(kind:int):int {
+        let widths:int[]=[1,1,2,2,4,4,4,1,0,0,8,8,8];
+        IO.check(kind>=0 && kind<widths.length,"Invalid GGUF primitive");
+        return widths[kind];
+    }
+    function parse(c:Cursor):Fields {
+        let n=Raw.size(c);
+        IO.check(n>0 && n<=1024,"Invalid metadata count");
+        let t:Fields={name:[],value:[],kind:[]};
+        for(let i=0;i<n;i=i+1){
+            t.name.push(Raw.stringAt(c));
+            let kind=Raw.u32(c);
+            t.kind.push(kind);
+            t.value.push(c.at);
+            if(kind==9){this.array(c);}
+            else if(kind==8){Raw.stringAt(c);}
+            else{Raw.take(c,this.width(kind));}
+        }
+        return t;
+    }
+    function find(c:Cursor,t:Fields,key:string,kind:int,optional:bool=false):int {
+        let found= -1;
+        for(let i=0;i<t.name.length;i=i+1){
+            if(Raw.named(c,t.name[i],key)){
+                IO.check(found<0 && kind==t.kind[i],"Duplicate or mistyped field");
+                found=t.value[i];
+            }
+        }
+        if(found<0 && !optional){IO.check(false,"Missing model property: "+key);}
+        return found;
+    }
+    function number(c:Cursor,t:Fields,key:string):int {
+        return Raw.word(c.data,this.find(c,t,key,4));
+    }
+    function checkText(c:Cursor,t:Fields,key:string,value:string):void {
+        IO.check(Raw.named(c,this.find(c,t,key,8)+8,value),"Expected Qwen3.5 with GPT-2 BPE");
+    }
+    function strings(c:Cursor,t:Fields,key:string,count:int):int {
+        let pos=this.find(c,t,key,9);
+        IO.check(Raw.word(c.data,pos)==8 && Raw.word(c.data,pos+4)==count,"Tokenizer size mismatch");
+        return pos+12;
+    }
+    function profile(c:Cursor,t:Fields):Profile {
+        this.checkText(c,t,"general.architecture","qwen35");
+        this.checkText(c,t,"tokenizer.ggml.model","gpt2");
+        let align=this.find(c,t,"general.alignment",4,true);
+        IO.check(align<0 || Raw.word(c.data,align)==32,"Expected 32-byte GGUF alignment");
+        let p=ProfileIO.make(this.number(c,t,"qwen35.embedding_length"));
+        let names:string[]=["block_count","feed_forward_length","attention.head_count",
+            "attention.head_count_kv","attention.key_length","attention.value_length",
+            "ssm.conv_kernel","ssm.inner_size","ssm.group_count","ssm.time_step_rank",
+            "ssm.state_size","full_attention_interval","rope.dimension_count"];
+        let expected:int[]=[p.layers,p.ffn,p.heads,p.kv/256,256,256,4,p.groups*128,p.keys,p.groups,128,4,64];
+        for(let i=0;i<names.length;i=i+1){
+            IO.check(this.number(c,t,"qwen35."+names[i])==expected[i],"Unexpected Qwen3.5 dimensions");
+        }
+        let theta=this.find(c,t,"qwen35.rope.freq_base",6);
+        let eps=this.find(c,t,"qwen35.attention.layer_norm_rms_epsilon",6);
+        IO.check(Raw.word(c.data,theta)==bridgeF32ToBits(10000000),"Unexpected rotary base");
+        IO.check(Raw.word(c.data,eps)==bridgeF32ToBits(0.000001),"Unexpected RMS epsilon");
+        IO.check(this.number(c,t,"tokenizer.ggml.eos_token_id")==248046,"Unexpected EOS");
+        p.vocab=this.strings(c,t,"tokenizer.ggml.tokens",248320);
+        p.merges=this.strings(c,t,"tokenizer.ggml.merges",247587);
+        return p;
+    }
+}
+export {Fields,Metadata}

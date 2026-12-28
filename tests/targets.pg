@@ -1,0 +1,51 @@
+import {Json,Fs,IO,Process} from "packages/node";
+import {Bindings} from "./bindings.pg";
+import {Check} from "./check.pg";
+
+component TargetTest {
+    function native(dir:string):void {
+        let module=dir+"/probe.wasm";
+        Check.run(dir,["build",Check.example("abi/native-probe.pg"),"--target","wasm-host","-o",module]);
+        let argv=[module,"--invoke","NativeProbe_main"];
+        let p=Check.command(dir,Check.file("bin/pengu-wasm"),argv,0,15000,true);
+        Check.equal(Check.trim(p.stdout),"42","pengu.math.v1 with an empty PATH");
+        IO.print("Native sqrt, hypot, ceilDiv and gcd passed through pengu.math.v1.");
+    }
+    function samples(dir:string):void {
+        let file=Check.example("syntax/main.pg");
+        Check.run(dir,["build",file,"--target","c-host","-o","sample.wasm"]);
+        Check.run(dir,["build",file,"--target","wasm-host","-o","station.wasm"]);
+        let argv=["station.wasm","--invoke","Samples_main"];
+        let p=Check.command(dir,Check.file("bin/pengu-wasm"),argv);
+        Check.expect(Json.numeric(Json.parse(p.stdout))==42.0,"Station export");
+        let header=Fs.utf8(dir+"/sample_glue.h");
+        Check.expect(StringUtils.contains(header,"PENGU_ENTRY \"Samples_main\""),"sample C header");
+    }
+    function hello(dir:string,target:string,name:string):void {
+        let args=["build",Check.example("hello.pg"),"--target",target,"-o",name+".wasm"];
+        let report=Check.report(dir,args);
+        let files=Json.strings(Json.get(report,"files"));
+        Check.expect(Json.yes(report,"success") && files.length==2,"two published files");
+        Check.equal(Json.str(report,"target"),target,name);
+        let hashes:string[]=[];
+        for(file of files){hashes.push(Fs.hash(dir+"/"+file));}
+        Check.reject(dir,args);
+        for(i in 0..files.length){Check.equal(Fs.hash(dir+"/"+files[i]),hashes[i],"no overwrite");}
+    }
+    function relocate(dir:string,dst:string):void {
+        Fs.rename(dir,dst);
+        Fs.copy(Check.file("tests/data/embed.c"),dst+"/probe.c");
+        Check.command(dst,"cc",["-std=gnu11","probe.c","-o","probe"]);
+        let empty:string[]=[];
+        Fs.create(dst+"/entry",Check.command(dst,"./probe",empty).stdout);
+        Bindings.published(dst);
+    }
+    function main():void {
+        let base=Check.temp();let dir=base+"/working";
+        Fs.mkdir(dir,true);
+        this.native(dir);this.samples(dir);this.hello(dir,"node","hello");this.hello(dir,"c-host","embed");
+        this.relocate(dir,base+"/published artifacts");
+        IO.print("Relocated Node module, worker sums, C header and WebAssembly exports passed.");
+    }
+}
+export {TargetTest}

@@ -1,0 +1,77 @@
+import {Run,State} from "./state.pg";
+import {Arrays} from "./arrays.pg";
+import {Port,Ports} from "./ports.pg";
+import {Memory,Pointer} from "../sys/memory.pg";
+component Device {
+    function span(r:Run,req:Port,a:long):void {
+        if(!Arrays.valid(r,a)){return;}
+        req.x=r.dataPtr+8*Arrays.base(r,a);req.n=Arrays.size(r,a);
+    }
+    function pair(r:Run,req:Port,i:int):void {
+        let a=req.args[i];let b=req.args[i+1];
+        this.span(r,req,a);
+        if(!Arrays.valid(r,b)){return;}
+        req.y=r.dataPtr+8*Arrays.base(r,b);req.m=Arrays.size(r,b);
+        if(req.x+8*req.n>req.y && req.y+8*req.m>req.x){r.status=5;}
+    }
+    function bytes(r:Run,req:Port,width:int):void {
+        let n=req.args[1];
+        this.span(r,req,req.args[2]);
+        if(n<0 || n>req.n*width){r.status=5;return;}
+        req.n=bridgeNarrow((n+width-1)/width);
+    }
+    function bind(r:Run,req:Port,k:int):void {
+        if(k==28 || k==29){this.span(r,req,req.args[0]);}
+        if(k==30){this.span(r,req,req.args[1]);}
+        if(k==31){this.bytes(r,req,4);}
+        if(k==32){this.pair(r,req,3);}
+        if(k==33){this.pair(r,req,2);}
+        if(k==34){this.bytes(r,req,8);}
+    }
+    function words(r:Run,req:Port):void {
+        for(i in 0..req.n){
+            if(Memory.get32(req.x+8*i+4)!=0){r.status=9;return;}
+        }
+    }
+    function request(r:Run,k:int,base:int,arity:int):long {
+        let req=r.request;
+        req.kind=k;req.id=bridgeNarrow(r.cells[base]);
+        if(k!=0 && (req.id<256 || req.id>65535)){return State.fail(r,9);}
+        req.x=0;req.n=0;req.y=0;req.m=0;req.error="";
+        for(i in 0..arity-1){req.args[i]=r.cells[base+1+i];}
+        this.bind(r,req,k);
+        if(r.status!=0){return 0;}
+        let value=Ports.call(r.service,req);
+        if(req.error!=""){r.error=req.error;return State.fail(r,9);}
+        return this.finish(r,req,k,value);
+    }
+    function finish(r:Run,req:Port,k:int,x:long):long {
+        if(k==28 || k==31){this.words(r,req);}
+        if(k==25 || k==26){return x;}
+        return bridgeZeroExtend(bridgeNarrow(x));
+    }
+    function lane(r:Run,data:int,pos:int,values:int,at:int,n:int,j:int):f32 {
+        let sum:f32=0;
+        let shift=n*4;
+        for(let i=j;i<32;i=i+4){
+            let byte=bridgeNarrow(r.data[data+(pos+i)/shift]>>(((pos+i)%shift)*8));
+            let signed=(byte<<24)>>24;
+            let bits=bridgeNarrow(r.data[values+(at+i)/n]>>(((at+i)%n)*32));
+            let f:f32=bridgeF32Bits(bits);
+            let product=f*signed;
+            if(i<4){sum=product;}else{sum+=product;}
+        }
+        return sum;
+    }
+    function vector(r:Run,base:int,n:int):long {
+        let a=r.cells[base];let b=r.cells[base+2];
+        let pos=r.cells[base+1];let at=r.cells[base+3];
+        if(pos+32>Arrays.size(r,a)*4*n || at+32>Arrays.size(r,b)*n){return State.fail(r,5);}
+        let x=Arrays.base(r,a);let y=Arrays.base(r,b);
+        let p=bridgeNarrow(pos);let j=bridgeNarrow(at);
+        let lo=this.lane(r,x,p,y,j,n,0)+this.lane(r,x,p,y,j,n,1);
+        let hi=this.lane(r,x,p,y,j,n,2)+this.lane(r,x,p,y,j,n,3);
+        return Pointer.number((lo+hi) as decimal);
+    }
+}
+export {Device}

@@ -1,0 +1,57 @@
+component ByteText {
+    function check(bytes:int[]):void {
+        for(n of bytes){if(n<0 || n>255){throw "Invalid byte outside 0..255";}}
+    }
+    private function width(first:int):int {
+        if(first<128){return 1;}
+        if(first<194 || first>244){throw "Invalid UTF-8 lead";}
+        if(first<224){return 2;}
+        if(first<240){return 3;}
+        return 4;
+    }
+    private function scalar(units:int[],n:int,k:int):void {
+        if((k==3 && n<2048) || (k==4 && n<65536)){throw "Overlong UTF-8";}
+        if((n>=55296 && n<=57343) || n>1114111){throw "Invalid UTF-8 scalar";}
+        if(n<65536){units.push(n);}
+        else{units.push(55296+((n-65536)>>10));units.push(56320+(n&1023));}
+    }
+    function decode(bytes:int[]):string {
+        this.check(bytes);
+        let units:int[]=[];let i=0;
+        while(i<bytes.length){
+            let n=bytes[i];i++;
+            let k=this.width(n);
+            if(k>1){n=n&(127>>k);}
+            for(j in 1..k){
+                if(i>=bytes.length || (bytes[i]&192)!=128){throw "Invalid UTF-8 continuation";}
+                n=n*64+(bytes[i]&63);i++;
+            }
+            this.scalar(units,n,k);
+        }
+        return StringUtils.fromUnits(units);
+    }
+    private function emit(out:int[],n:int):void {
+        if(n<128){out.push(n);return;}
+        if(n<2048){out.push(192+(n>>6));}
+        else{
+            if(n<65536){out.push(224+(n>>12));}
+            else{out.push(240+(n>>18));out.push(128+((n>>12)&63));}
+            out.push(128+((n>>6)&63));
+        }
+        out.push(128+(n&63));
+    }
+    function encode(text:string):int[] {
+        let out:int[]=[];
+        for(let i=0;i<text.length;i++){
+            let n=text[i];
+            if(n>=55296 && n<=57343){
+                i++;
+                if(n>56319 || i>=text.length || text[i]<56320 || text[i]>57343){throw "Unpaired UTF-16 surrogate";}
+                n=65536+((n-55296)<<10)+text[i]-56320;
+            }
+            this.emit(out,n);
+        }
+        return out;
+    }
+}
+export {ByteText}

@@ -1,0 +1,14 @@
+shader library Filmic {
+function p3Grade(c:vec3):vec3{
+    // Preserve the toe for detail in dark metal and use a soft shoulder on
+    // highlights. The source is display-referred RGB in an RGBA8 target.
+    let linearRGB:vec3=c*c;
+    let mapped:vec3=linearRGB*(1.38+.13*linearRGB)/(1.+.62*linearRGB);
+    let curve:vec3=sqrt(max(vec3(0.),mapped));
+    let l:f32=dot(curve,vec3(.2126,.7152,.0722));
+    curve=mix(vec3(l),curve,1.12);
+    curve+=vec3(-.018,.005,.016)*(1.-l);
+    curve+=vec3(.049,.012,-.026)*l*l;
+    return curve;
+}
+}

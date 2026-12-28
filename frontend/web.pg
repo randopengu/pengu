@@ -1,0 +1,76 @@
+import {System,Fs,Path,Json,IO,Digest} from "packages/node";
+import {Args,Tools} from "../integration/common.pg";
+import {Graph} from "./units.pg";
+import {Publish} from "./publish.pg";
+
+component Web {
+    function profile(target:string,view:bool):int {
+        if(view){return 4;}
+        if(target=="wasm-host"){return 2;}
+        if(target=="c-host"){return 3;}
+        return 1;
+    }
+    function loader(target:string,view:bool):string {
+        let base=Tools.file("platform/web/");
+        let text=Fs.utf8(base+"loader.mjs");
+        text+=Fs.utf8(base+(view?"dom.mjs":"workers.mjs"));
+        if(target=="node"){text+=Fs.utf8(base+"node-workers.mjs");}
+        return text;
+    }
+    function save(output:string,target:string,view:bool,bytes:int[],header:int[]):string[] {
+        let paths:string[]=[];
+        if(output==""){return paths;}
+        let dir=Fs.temp(Path.parent(output));
+        paths.push(output);
+        Fs.binary(dir+"/"+Path.name(output),bytes);
+        let stem=Path.stem(output);
+        if(target=="c-host"){
+            let glue=stem+"_glue.h";paths.push(glue);
+            Fs.binary(dir+"/"+Path.name(glue),header);
+        }
+        if(target=="node" || target=="browser"){
+            let script=stem+(target=="node"?".mjs":".js");paths.push(script);
+            Fs.create(dir+"/"+Path.name(script),this.loader(target,view));
+        }
+        Publish.files(dir,paths);
+        return paths;
+    }
+    function headerPosition(words:int[]):int {
+        for(i in 0..words.length){if(words[i]==-2){return i;}}
+        System.fail("missing C header");return -1;
+    }
+    function validate(bytes:int[]):void {
+        let magic=[0,97,115,109,1,0,0,0];
+        System.require(bytes.length>=8,"invalid WebAssembly response");
+        for(i in 0..8){System.require(bytes[i]==magic[i],"invalid WebAssembly response");}
+        for(byte of bytes){System.require(byte>=0 && byte<256,"invalid WebAssembly byte");}
+    }
+    function build(command:string,target:string,source:string,args:string[]):void {
+        let root=Args.take(args,"--root");
+        let owned=Args.flag(args,"--ownership");
+        let output="";
+        if(command=="build"){
+            output=Args.output(args,Path.stem(source)+".wasm");
+            System.require(Path.extension(output)==".wasm","output must end with .wasm");
+        }
+        Args.done(args);
+        let view=Path.extension(source)==".pgx";
+        System.require(!view || target=="browser","PGX requires the browser target");
+        let g=Graph.load(Tools.compiler(),source,root);
+        let bytes=Graph.web(g,this.profile(target,view)+(owned?10:0));
+        let header:int[]=[];
+        if(target=="c-host"){
+            let at=this.headerPosition(bytes);
+            header=bytes.slice(at+1);bytes=bytes.slice(0,at);
+        }
+        this.validate(bytes);
+        let paths=this.save(output,target,view,bytes,header);
+        let report=Json.parse("{\"success\":true,\"ok\":true,\"frontend\":\"pengu\"}");
+        Json.set(report,"target",target);Json.setInt(report,"bytes",bytes.length);
+        Json.put(report,"files",Json.list(paths));Json.setInt(report,"modules",g.paths.length);
+        Json.set(report,"compiler_sha256",Fs.hash(g.compiler));
+        Json.set(report,"sha256",Digest.sha256(bytes));
+        IO.print(Json.dump(report));
+    }
+}
+export {Web}

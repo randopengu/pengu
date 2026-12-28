@@ -1,0 +1,94 @@
+import { HashMap } from 'packages/stdlib/hashmap.cg';
+import { VNode } from '../../../packages/vdom/VNode.pg';
+import { Patch } from '../../../packages/vdom/Patch.pg';
+import { VDOMDiff } from '../../../packages/vdom/vdom-diff.pg';
+
+component VdomDiffParityProbe {
+    function emptyProps(): HashMap<string, any> {
+        const props: HashMap<string, any> = HashMap();
+        props.init();
+        return props;
+    }
+
+    function textNode(value: string): VNode {
+        const node: VNode = VNode();
+        node.type = "#text";
+        node.text = value;
+        node.props = this.emptyProps();
+        return node;
+    }
+
+    function elNode(tag: string): VNode {
+        const node: VNode = VNode();
+        node.type = tag;
+        node.props = this.emptyProps();
+        return node;
+    }
+
+    function runDiff(oldNode: VNode?, newNode: VNode): int {
+        const differ: VDOMDiff = VDOMDiff();
+        differ.diff(oldNode, newNode);
+        return differ.getLastPatchCount();
+    }
+
+    function probeCreate(): int {
+        return this.runDiff(null, this.textNode("x"));
+    }
+
+    function probeReplace(): int {
+        return this.runDiff(this.elNode("span"), this.elNode("div"));
+    }
+
+    function probeTextUpdate(): int {
+        return this.runDiff(this.textNode("a"), this.textNode("b"));
+    }
+
+    function probeTextSame(): int {
+        return this.runDiff(this.textNode("same"), this.textNode("same"));
+    }
+
+    function probePropsUpdate(): int {
+        const oldNode: VNode = this.elNode("div");
+        const newNode: VNode = this.elNode("div");
+        const oldProps: HashMap<string, any> = HashMap();
+        oldProps.init();
+        oldProps.put("id", 1);
+        const newProps: HashMap<string, any> = HashMap();
+        newProps.init();
+        newProps.put("id", 2);
+        oldNode.props = oldProps;
+        newNode.props = newProps;
+        return this.runDiff(oldNode, newNode);
+    }
+
+    function probeDiffPatchTypes(): int {
+        const differ: VDOMDiff = VDOMDiff();
+        const types: string[] = differ.diffPatchTypes(null, this.textNode("x"));
+        return types.length;
+    }
+
+    function nestedTree(label: string): VNode {
+        const div: VNode = this.elNode("div");
+        const p: VNode = this.elNode("p");
+        const text: VNode = this.textNode(label);
+        p.children[p.children.length] = text;
+        div.children[div.children.length] = p;
+        return div;
+    }
+
+    function probeNestedTextUpdate(): int {
+        return this.runDiff(this.nestedTree("Count: 0"), this.nestedTree("Count: 1"));
+    }
+
+    function probeNestedChildCount(): int {
+        const tree: VNode = this.nestedTree("Count: 0");
+        const p: VNode = tree.children[0];
+        return p.children.length;
+    }
+
+    function probeDiffReturnLength(): int {
+        const differ: VDOMDiff = VDOMDiff();
+        const patches: Patch[] = differ.diff(null, this.textNode("x"));
+        return patches.length;
+    }
+}

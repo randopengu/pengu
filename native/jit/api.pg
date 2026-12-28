@@ -1,0 +1,139 @@
+import {Profiler} from "../vm/profile.pg";
+import {OwnedUtf8} from "../vm/owned.pg";
+import {Derived} from "../vm/derived.pg";
+import {Dispatch} from "../vm/dispatch.pg";
+import {Run,State} from "../vm/state.pg";
+import {Arrays} from "../vm/arrays.pg";
+import {Text} from "../vm/text.pg";
+import {Device} from "../vm/device.pg";
+import {Allocator} from "../sys/memory.pg";
+import {EngineAPI} from "./llvm.pg";
+import {IR,Sink} from "../llvm/ir.pg";
+
+// Foreign calls from generated code. These are tightly scoped, already
+// typed operations, never an interpreter or a bytecode dispatch loop.
+component Export {
+    function pg_profile_enter(r:Run,id:int):void {Profiler.enter(r,id);}
+    function pg_profile_line(r:Run,site:int):void {Profiler.line(r,site);}
+    function pg_profile_leave(r:Run):void {Profiler.leave(r);}
+    function pg_utf8(r:Run,op:int,at:int):long {return OwnedUtf8.execute(r,op,at);}
+    function pg_task(r:Run,id:int,pc:int,at:int):long {return Dispatch.invoke(r,id,pc,at);}
+    function pg_fault(r:Run,status:int,id:int,pc:int):void {
+        r.status=status;State.record(r,id,pc);
+    }
+    function pg_fuel(r:Run,id:int,pc:int):void {
+        let at=pc+bridgeNarrow(r.fuel);
+        r.fuel=0;r.status=1;State.record(r,id,at>0?at-1:0);
+    }
+    function pg_catch(r:Run,base:int):void {State.catchAt(r,base,0);}
+    function pg_log(r:Run,t:int,v:long):void {Text.emit(r,t,v);}
+    function pg_text(r:Run,k:int,a:long,b:long,c:long):long {return Text.method(r,k,a,b,c);}
+    function pg_literal(r:Run,id:int,pc:int):long {return Text.store(r,r.p.methods[id].code[pc].text);}
+    function pg_array(r:Run,k:int,a:long,b:long,c:long):long {return Arrays.method(r,k,a,b,c);}
+    function pg_copy(r:Run,p:long,n:int):long {return Arrays.copy(r,p,n);}
+    function pg_length(r:Run,h:long):long {return Arrays.size(r,h);}
+    function pg_address(r:Run,h:long,i:long):long {
+        let at=Arrays.at(r,h,i);
+        if(r.status!=0){return 0;}
+        return r.dataPtr+8*at;
+    }
+    function pg_port(r:Run,k:int,at:int,n:int):long {return Device.request(r,k,at,n);}
+    function pg_dot(r:Run,at:int,n:int):long {return Device.vector(r,at,n);}
+    function pg_pack(r:Run,tag:int,v:long):long {return Arrays.pack(r,tag,v);}
+    function pg_closure(r:Run,index:int,at:int,n:int):long {
+        let h=Arrays.newObject(r,n+1);
+        if(r.status!=0){return 0;}
+        r.data[h+1]=index;
+        Allocator.memcpy(r.dataPtr+8*(h+2),r.framePtr+8*at,n*8);
+        return h;
+    }
+    function pg_capture(r:Run,at:int,child:int,count:int):int {
+        let handle=bridgeNarrow(r.cells[at]);
+        let t=r.p.closures[bridgeNarrow(r.data[handle+1])];
+        let n=t.captures.length;
+        Allocator.memcpy(r.framePtr+8*child,r.dataPtr+8*(handle+2),8*n);
+        Allocator.memcpy(r.framePtr+8*(child+n),r.framePtr+8*(at+1),8*count);
+        return t.target;
+    }
+    function pg_change(r:Run,slot:int,value:long):bool {
+        return Derived.assign(r,slot,value);
+    }
+    function pg_memo(r:Run,id:int,base:int):bool {
+        return Derived.lookup(r,id,base);
+    }
+    function pg_remember(r:Run,id:int,value:long,before:long):void {
+        Derived.save(r,id,value,before);
+    }
+}
+component Address {
+    host function pg_profile_enter():long;
+    host function pg_profile_line():long;
+    host function pg_profile_leave():long;
+    host function pg_utf8():long;
+    host function pg_task():long;
+    host function pg_fault():long;
+    host function pg_fuel():long;
+    host function pg_catch():long;
+    host function pg_log():long;
+    host function pg_text():long;
+    host function pg_literal():long;
+    host function pg_array():long;
+    host function pg_copy():long;
+    host function pg_length():long;
+    host function pg_address():long;
+    host function pg_port():long;
+    host function pg_dot():long;
+    host function pg_pack():long;
+    host function pg_closure():long;
+    host function pg_capture():long;
+    host function pg_memo():long;
+    host function pg_remember():long;
+    host function pg_change():long;
+}
+component API {
+    function profile(o:Sink):void {
+        EngineAPI.symbol("pg_profile_enter",Address.pg_profile_enter());
+        EngineAPI.symbol("pg_profile_line",Address.pg_profile_line());
+        EngineAPI.symbol("pg_profile_leave",Address.pg_profile_leave());
+        IR.text(o,"declare void @pg_profile_enter(i64,i32)\ndeclare void @pg_profile_line(i64,i32)\n");
+        IR.text(o,"declare void @pg_profile_leave(i64)\n");
+    }
+    function register():void {
+        EngineAPI.target();
+        EngineAPI.symbol("pg_utf8",Address.pg_utf8());
+        EngineAPI.symbol("pg_task",Address.pg_task());
+        EngineAPI.symbol("pg_fault",Address.pg_fault());
+        EngineAPI.symbol("pg_fuel",Address.pg_fuel());
+        EngineAPI.symbol("pg_catch",Address.pg_catch());
+        EngineAPI.symbol("pg_log",Address.pg_log());
+        EngineAPI.symbol("pg_text",Address.pg_text());
+        EngineAPI.symbol("pg_literal",Address.pg_literal());
+        EngineAPI.symbol("pg_array",Address.pg_array());
+        EngineAPI.symbol("pg_copy",Address.pg_copy());
+        EngineAPI.symbol("pg_length",Address.pg_length());
+        EngineAPI.symbol("pg_address",Address.pg_address());
+        EngineAPI.symbol("pg_port",Address.pg_port());
+        EngineAPI.symbol("pg_dot",Address.pg_dot());
+        EngineAPI.symbol("pg_pack",Address.pg_pack());
+        EngineAPI.symbol("pg_closure",Address.pg_closure());
+        EngineAPI.symbol("pg_capture",Address.pg_capture());
+        EngineAPI.symbol("pg_memo",Address.pg_memo());
+        EngineAPI.symbol("pg_remember",Address.pg_remember());
+        EngineAPI.symbol("pg_change",Address.pg_change());
+    }
+    function declarations(o:Sink):void {
+        IR.text(o,"declare i64 @pg_utf8(i64,i32,i32)\n");
+        IR.text(o,"declare i64 @pg_task(i64,i32,i32,i32)\n");
+        IR.text(o,"declare void @pg_fault(i64,i32,i32,i32)\ndeclare void @pg_fuel(i64,i32,i32)\n");
+        IR.text(o,"declare void @pg_catch(i64,i32)\ndeclare void @pg_log(i64,i32,i64)\n");
+        IR.text(o,"declare i64 @pg_text(i64,i32,i64,i64,i64)\ndeclare i64 @pg_literal(i64,i32,i32)\n");
+        IR.text(o,"declare i64 @pg_array(i64,i32,i64,i64,i64)\ndeclare i64 @pg_copy(i64,i64,i32)\n");
+        IR.text(o,"declare i64 @pg_length(i64,i64)\ndeclare i64 @pg_address(i64,i64,i64)\n");
+        IR.text(o,"declare i64 @pg_port(i64,i32,i32,i32)\ndeclare i64 @pg_dot(i64,i32,i32)\n");
+        IR.text(o,"declare i64 @pg_pack(i64,i32,i64)\ndeclare i64 @pg_closure(i64,i32,i32,i32)\n");
+        IR.text(o,"declare i32 @pg_memo(i64,i32,i32)\ndeclare void @pg_remember(i64,i32,i64,i64)\n");
+        IR.text(o,"declare i32 @pg_capture(i64,i32,i32,i32)\ndeclare i32 @pg_change(i64,i32,i64)\n");
+        IR.text(o,"declare void @llvm.memcpy.p0.p0.i64(ptr,ptr,i64,i1 immarg)\n");
+    }
+}
+export {API}

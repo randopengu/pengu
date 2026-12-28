@@ -1,0 +1,117 @@
+import {ValuesIR} from "./values.pg";
+import {Context} from "../../compiler/context.pg";
+import {IR,Sink} from "../llvm/ir.pg";
+import {Numbers} from "../llvm/numbers.pg";
+import {IntrinsicsIR} from "../llvm/intrinsics.pg";
+import {Frame,Slots} from "./frame.pg";
+import {ABI} from "./abi.pg";
+
+component Ops {
+    function literal(s:Frame,t:int):int {
+        let o=s.o;let code=s.c.code;let start=s.at+3;
+        let v=IR.assign(o);
+        if(t==5){IR.text(o,"add i64 0, ");}
+        else if(t==6){IR.text(o,"bitcast double ");}
+        else if(t==8){IR.text(o,"fptrunc double ");}
+        else if(t==2){IR.text(o,"zext i1 ");}
+        else{IR.text(o,"zext i32 ");}
+        for(i in 0..code[start-1]){o.units[o.n++]=code[start+i];}
+        if(t==6 || t==8){this.decimalPoint(o,code,start);}
+        if(t==8){
+            IR.text(o," to float\n");
+            return Numbers.pack(o,8,v);
+        }
+        if(t!=5){IR.text(o," to i64");}
+        IR.text(o,"\n");
+        return v;
+    }
+    function decimalPoint(o:Sink,code:int[],start:int):void {
+        if(!StringUtils.contains(StringUtils.fromUnits(code.slice(start,start+code[start-1])),".")){IR.text(o,".0");}
+    }
+    function numeric(s:Frame,k:int,a:int,b:int):void {
+        let o=s.o;let y=Slots.pop(s);let v=0;
+        if(k==15){v=Numbers.binary(o,a,b,Slots.pop(s),y);}
+        if(k==16){v=Numbers.unary(o,a,b,y);}
+        if(k==25){v=Numbers.cast(o,1,a,y);}
+        if(k==45){v=Numbers.cast(o,a,b,y);}
+        if(k==35){
+            let x=y;
+            if(IntrinsicsIR.arity(a)==2){x=Slots.pop(s);}
+            v=IntrinsicsIR.emit(o,a,x,y);
+        }
+        Slots.push(s,v);
+    }
+    function exception(s:Frame,v:int,to:int):void {
+        if(to>=0){
+            s.top=0;Slots.push(s,v);
+            Slots.jump(s,to);
+            return;
+        }
+        IR.fmt(s.o,"  store i64 %v$, ptr @pg_error\n  ret i64 0\n",v);
+        s.live=false;
+    }
+    function check(s:Frame,to:int):void {
+        let o=s.o;
+        let v=IR.expr(o,"load i64, ptr @pg_error");
+        let ok=IR.expr(o,"icmp eq i64 %v$, 0",v);
+        IR.fmt(o,"  br i1 %v$, label %ok#, label %fail#\nfail#:\n",ok,s.pc);
+        if(to<0){IR.text(o,"  ret i64 0\n");}
+        else{
+            IR.text(o,"  store i64 0, ptr @pg_error\n");
+            s.labels[to]=2;
+            let p=Slots.ptr(s,0);
+            IR.fmt(o,"  store i64 %v$, ptr %v#\n  br label %pc~\n",v,p,to);
+        }
+        IR.fmt(o,"ok$:\n",s.pc);
+    }
+    function invoke(s:Frame,id:int,to:int):void {
+        let f=s.c.methods[id];let o=s.o;
+        let args=s.stack.slice(s.top-f.params.length,s.top);
+        s.top-=f.params.length;
+        let v=0;
+        if(f.host== -3){v=ABI.call(s,id,args);}
+        else{
+            v=IR.assign(o);
+            IR.text(o,"call i64 ");Slots.methodName(s,id);ABI.rawArgs(o,args);
+            if(s.c.throwing){this.check(s,to);}
+        }
+        if(f.res!=3){Slots.push(s,v);}
+    }
+    function flow(s:Frame,k:int,a:int,b:int):void {
+        if(k==17 || k==28){this.invoke(s,a,k==28?b:-1);return;}
+        if(k==18){Slots.jump(s,a);return;}
+        if(k==19){Slots.branch(s,a);return;}
+        if(k==20){Slots.pop(s);return;}
+        if(k==29){this.exception(s,Slots.pop(s),a);return;}
+        if(k==22){IR.text(s.o,"  unreachable\n");s.live=false;return;}
+        if(s.f.res==3){IR.text(s.o,"  ret i64 0\n");}
+        else{IR.fmt(s.o,"  ret i64 %v$\n",Slots.pop(s));}
+        s.live=false;
+    }
+    function local(s:Frame,k:int,a:int):void {
+        if(k<=2){Slots.push(s,IR.expr(s.o,"zext i32 $ to i64",a));}
+        if(k==3){Slots.push(s,IR.expr(s.o,"load i64, ptr %l$",a));}
+        if(k==4){IR.fmt(s.o,"  store i64 %v$, ptr %l#\n",Slots.pop(s),a);}
+        if(k==31){Slots.push(s,IR.expr(s.o,"load i64, ptr @pg_g$",a));}
+        if(k==32){IR.fmt(s.o,"  store i64 %v$, ptr @pg_g#\n",Slots.pop(s),a);}
+    }
+    function other(s:Frame,k:int,a:int,b:int):void {
+        if(k==46){ValuesIR.emit(s,k,a,b);return;}
+        if(k==30){Slots.push(s,this.literal(s,a));return;}
+        if(k==36){Slots.push(s,IR.expr(s.o,"zext i32 $ to i64",b));return;}
+        if(k==31 || k==32){this.local(s,k,a);return;}
+        if(k==25 || k==35 || k==45){this.numeric(s,k,a,b);return;}
+        Context.mismatch(s.c,513,s.pc,k);
+    }
+    function step(s:Frame):void {
+        let code=s.c.code;let p=s.at;
+        let k=code[p];let a=code[p+1];let b=code[p+2];
+        if(k<=4){this.local(s,k,a);return;}
+        if(k<=14){ValuesIR.emit(s,k,a,b);return;}
+        if(k==15 || k==16){this.numeric(s,k,a,b);return;}
+        if(k>=17 && k<=22){this.flow(s,k,a,b);return;}
+        if(k==28 || k==29){this.flow(s,k,a,b);return;}
+        this.other(s,k,a,b);
+    }
+}
+export {Ops}

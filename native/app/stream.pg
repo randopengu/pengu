@@ -1,0 +1,130 @@
+import {Arena,Memory,Allocator} from "../sys/memory.pg";
+import {IO} from "../sys/io.pg";
+import {Out} from "../sys/writer.pg";
+import {Line} from "../sys/lines.pg";
+import {Parse} from "../sys/parse.pg";
+import {Load} from "../image/load.pg";
+import {Model,Func} from "../image/model.pg";
+import {Session,Runtime} from "../vm/runtime.pg";
+import {Arrays} from "../vm/arrays.pg";
+import {Text} from "../vm/text.pg";
+import {Wire} from "../vm/wire.pg";
+import {Report} from "./report.pg";
+import {Inspection,Inspector} from "./inspection.pg";
+
+struct Frames {
+    rt:Session,id:int,count:int,values:long,packet:long,tier:string,asJson:bool,total:long,views:Inspector[]
+}
+component Stream {
+    function spaces(s:string,i:int):int {
+        let k=i;
+        while(k<s.length && (s[k]==32 || (s[k]>=9 && s[k]<=13))){k++;}
+        return k;
+    }
+    function fields(s:string,args:long[]):void {
+        let start=this.spaces(s,0);
+        for(i in 1..4){
+            if(start==s.length){throw "incomplete input";}
+            let end=start;
+            while(end<s.length && s[end]>32){end++;}
+            args[i]=bridgeZeroExtend(Parse.i32(StringUtils.substring(s,start,end)));
+            start=this.spaces(s,end);
+        }
+        if(start!=s.length){throw "trailing input";}
+    }
+    function call(rt:Session,id:int,tier:string,name:string):long {
+        let value=Runtime.invoke(rt,id);
+        if(rt.r.status!=0){throw name+": "+Text.failure(rt.r);}
+        if(rt.tier!=tier){throw name+" ran on unexpected tier "+rt.tier;}
+        return value;
+    }
+    function slots(rt:Session,tier:string):int {
+        let id=Model.resolve(rt.r.p,"slots");
+        let f=rt.r.p.methods[id];
+        if(f.params!=0 || f.result!=1){throw "invalid slots";}
+        Runtime.begin(rt,5000000);
+        let n=this.call(rt,id,tier,"slots");
+        if(n<1 || n>16384){throw "invalid frame length";}
+        Runtime.commit(rt);
+        return bridgeNarrow(n);
+    }
+    function signature(f:Func):void {
+        if(f.params!=4 || f.locals[0]!=1001 || f.result!=1001){throw "frame must return an int[]";}
+        for(i in 1..4){if(f.locals[i]!=1){throw "invalid frame input";}}
+    }
+    function open(rt:Session,tier:string,asJson:bool):Frames {
+        let n=this.slots(rt,tier);
+        let id=Model.resolve(rt.r.p,"frame");
+        this.signature(rt.r.p.methods[id]);
+        let f:Frames={rt:rt,id:id,count:n,values:Arena.alloc(n*8),packet:Arena.alloc(4*(n+1)),
+            tier:tier,asJson:asJson,total:0,views:[]};
+        Allocator.memset(f.values,0,n*8);Memory.put32(f.packet,n);
+        return f;
+    }
+    function output(f:Frames,h:long):void {
+        let r=f.rt.r;
+        if(f.views.length>0){Inspection.write(f.views[0],f.values,f.count);return;}
+        if(f.asJson){
+            let w=Out.make(262144);
+            r.wire=262144;
+            Wire.write(w,r,1001,h);Out.line(w,1);
+        }else{
+            for(i in 0..f.count){Memory.put32(f.packet+4+i*4,Memory.get32(f.values+i*8));}
+            IO.write(1,f.packet,4*(f.count+1));
+        }
+    }
+    function frame(f:Frames,line:string):void {
+        let r=f.rt.r;
+        Runtime.begin(f.rt,5000000);
+        this.fields(line,r.cells);
+        r.cells[0]=Arrays.copy(r,f.values,f.count);
+        if(r.status!=0){throw Text.failure(r);}
+        let h=this.call(f.rt,f.id,f.tier,"frame");
+        if(Arrays.size(r,h)!=f.count){throw "inconsistent frame length";}
+        Allocator.memcpy(f.values,r.dataPtr+8*Arrays.base(r,h),8*f.count);
+        Runtime.commit(f.rt);
+        this.output(f,h);
+        f.total++;
+    }
+    function run(f:Frames):void {
+        let lines=Line.open(0);
+        let mark=Arena.mark();
+        while(Line.next(lines)){
+            this.frame(f,lines.line);
+            Arena.release(mark);
+        }
+        let w=Out.make(65536);
+        Out.raw(w,"{\"tier\":");Out.text(w,f.tier);Out.raw(w,",\"frames\":");Out.number(w,f.total);
+        Out.raw(w,",\"runtime\":");Report.runtime(w,f.rt);Out.byte(w,125);
+        Out.line(w,2);
+    }
+    function validate(args:string[]):void {
+        if(args.length==0){throw "expected .pgi file";}
+        if(args.length<2 || (args[1]!="--jit" && args[1]!="--vm")){throw "expected --jit or --vm";}
+        if(!args[0].endsWith(".pgi")){throw "expected a verified .pgi image";}
+        if(args.length>2){this.format(args);}
+    }
+    function format(args:string[]):void {
+        if(args.length==3 && args[2]=="--json"){return;}
+        if(args.length==5 && args[2]=="--inspect" && args[3].endsWith(".pgi")){return;}
+        throw "expected --json or --inspect MODULE.pgi SCHEMA";
+    }
+    function execute(args:string[]):void {
+        this.validate(args);
+        let jit=args[1]=="--jit";
+        let rt=Runtime.open(Load.file(args[0]),2,jit?1:0,0,12);
+        try{
+            let f=this.open(rt,jit?"llvm":"vm",args.length==3);
+            if(args.length==5){f.views.push(Inspection.open(args[3],args[4],f.count,jit));}
+            try{this.run(f);}
+            finally{for(view of f.views){Runtime.close(view.rt);}}
+        }finally{Runtime.close(rt);}
+    }
+}
+component Export {
+    function main(argc:int,argv:long):int {
+        try{Stream.execute(IO.args(argc,argv));return 0;}
+        catch(e){IO.err("Error: "+e);return 1;}
+        finally{Arena.release(0);}
+    }
+}

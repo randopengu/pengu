@@ -1,0 +1,86 @@
+import {Arena,Memory,Allocator} from "./memory.pg";
+import {Utf} from "./utf8.pg";
+import {IO} from "./io.pg";
+import {Parse} from "./parse.pg";
+struct Writer { data:long,n:int,max:int,cap:int }
+component Out {
+    function make(max:int):Writer {
+        let first=max<1024?max:1024;
+        let out:Writer={data:Arena.alloc(first),n:0,max:max,cap:first};
+        return out;
+    }
+    function room(o:Writer,n:int):void {
+        let want=o.n+n;
+        if(want<=o.cap){return;}
+        if(want>o.max){throw "output size limit";}
+        let next=o.cap*2;
+        if(next<want){next=want;}
+        if(next>o.max){next=o.max;}
+        let data=Arena.alloc(next);
+        Allocator.memcpy(data,o.data,o.n);
+        o.data=data;o.cap=next;
+    }
+    function byte(o:Writer,b:int):void {
+        if(o.n==o.cap){this.room(o,1);}
+        Memory.put8(o.data+o.n++,b);
+    }
+    function raw(o:Writer,s:string):void {
+        for(let i=0;i<s.length;i++){
+            let c=Utf.scalar(s,i);
+            if(c<128){this.byte(o,c);continue;}
+            this.room(o,4);
+            o.n+=Utf.emit(o.data+o.n,c);
+            if(c>65535){i++;}
+        }
+    }
+    function hex(o:Writer,c:int):void {
+        let chars="0123456789abcdef";
+        this.raw(o,"\\u");
+        this.byte(o,chars[(c>>12)&15]);this.byte(o,chars[(c>>8)&15]);
+        this.byte(o,chars[(c>>4)&15]);this.byte(o,chars[c&15]);
+    }
+    function control(o:Writer,c:int):void {
+        if(c==8){this.raw(o,"\\b");return;}
+        if(c==9){this.raw(o,"\\t");return;}
+        if(c==10){this.raw(o,"\\n");return;}
+        if(c==12){this.raw(o,"\\f");return;}
+        if(c==13){this.raw(o,"\\r");return;}
+        this.hex(o,c);
+    }
+    function text(o:Writer,s:string):void {
+        this.byte(o,34);
+        for(let i=0;i<s.length;i++){
+            let c=Utf.scalar(s,i);
+            if(c==34 || c==92){this.byte(o,92);}
+            if(c<32){this.control(o,c);continue;}
+            if(c<128){this.byte(o,c);continue;}
+            this.room(o,4);o.n+=Utf.emit(o.data+o.n,c);
+            if(c>65535){i++;}
+        }
+        this.byte(o,34);
+    }
+    function digits(o:Writer,v:long):void {
+        if(v<= -10){this.digits(o,v/10);}
+        this.byte(o,48-bridgeNarrow(v%10));
+    }
+    function number(o:Writer,v:long):void {
+        if(v<0){this.byte(o,45);this.digits(o,v);}
+        else{this.digits(o,-v);}
+    }
+    function boolValue(o:Writer,v:bool):void {this.raw(o,Parse.boolText(v));}
+    function real(o:Writer,v:decimal):void {
+        let s=Parse.shortest(v);
+        if(Parse.finite(v)){this.raw(o,s);}
+        else{this.text(o,s);}
+    }
+    function comma(o:Writer,i:int):void {if(i!=0){this.byte(o,44);}}
+    function key(o:Writer,name:string):void {this.text(o,name);this.byte(o,58);}
+    function strings(o:Writer,names:string[]):void {
+        this.byte(o,91);
+        for(i in 0..names.length){this.comma(o,i);this.text(o,names[i]);}
+        this.byte(o,93);
+    }
+    function send(o:Writer,fd:int):void {IO.write(fd,o.data,o.n);}
+    function line(o:Writer,fd:int):void {this.byte(o,10);this.send(o,fd);}
+}
+export {Out,Writer}

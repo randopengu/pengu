@@ -1,0 +1,110 @@
+import {Parse} from "../sys/parse.pg";
+import {Pointer} from "../sys/memory.pg";
+import {Utf} from "../sys/utf8.pg";
+import {Model,Ty,Initial,Global,FieldList} from "./model.pg";
+
+struct Words { data:int[],at:int,version:int }
+component Word {
+    function take(r:Words):int {
+        if(r.at>=r.data.length){throw "truncated PGW1 image";}
+        return r.data[r.at++];
+    }
+    function index(r:Words):int {
+        let n=this.take(r);
+        if(n<0){throw "invalid PGW1 index";}
+        return n;
+    }
+    function count(r:Words,max:int):int {
+        let n=this.index(r);
+        if(n>max || n>r.data.length-r.at){throw "invalid PGW1 count";}
+        return n;
+    }
+    function units(r:Words):string {
+        let n=this.count(r,r.data.length-r.at);
+        let text=StringUtils.fromUnits(r.data.slice(r.at,r.at+n));
+        if(!Utf.valid(text,true)){throw "invalid string literal";}
+        r.at+=n;
+        return text;
+    }
+    function name(r:Words):string {
+        let text=this.units(r);
+        if(text.length==0){throw "invalid PGW1 name";}
+        for(ch of text){
+            if(ch<32 || (ch>=127 && ch<160)){throw "invalid PGW1 name";}
+        }
+        return text;
+    }
+    function ty(r:Words):int {
+        let t=this.index(r);
+        let root=Ty.base(t);
+        if(t>=45000 || Ty.rank(t)>4){throw "invalid PGW rank";}
+        if(root==3 && t!=3){throw "void array";}
+        if(root>0 && root<=6){return t;}
+        if(Ty.record(root)){return t;}
+        if(r.version>=4 && this.extra(root)){return t;}
+        throw "invalid PGW1 type "+t;
+    }
+    function extra(t:int):bool {
+        return t==7 || t==8 || Ty.enumeration(t) || Ty.sum(t) || Ty.callable(t);
+    }
+    function types(r:Words,max:int):int[] {
+        let n=this.count(r,max);let values:int[]=[];
+        for(i in 0..n){values.push(this.ty(r));}
+        return values;
+    }
+    function record(r:Words):FieldList {
+        let fields=Model.fields(this.name(r));
+        let n=this.count(r,64);
+        for(i in 0..n){fields.names.push(this.name(r));fields.types.push(this.ty(r));}
+        return fields;
+    }
+    function boolean(text:string):long {
+        if(text=="true"){return 1;}
+        if(text=="false"){return 0;}
+        throw "invalid boolean";
+    }
+    function bits(ty:int,text:string):long {
+        if(ty==1){return bridgeZeroExtend(Parse.i32(text));}
+        if(ty==2){return this.boolean(text);}
+        if(ty==5){return Parse.integer(text);}
+        if(ty==8){return Parse.floatBits(text);}
+        if(ty==6){
+            let x=Parse.real(text);
+            if(!Parse.finite(x)){throw "non-finite PGW1 literal";}
+            return Pointer.number(x);
+        }
+        throw "invalid PGW1 scalar type";
+    }
+    function scalar(r:Words,t:int):Initial {
+        let v=Model.initial(0);
+        v.ty=t;v.text=this.units(r);
+        if(t!=4){v.bits=this.bits(t,v.text);}
+        return v;
+    }
+    function initializer(r:Words,depth:int):Initial {
+        if(depth>=32){throw "initializer depth limit";}
+        let tag=this.take(r);
+        if(tag==0){return this.scalar(r,this.ty(r));}
+        let v=Model.initial(tag);
+        if(tag==1){v.bits=this.index(r);return v;}
+        if(tag<2 || tag>3){throw "invalid PGW4 initializer";}
+        let n=this.count(r,tag==2?262144:64);
+        for(i in 0..n){
+            if(tag==3){v.fields.push(this.name(r));}
+            v.items.push(this.initializer(r,depth+1));
+        }
+        return v;
+    }
+    function globalValue(r:Words,t:int):Initial {
+        if(r.version>=4){return this.initializer(r,0);}
+        if(!Ty.vector(t)){return this.scalar(r,t);}
+        if(this.take(r)!=0){throw "expected empty array initializer";}
+        return Model.initial(2);
+    }
+    function global(r:Words):Global {
+        let name=this.name(r);let t=this.ty(r);
+        let g:Global={name:name,ty:t,value:this.globalValue(r,t)};
+        return g;
+    }
+}
+export {Word,Words}

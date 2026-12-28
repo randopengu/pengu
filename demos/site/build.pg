@@ -1,0 +1,87 @@
+import {Document,Bind} from "packages/pgx";
+import {Scan} from "packages/source";
+import {Fs,Path,System,IO,Json,Project} from "packages/node";
+import {Highlight} from "../lab/highlight.pg";
+
+component Site {
+    function copy(root:string,fromPath:string,toPath:string):void {
+        Fs.mkdir(Path.parent(root+"/"+toPath),false);
+        Fs.copy(fromPath,root+"/"+toPath);
+    }
+    function assets(root:string,media:string):void {
+        this.copy(root,"demos/dist/Pengu Lab.html","lab/index.html");
+        this.copy(root,"demos/dist/component.html","component/index.html");
+        this.copy(root,"demos/frostline/dist/Frostline.html","frostline/index.html");
+        this.copy(root,"demos/frostline/dist/client.wasm","client.wasm");
+        this.copy(root,"demos/frostline/tests/mission.trace","mission.trace");
+        this.copy(root,"platform/media/session.mjs","session.js");
+        this.copy(root,"platform/abi.mjs","abi.js");
+        Fs.binary(root+"/replay.wasm",Project.compile("demos","site/replay.pg",false));
+        this.copy(root,"LICENSE","license.txt");
+        this.copy(root,"language/LICENSE","language-license.txt");
+        this.copy(root,"demos/frostline/art/font/LICENSE","font-license.txt");
+        for(file of ["pengu.svg","page.js","replay.js","yard.jpg"]){
+            this.copy(root,"demos/site/"+file,file);
+        }
+        let extras=["portrait.jpg","pengu.mp4","pengu.en.vtt","four.mp4","four.en.vtt","four.jpg","compare/index.html"];
+        for(file of extras){this.copy(root,media+"/"+file,file);}
+        Fs.write(root+"/.nojekyll","");
+    }
+    function hashes():string {
+        let refs:string[]=[];
+        let rows=Fs.utf8("demos/evidence/README.md").split("\n");
+        for(prefix of ["| Mission |","| Variant |"]){
+            for(line of rows){
+                if(!line.startsWith(prefix)){continue;}
+                let hash=line.split("`")[1];
+                System.require(hash.length==64,"Invalid replay reference");
+                for(c of hash){System.require(Scan.digit(c) || (c>=97 && c<=102),"Not a SHA-256 digest");}
+                refs.push(hash);
+            }
+        }
+        System.require(refs.length==2,"Expected two replay references");
+        return Json.dump(Json.list(refs))+"\n";
+    }
+    function cues():string {
+        let ticks=[1,338,1060,1460,1937,2095,2184];
+        let labels=["Start","First core","Warden","Demo excerpt","First jump","Second jump","Finish"];
+        let list:string[]=[];let file="demos/site/cue.pgx";let src=Fs.utf8(file);
+        for(i in 0..ticks.length){
+            let tick=ticks[i];
+            // Seek to the middle of the recorded frame, with five fractional digits.
+            let time=((tick*2-1)*100000+60)/120;
+            let digits=StringUtils.intToString(100000+time%100000);
+            let seconds=StringUtils.intToString(time/100000)+"."+StringUtils.substring(digits,1,6);
+            let tag=Document.parse(file,src,[
+                Bind.text("tick",StringUtils.intToString(tick)),Bind.text("seconds",seconds),
+                Bind.text("action",i==ticks.length-1?"pause":"play"),Bind.text("label",labels[i])
+            ]);
+            list.push(tag.html);
+        }
+        return list.join("\n    ");
+    }
+    function pages(root:string):void {
+        let home="demos/site/index.pgx";
+        let sample=Highlight.sample(Scan.trimRight(Fs.utf8("demos/lab/main.pg")));
+        let view=Document.parse(home,Fs.utf8(home),[Bind.markup("example",sample)]);
+        Fs.write(root+"/index.html",view.html);
+        Fs.write(root+"/style.css",view.css);
+        Fs.write(root+"/expected.json",this.hashes());
+        let four="demos/site/four.pgx";
+        let controls=Bind.script("controls",Fs.utf8("demos/site/controls.js"));
+        let movie=Document.parse(four,Fs.utf8(four),[Bind.markup("cues",this.cues()),controls]);
+        Fs.mkdir(root+"/four",false);
+        Fs.write(root+"/four/index.html",movie.html);
+        let old="demos/site/redirect.pgx";
+        let url=Bind.text("canonical","https://randopengu.github.io/pengu/");
+        Fs.mkdir(root+"/one-tick",false);
+        Fs.write(root+"/one-tick/index.html",Document.parse(old,Fs.utf8(old),[url]).html);
+    }
+    function create(media:string):void {
+        let root="demos/dist/site";
+        this.assets(root,media);
+        this.pages(root);
+        IO.print("Built Pengu Pages at "+Path.absolute(root));
+    }
+}
+export {Site}

@@ -1,0 +1,82 @@
+struct PatchRange {start:int,count:int}
+struct PatchState {old:string[], out:string[], at:int, body:string[], pos:int,reverse:bool}
+
+component Patch {
+    function lines(text:string):string[] {
+        let result:string[]=[];
+        let start=0;
+        for(i in 0..text.length){
+            if(text[i]==10){result.push(text.slice(start,i+1));start=i+1;}
+        }
+        if(start<text.length){result.push(text.slice(start));}
+        return result;
+    }
+    private function number(s:string):int {
+        if(s.length==0){throw "Patch missing coordinate";}
+        let n=0;
+        for(c of s){
+            if(c<48 || c>57 || n>99999999){throw "Patch invalid coordinate";}
+            n=n*10+(c-48);
+        }
+        return n;
+    }
+    private function coordinate(text:string,sign:string):PatchRange {
+        if(!text.startsWith(sign)){throw "Patch invalid range sign";}
+        let parts=text.slice(1).split(",");
+        if(parts.length>2){throw "Patch invalid range";}
+        let start=this.number(parts[0]);
+        let count=parts.length==2?this.number(parts[1]):1;
+        if(count>0){start--;}
+        return {start:start,count:count};
+    }
+    private function copyTo(cursor:PatchState,stop:int):void {
+        if(stop<cursor.at || stop>cursor.old.length){throw "Patch source position mismatch";}
+        while(cursor.at<stop){cursor.out.push(cursor.old[cursor.at]);cursor.at++;}
+    }
+    private function operation(raw:string,reverse:bool):string {
+        let op=raw.charAt(0);
+        if(!" +-".includes(op)){throw "Patch invalid operation";}
+        if(reverse && op!=" "){return op=="+"?"-":"+";}
+        return op;
+    }
+    private function consume(cursor:PatchState):void {
+        let raw=cursor.body[cursor.pos];cursor.pos++;
+        let op=this.operation(raw,cursor.reverse);
+        let line=raw.slice(1);
+        if(cursor.pos<cursor.body.length && cursor.body[cursor.pos]=="\\ No newline at end of file\n"){
+            line=line.slice(0,-1);cursor.pos++;
+            if(line==""){throw "Patch invalid empty line marker";}
+        }
+        if(op!="+"){
+            if(cursor.at>=cursor.old.length || cursor.old[cursor.at]!=line){throw "Patch context mismatch at line "+(cursor.at+1);}
+            cursor.at++;
+        }
+        if(op!="-"){cursor.out.push(line);}
+    }
+    private function applyHunk(cursor:PatchState):void {
+        let header=cursor.body[cursor.pos].slice(0,-1).split(" ");cursor.pos++;
+        if(header.length<4 || header[0]!="@@" || header[3]!="@@"){throw "Patch malformed hunk";}
+        let a=this.coordinate(header[1],"-");
+        let b=this.coordinate(header[2],"+");
+        if(cursor.reverse){let source=b;b=a;a=source;}
+        this.copyTo(cursor,a.start);
+        if(cursor.out.length!=b.start){throw "Patch target position mismatch";}
+        while(cursor.pos<cursor.body.length && !cursor.body[cursor.pos].startsWith("@@ ")){this.consume(cursor);}
+        if(cursor.at!=a.start+a.count || cursor.out.length!=b.start+b.count){throw "Patch line count mismatch";}
+    }
+    function apply(before:string,patch:string,reverse:bool):string {
+        if(patch==""){return before;}
+        let body=this.lines(patch);
+        if(body.length<3 || !body[0].startsWith("--- ") || !body[1].startsWith("+++ ") || !patch.endsWith("\n")){
+            throw "Patch invalid file headers or truncated input";
+        }
+        let cursor:PatchState={old:this.lines(before),out:[],at:0,body:body,pos:2,reverse:reverse};
+        while(cursor.pos<body.length){this.applyHunk(cursor);}
+        this.copyTo(cursor,cursor.old.length);
+        for(let i=0;i+1<cursor.out.length;i++){
+            if(!cursor.out[i].endsWith("\n")){throw "Patch newline marker before end";}
+        }
+        return cursor.out.join("");
+    }
+}
+export {Patch}

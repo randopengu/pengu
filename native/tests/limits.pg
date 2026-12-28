@@ -1,0 +1,181 @@
+import {Model,Program,Op,Ty,Signature,Closure} from "../image/model.pg";
+import {Verify} from "../image/verify.pg";
+import {Fields} from "../image/json_types.pg";
+import {IO} from "../sys/io.pg";
+import {Arena} from "../sys/memory.pg";
+import {Runtime} from "../vm/runtime.pg";
+import {JIT} from "../jit/compile.pg";
+import {EngineAPI} from "../jit/llvm.pg";
+import {Check,Fixture} from "./check.pg";
+
+component LimitsTests {
+    function invalid(name:string):void {
+        try{Fields.type(name);}
+        catch(e){Check.ok(e!="","invalid nominal without reason");return;}
+        throw "accepted type "+name;
+    }
+    function identity(kind:string,id:int,seen:bool[]):void {
+        let name=kind+":"+id;
+        for(rank in 0..5){
+            let t=Fields.type(name);
+            Check.ok(!seen[t],"overlap "+name);
+            seen[t]=true;
+            Check.text(Ty.name(t),name,"type wire identity");
+            Check.number(Ty.rank(t),rank,"nominal rank");
+            Check.number(Ty.ordinal(Ty.base(t)),id,"nominal ID");
+            name+="[]";
+        }
+    }
+    function identities():void {
+        let seen=arrayFill(245000,false);
+        for(kind of ["record","enum","sum","fn"]){
+            for(i in 0..257){this.identity(kind,i,seen);}
+            for(id of [899,900,999,1000,1799,1800,2000,3000,4000,4095]){this.identity(kind,id,seen);}
+            this.invalid(kind+":4096");
+            this.invalid(kind+":4294967295[]");
+        }
+        this.invalid("int[][][][][]");this.invalid("void[]");
+    }
+    function nominal(p:Program,n:int):void {
+        for(i in 0..n){
+            let r=Model.fields("R"+i);r.names=["value"];r.types=[1];p.records.push(r);
+            let e=Model.fields("E"+i);e.names=["Only"];p.enums.push(e);
+            let en=Ty.nominal(20000,i);
+            let sig:Signature={types:[Ty.nominal(100,i)],result:en};p.signatures.push(sig);
+            p.sums.push([en,7]);
+        }
+    }
+    function tables():void {
+        let p=Fixture.single([Fixture.intValue(42),Fixture.ret()]);
+        this.nominal(p,4096);
+        Verify.program(p);
+        for(kind of [100,20000,30000,40000]){
+            Check.ok(Ty.known(p,Ty.nominal(kind,4095)),"highest type ID");
+        }
+        p.records.push(p.records[0]);
+        Check.reject(p,"record count","nominal type budget");
+        let q=Fixture.single([Fixture.intValue(42),Fixture.ret()]);this.nominal(q,257);
+        q.methods[0].result=Ty.nominal(100,257);Check.reject(q,"unknown result record");
+        q.methods[0].result=1;q.signatures[256].result=Ty.nominal(20000,257);
+        Check.reject(q,"unknown signature enum");
+    }
+    function high(id:int):void {
+        let p=this.methods(id+1);
+        this.nominal(p,id+1);
+        for(i in 0..id+1){
+            let sig:Signature={types:[],result:1};p.signatures[i]=sig;
+            let c:Closure={ty:Ty.nominal(40000,i),target:i,captures:[]};p.closures.push(c);
+        }
+        let record=Ty.nominal(100,id);let en=Ty.nominal(20000,id);
+        let sum=Ty.nominal(30000,id);let sig=Ty.nominal(40000,id);
+        let f=Fixture.add(p,"main",[Fixture.op(40,id),Fixture.op(41,sig,-1),Fixture.local(0),
+            Fixture.op(13,record,0),Fixture.binary(43),Fixture.cell(en,0),Fixture.op(37,sum,0),
+            Fixture.op(39,sum,0),Fixture.op(20),Fixture.ret()]);
+        f.params=1;f.locals=[record];
+        Verify.program(p);
+        Check.tiers(p,"main",StringUtils.intToString(id+42),"[{\"value\":42}]");
+        f.code[3].x=Ty.nominal(100,id-1);Check.reject(p,"nominal field identity");
+        f.code[3].x=record;f.code[3].y=1;Check.reject(p,"nominal field offset");
+    }
+    function methods(n:int):Program {
+        let p=Model.program();
+        for(i in 0..n){Fixture.add(p,"f"+i,[Fixture.intValue(i),Fixture.ret()],1,i==0 || i==n-1);}
+        return p;
+    }
+    function depth():void {
+        let p=this.methods(16384);p.methods[0].derived=true;
+        for(i in 0..16383){p.methods[i].code[0]=Fixture.op(17,i+1);}
+        Verify.program(p);
+        let s=Runtime.open(p,2,0,0,2);
+        try{
+            Check.number(s.cache.depth[0],0,"deep graph cached");
+            Check.number(Check.call(s,"f0").status,6,"depth exhaustion");
+        }finally{Runtime.close(s);}
+        p.methods.push(Model.method("extra"));Check.reject(p,"function count","resource limits");p.methods.pop();
+        p.methods[0].code[0].x=16384;Check.reject(p,"function ID");
+    }
+    function independent():void {
+        let p=this.methods(16384);
+        for(f of p.methods){f.derived=true;}
+        Verify.program(p);
+        let s=Runtime.open(p,2,0,0,2);
+        try{
+            Check.number(s.cache.depth[0],1,"first independent relation");
+            Check.number(s.cache.depth[16383],1,"last independent relation");
+            Check.value(s,"f16383","16383");
+        }finally{Runtime.close(s);}
+    }
+    function padding(count:int,result:int):Op[] {
+        let code:Op[]=[];
+        for(i in 0..count){code.push(Fixture.intValue(1));code.push(Fixture.op(20));}
+        code.push(Fixture.intValue(result));code.push(Fixture.ret());
+        return code;
+    }
+    function large():void {
+        let p=this.methods(600);
+        for(i in 0..600){p.methods[i].code=this.padding(64,i);}
+        Verify.program(p);
+        Check.tiers(p,"f599","599");
+    }
+    function shared():void {
+        let p=this.methods(4);p.methods[0].derived=true;p.methods[3].derived=true;
+        p.methods[0].code=[Fixture.op(17,1),Fixture.op(17,2),Fixture.binary(43),Fixture.ret()];
+        for(i in 1..3){p.methods[i].code[0]=Fixture.op(17,3);}
+        for(i in 0..2){
+            Verify.program(p);
+            let s=Runtime.open(p,2,0,0,2);
+            try{
+                Check.number(s.cache.depth[0],i==0?3:0,"shared relation depth");
+                Check.number(s.cache.depth[3],1,"shared leaf depth");
+            }finally{Runtime.close(s);}
+            p.methods[2].code=[Fixture.op(17,3),Fixture.op(20),Fixture.op(17,0),Fixture.ret()];
+        }
+    }
+    function wideProgram(count:int):Program {
+        let p=this.methods(300);let code:Op[]=[];
+        for(i in 1..300){
+            code.push(Fixture.op(17,i));code.push(Fixture.op(20));
+            // Consecutive scalar instructions now share a fuel debit,
+            // so use enough constants to exceed 2 MiB even after grouping.
+            p.methods[i].code=this.padding(count,1);
+        }
+        code.push(Fixture.intValue(1));code.push(Fixture.ret());
+        p.methods[0].code=code;
+        Verify.program(p);
+        return p;
+    }
+    function measure(p:Program,n:int):int {
+        let e=EngineAPI.empty();
+        let mark=Arena.mark();
+        try{
+            JIT.emit(e,p,0,0,8388608);
+            IO.out("LLVM IR for "+n+" pairs: "+e.bytes+" bytes");
+            return e.bytes;
+        }finally{EngineAPI.close(e);Arena.release(mark);}
+    }
+    function wide():void {
+        let mark=Arena.mark();
+        let small=this.measure(this.wideProgram(80),80);Arena.release(mark);
+        let p=this.wideProgram(384);
+        let large=this.measure(p,384);
+        Check.ok(large>2097152 && large>small,"wide graph must exceed 2 MiB");
+        let e=EngineAPI.empty();
+        try{JIT.compileInto(e,p,0,2097152);}
+        catch(error){Check.ok(StringUtils.contains(error,"LLVM IR budget"),error);return;}
+        finally{EngineAPI.close(e);}
+        throw "admitted oversized LLVM IR: "+e.bytes;
+    }
+    function run():void {
+        let m=Arena.mark();
+        this.identities();Arena.release(m);
+        this.tables();Arena.release(m);
+        this.high(256);Arena.release(m);
+        this.high(4095);Arena.release(m);
+        this.depth();Arena.release(m);
+        this.independent();Arena.release(m);
+        this.large();Arena.release(m);
+        this.shared();Arena.release(m);
+        this.wide();
+    }
+}
+export {LimitsTests}

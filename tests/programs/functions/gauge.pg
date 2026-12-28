@@ -1,0 +1,10 @@
+// The caller supplies the sample. Even this in-memory implementation
+// advertises the same service as the real gauge.
+component Gauge {
+    function read(sample:int):int|string effects(Gauge) {
+        if(sample<0){return "below range";}
+        if(sample>99){return "above range";}
+        return sample;
+    }
+}
+export {Gauge}

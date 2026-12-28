@@ -1,0 +1,27 @@
+struct Suite {name:string,passed:int,failures:string[]}
+
+component TestRunner {
+    function suite(name:string):Suite {
+        let errors:string[]=[];
+        let results:Suite={name:name,passed:0,failures:errors};return results;
+    }
+    function test(suite:Suite,name:string,action:()=>void):void {
+        try{
+            action();
+            suite.passed++;
+        }catch(message){
+            suite.failures.push(name+": "+message);
+        }
+    }
+    function finish(suite:Suite):void {
+        let failed=suite.failures.length;
+        let report=suite.name+": "+suite.passed+" passed, "+failed+" failed";
+        if(failed>0){
+            let text=report+"\n"+suite.failures.join("\n");
+            throw text;
+        }
+        if(suite.passed==0){throw suite.name+": no tests";}
+        log(report);
+    }
+}
+export {TestRunner,Suite}

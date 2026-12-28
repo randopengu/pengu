@@ -1,0 +1,94 @@
+// Trusted system modules only. Byte addresses are native-width longs on
+// the supported LP64 hosts. Loads and stores accept unaligned addresses.
+component Memory {
+    host function get8(p:long):int;
+    host function get16(p:long):int;
+    host function get32(p:long):int;
+    host function get64(p:long):long;
+    host function put8(p:long,x:int):void;
+    host function put16(p:long,x:int):void;
+    host function put32(p:long,x:int):void;
+    host function put64(p:long,x:long):void;
+}
+component Convert {
+    host function toInt(x:decimal):int;
+    host function toLong(x:decimal):long;
+    host function fromLong(x:long):decimal;
+}
+component Allocator {
+    host function malloc(size:long):long;
+    host function calloc(n:long,size:long):long;
+    host function free(p:long):void;
+    host function memcpy(dst:long,src:long,n:long):long;
+    host function memmove(dst:long,src:long,n:long):long;
+    host function memset(dst:long,v:int,n:long):long;
+    host function memcmp(a:long,b:long,n:long):int;
+    host function abort():void;
+    host function exit(status:int):void;
+}
+component Pointer {
+    host function list(xs:long[]):long;
+    host function ints(xs:int[]):long;
+    host function stringAddress(s:string):long;
+    host function getString(p:long):string;
+    host function getInts(p:long):int[];
+    host function getList(p:long):long[];
+    host function number(x:decimal):long;
+    host function real(x:long):decimal;
+    host function boolean(x:bool):long;
+}
+// Scoped allocation for one thread. A checkpoint can be released as soon as
+// every reference into the region has been consumed. Returning to checkpoint
+// zero also releases the first page, for workers and unloaded dynamic modules.
+struct Region {page:long,top:long,end:long}
+component Arena {
+    state { page:long=0; top:long=0; end:long=0; }
+    // A region is held by its owner while another region is active. Use
+    // one to retain a live program across requests and to retire it in O(pages).
+    function empty():Region {
+        let r:Region={page:0,top:0,end:0};
+        return r;
+    }
+    function exchange(r:Region):void {
+        let page=this.page;let top=this.top;let end=this.end;
+        this.page=r.page;this.top=r.top;this.end=r.end;
+        r.page=page;r.top=top;r.end=end;
+    }
+    function dispose(r:Region):void {
+        this.exchange(r);
+        this.release(0);
+        this.exchange(r);
+    }
+    function mark():long {return this.top;}
+    function grow(n:long):void {
+        let size:long=65536;
+        if(n>size-16){size=n+16;}
+        let p=Allocator.malloc(size);
+        if(p==0){Allocator.abort();}
+        Memory.put64(p,this.page);
+        Memory.put64(p+8,p+size);
+        this.page=p;
+        this.top=p+16;
+        this.end=p+size;
+    }
+    function alloc(bytes:long):long {
+        if(bytes<0 || bytes>1073741824){Allocator.abort();}
+        let size=(bytes+7)& -8;
+        if(size>this.end-this.top || this.page==0){this.grow(size);}
+        let p=this.top;
+        this.top+=size;
+        return p;
+    }
+    function release(mark:long):void {
+        while(this.page!=0){
+            if(mark>=this.page+16 && mark<=this.end){break;}
+            let old=this.page;
+            this.page=Memory.get64(old);
+            Allocator.free(old);
+            this.end=this.page==0?0:Memory.get64(this.page+8);
+        }
+        if(mark!=0 && this.page==0){Allocator.abort();}
+        this.top=mark;
+    }
+}
+export {Allocator,Arena,Memory,Pointer,Convert,Region}

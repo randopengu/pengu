@@ -1,0 +1,50 @@
+import {Process,Fs,Json} from "packages/node";
+import {Tools} from "../integration/common.pg";
+import {Session,Context} from "./session.pg";
+
+component Query {
+    function script(s:Session,path:string[],goal:string):string[] {
+        let lines=s.declarations.slice(0);
+        for(term of path){lines.push("(assert "+term+")");}
+        lines.push("(assert "+goal+")");lines.push("(check-sat)");
+        return lines;
+    }
+    function run(s:Session,lines:string[]):string[] {
+        let ms=Context.remaining(s);
+        let p=Process.lines(s.binary,["-in","-smt2","-t:"+ms],lines,ms+1500);
+        if(p.status!=0){throw "solver failed: "+Tools.trim(p.stderr!=""?p.stderr:p.stdout);}
+        let output=StringUtils.split(p.stdout,"\n");
+        if(output.length==0){throw "empty solver response";}
+        let answer=Tools.trim(output[0]);
+        if(answer!="sat" && answer!="unsat" && answer!="unknown"){throw "unexpected solver result "+answer;}
+        output[0]=answer;
+        return output;
+    }
+    function record(s:Session,lines:string[],reason:string,result:string):void {
+        let number="0000"+s.queries;
+        let name="q"+StringUtils.substring(number,number.length-4,number.length)+".smt2";
+        Fs.createLines(s.dir+"/"+name,lines);
+        let row=Json.object();
+        Json.set(row,"query",name);Json.set(row,"purpose",reason);Json.set(row,"expected",result);
+        Json.push(s.history,row);
+    }
+    function sat(s:Session,path:string[],goal:string,why:string):bool {
+        if(s.queries>=4096){throw "solver budget exhausted";}
+        Context.remaining(s);
+        s.queries++;
+        let lines=this.script(s,path,goal);
+        let answer=this.run(s,lines)[0];
+        if(s.dir!=""){this.record(s,lines,why,answer);}
+        if(answer=="unknown"){throw "solver returned unknown";}
+        return answer=="sat";
+    }
+    function feasible(s:Session,path:string[],condition:string):bool {
+        return this.sat(s,path,condition,"reachable path");
+    }
+    function results(s:Session,report:int):void {
+        if(s.dir!=""){Fs.createLines(s.dir+"/queries.json",[Json.pretty(s.history)]);}
+        Json.setInt(report,"queries",s.queries);Json.setInt(report,"obligations",s.checks);
+        Json.setInt(report,"returns",s.returns);Json.setInt(report,"instructions",s.steps);
+    }
+}
+export {Query}

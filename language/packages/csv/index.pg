@@ -1,0 +1,75 @@
+struct CsvReader {
+    row:string[], units:int[], quoted:bool, afterQuote:bool, afterCR:bool, at:int, done:bool
+}
+
+component Csv {
+    function reader():CsvReader {
+        return {row:[],units:[],quoted:false,afterQuote:false,afterCR:false,at:0,done:false};
+    }
+    private function field(r:CsvReader):void {
+        r.row.push(StringUtils.fromUnits(r.units));
+        r.units=[];r.afterQuote=false;
+    }
+    private function endRow(r:CsvReader,rows:string[][]):void {
+        this.field(r);rows.push(r.row);r.row=[];
+    }
+    private function outside(r:CsvReader,rows:string[][],n:int):void {
+        if(n==44){this.field(r);return;}
+        if(n==10 || n==13){this.endRow(r,rows);r.afterCR=n==13;return;}
+        if(n==34){
+            if(r.units.length!=0 && !r.afterQuote){throw "CSV quote in unquoted field at "+r.at;}
+            if(r.afterQuote){r.units.push(34);}
+            r.quoted=true;r.afterQuote=false;return;
+        }
+        if(r.afterQuote){throw "CSV unexpected text after quote at "+r.at;}
+        r.units.push(n);
+    }
+    function feed(r:CsvReader,chunk:string):string[][] {
+        if(r.done){throw "CSV reader already finished";}
+        let rows:string[][]=[];
+        for(n of chunk){
+            if(r.at==0 && n==65279){r.at++;continue;}
+            let skip=r.afterCR && n==10;
+            r.afterCR=false;r.at++;
+            if(skip){continue;}
+            if(r.quoted){
+                if(n==34){r.quoted=false;r.afterQuote=true;}
+                else{r.units.push(n);}
+            }else{this.outside(r,rows,n);}
+        }
+        return rows;
+    }
+    function finish(r:CsvReader):string[][] {
+        if(r.done){throw "CSV reader already finished";}
+        r.done=true;
+        if(r.quoted){throw "CSV unterminated field at "+r.at;}
+        let rows:string[][]=[];
+        if(r.row.length>0 || r.units.length>0 || r.afterQuote){this.endRow(r,rows);}
+        return rows;
+    }
+    function parse(source:string):string[][] {
+        let r=this.reader();
+        let rows=this.feed(r,source);
+        return rows.concat(this.finish(r));
+    }
+    private function needsQuotes(s:string):bool {
+        if(s.length>0 && s[0]==65279){return true;}
+        return s.includes(",") || s.includes("\"") || s.includes("\r") || s.includes("\n");
+    }
+    function record(row:string[]):string {
+        if(row.length==0){throw "CSV row requires a field";}
+        let fields:string[]=[];
+        for(s of row){
+            if(this.needsQuotes(s)){
+                fields.push("\""+s.replaceAll("\"","\"\"")+"\"");
+            }else{fields.push(s);}
+        }
+        return fields.join(",")+"\r\n";
+    }
+    function stringify(rows:string[][]):string {
+        let out:string[]=[];
+        for(row of rows){out.push(this.record(row));}
+        return out.join("");
+    }
+}
+export {Csv,CsvReader}

@@ -1,0 +1,40 @@
+import {Vec,v,add,mul,diff,norm,unit} from "../math/vector3.pg";
+import {Geometry} from "./mesh.pg";
+
+// Cubic guide ribbons. A shader expands the two edges in camera space.
+// Attribute 0 = rest position, 1 = unit tangent, 2 = signed side,
+// longitudinal coordinate and curve speed, 3 = seed, wind group, flexibility.
+component Fibers {
+    function point(a:Vec,b:Vec,c:Vec,d:Vec,t:decimal):Vec {
+        let u=1.0-t;
+        return add(add(mul(a,u*u*u),mul(b,3*u*u*t)),
+            add(mul(c,3*u*t*t),mul(d,t*t*t)));
+    }
+    function derivative(a:Vec,b:Vec,c:Vec,d:Vec,t:decimal):Vec {
+        let u=1.0-t;
+        return add(add(mul(diff(b,a),3*u*u),mul(diff(c,b),6*u*t)),mul(diff(d,c),3*t*t));
+    }
+    function guide(a:Vec,b:Vec,c:Vec,d:Vec,details:Vec,steps:int=12):void {
+        if(steps<1){throw "A strand needs at least one segment";}
+        let p=a;
+        let previous=0.0;
+        let k=this.derivative(a,b,c,d,0);
+        let n=unit(k);
+        let speed=norm(k);
+        for(let i=1;i<=steps;i=i+1){
+            let t=i*1.0/steps;
+            let q=this.point(a,b,c,d,t);
+            let f=this.derivative(a,b,c,d,t);
+            let dir=unit(f);
+            let rate=norm(f);
+            Geometry.vertex(p,n,-1,previous,speed,details);
+            Geometry.vertex(p,n,1,previous,speed,details);
+            Geometry.vertex(q,dir,1,t,rate,details);
+            Geometry.vertex(p,n,-1,previous,speed,details);
+            Geometry.vertex(q,dir,1,t,rate,details);
+            Geometry.vertex(q,dir,-1,t,rate,details);
+            p=q;n=dir;speed=rate;previous=t;
+        }
+    }
+}
+export {Fibers}

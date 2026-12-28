@@ -1,0 +1,65 @@
+import {Compiler} from "../../compiler/engine.pg";
+import {ValuesIR} from "./values.pg";
+import {Context,C} from "../../compiler/context.pg";
+import {Instructions} from "../../compiler/instructions.pg";
+import {IR,Sink} from "../llvm/ir.pg";
+import {IntrinsicsIR} from "../llvm/intrinsics.pg";
+import {Frame,Slots} from "./frame.pg";
+import {Ops} from "./ops.pg";
+import {ABI} from "./abi.pg";
+
+component Module {
+    function definition(s:Frame,id:int):void {
+        Slots.begin(s,id);
+        let o=s.o;
+        let f=s.f;
+        IR.text(o,"define internal i64 ");Slots.methodName(s,id);IR.text(o,"(");
+        for(i in 0..f.params.length){
+            if(i>0){IR.text(o,", ");}
+            IR.fmt(o,"i64 %a$",i);
+        }
+        IR.text(o,") {\n  %spill = alloca [");
+        let spill=o.n;
+        IR.text(o,"     x i64]\n");
+        for(i in 0..s.c.code[f.slots-1]){
+            IR.fmt(o,"  %l$ = alloca i64\n",i);
+            if(i<f.params.length){IR.fmt(o,"  store i64 %a$, ptr %l$\n",i);}
+        }
+        while(s.pc<f.size){
+            Slots.label(s);
+            if(s.live){Ops.step(s);}
+            s.at=Instructions.next(s.c,s.at);
+            s.pc++;
+        }
+        IR.text(o,"}\n\n");
+        this.extent(o,spill,s.spill);
+        if(s.owners[id]=="Export"){ABI.header(s,id,false);}
+    }
+    // Patch the alloca size after all incoming branch stacks are known.
+    function extent(o:Sink,at:int,n:int):void {
+        let count=n==0?1:n;
+        let i=at+4;
+        while(count>0){i--;o.units[i]=48+count%10;count=count/10;}
+    }
+    function item(s:Frame,id:int):void {
+        let f=s.c.methods[id];
+        if(f.host==0){this.definition(s,id);return;}
+        if(f.host!= -3){Context.fail(s.c,514);}
+        if(!ABI.special(s.owners[id])){ABI.header(s,id,true);}
+    }
+    function emit(c:C):int[] {
+        let words=Compiler.build(c);
+        if(words[0]== -1){return words;}
+        let size=c.used*45+4096;
+        let o=IR.create(size);
+        let s=Slots.create(c,o);
+        IntrinsicsIR.declarations(o);
+        IR.text(o,"declare i32 @llvm.fptosi.sat.i32.f64(double)\ndeclare i64 @llvm.fptosi.sat.i64.f64(double)\n");
+        ValuesIR.literals(s);
+        IR.text(o,"@pg_error = internal thread_local global i64 0\n");
+        for(i in 0..c.stateCount){IR.fmt(o,"@pg_g$ = internal thread_local global i64 0\n",i);}
+        for(id in 0..c.methods.length){this.item(s,id);}
+        return IR.data(o);
+    }
+}
+export {Module}

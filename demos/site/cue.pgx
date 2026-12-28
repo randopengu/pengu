@@ -1,0 +1,3 @@
+document Cue {
+render {<button data-tick={tick} data-time={seconds} data-action={action}>{label}</button>}
+}

@@ -1,0 +1,97 @@
+import {Assert,TestRunner} from "packages/test";
+import {Process,System,Fs,Json,IO} from "packages/node";
+import {Browser} from "packages/test/browser.pg";
+import {WebChecks} from "./web.pg";
+import {McpTests} from "./mcp.test.pg";
+
+component LocalTests {
+    function run(file:string,entry:string,flags:string[],args:string,status:int):string {
+        let path=System.sdk()+"/tests/programs/services/"+file;
+        let cmd=["run",path,entry,"--args",args].concat(flags);
+        let p=Process.run(System.sdk()+"/bin/pengu",cmd);
+        Assert.equal(p.status,status,p.stderr+p.stdout);
+        return status==0?p.stdout.trim():p.stderr;
+    }
+    function stream(dir:string,mode:string):void {
+        let path=dir+"/bytes 🐧 "+mode;
+        let args=Json.dump(Json.list([path]));
+        let file="stream-file.pg";let fn="StreamFile.exercise";
+        Assert.includes(this.run(file,fn,[mode],args,1),"--files");
+        Assert.isFalse(Fs.file(path));
+        let flags=[mode,"--files"];
+        Assert.equal(this.run(file,fn,flags,args,0),"42");
+        Assert.array(IO.bytes(path),[0,1,42,3,4]);
+        Assert.includes(this.run(file,fn,flags,args,1),"open file");
+        Assert.array(IO.bytes(path),[0,1,42,3,4]);
+        Assert.equal(this.run("local.pg","LocalExample.main",[mode,"--files","--sqlite"],args,0),"42");
+    }
+    function allocation(path:string,mode:string,blocks:int):int {
+        let args=Json.list([path]);Json.push(args,Json.integer(blocks));
+        let cmd=["profile","tests/programs/services/transfer.pg","Transfer.run",mode,"--files",
+            "--args",Json.dump(args),"--fuel","200000000","--arena-mib","2","--functions-only","--json"];
+        let p=Process.run(System.sdk()+"/bin/pengu",cmd);
+        Assert.equal(p.status,0,p.stderr);
+        let report=Json.parse(p.stdout);
+        Assert.equal(Json.str(report,"stdout").trim(),"42");
+        Assert.equal(Fs.size(path),blocks*2048);
+        return Json.num(report,"arena_bytes");
+    }
+    function reuse(dir:string):void {
+        for(mode of ["--vm","--jit"]){
+            let small=this.allocation(dir+"/a"+mode,mode,1);
+            let large=this.allocation(dir+"/b"+mode,mode,256);
+            Assert.equal(large,small,"transfer count must not grow the guest arena");
+        }
+        Assert.isTrue(Fs.same(dir+"/b--vm",dir+"/b--jit"));
+    }
+    function common():void {
+        for(mode of ["--vm","--jit"]){
+            let flags=[mode,"--fuel","50000000","--arena-mib","16"];
+            Assert.equal(this.run("shared.pg","SharedExample.main",flags,"[]",0),"42");
+            Assert.equal(this.run("codecs.pg","CodecsTest.main",flags,"[]",0),"42");
+        }
+    }
+    function mcp():void {
+        let input=[McpTests.initialize(),"{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}",
+            "{\"jsonrpc\":\"2.0\",\"method\":\"tools/list\",\"id\":\"list\"}",
+            "{\"jsonrpc\":\"2.0\",\"method\":\"tools/call\",\"id\":3,\"params\":{\"name\":\"echo\",\"arguments\":{\"text\":\"x\\n🐧\"}}}",
+            "{",
+            "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"ping\"}"];
+        let baseline=McpTests.exchange(input);
+        Assert.equal(baseline.length,5);
+        let sdk=System.sdk();
+        let src=sdk+"/tests/programs/services/mcp.pg";
+        let args=["run",src,"main","--stdio","--fuel","100000000","--arena-mib","32"];
+        for(mode of ["--vm","--jit"]){
+            let result=Process.lines(sdk+"/bin/pengu",args.concat(mode),input,30000);
+            Assert.equal(result.status,0,result.stderr);
+            Assert.equal(result.stdout.trim(),baseline.join("\n"));
+        }
+        Assert.includes(this.run("mcp.pg","main",["--vm"],"[]",1),"--stdio");
+        let bad=Process.run(sdk+"/bin/pengu",args.concat("--args-stdin"));
+        Assert.equal(bad.status,1);
+        Assert.includes(bad.stderr,"own stdin");
+    }
+    function browser(dir:string):void {
+        let source=System.sdk()+"/tests/programs/services/clock.pgx";
+        WebChecks.run(dir,["web",source,"--out","clock.html"]);
+        let id=Browser.start();
+        Browser.page(id,480,360,false,true);
+        Browser.visit(id,dir+"/clock.html");
+        Browser.wait(id,"pengu-root[data-ready]");
+        Assert.equal(Browser.text(id,"pengu-root pre"),"42");
+        Browser.clean(id);Browser.close(id);
+    }
+    function main():void {
+        let dir=WebChecks.temp();
+        let suite=TestRunner.suite("SDK host ports");
+        TestRunner.test(suite,"VM and LLVM services including compression and ZIP",()=>{this.common();});
+        TestRunner.test(suite,"MCP stdio on Node, VM and LLVM",()=>{this.mcp();});
+        TestRunner.test(suite,"clock, TOML, regex and MCP in an offline browser",()=>{this.browser(dir);});
+        TestRunner.test(suite,"opt-in VM file I/O and SQLite",()=>{this.stream(dir,"--vm");});
+        TestRunner.test(suite,"opt-in LLVM file I/O and SQLite",()=>{this.stream(dir,"--jit");});
+        TestRunner.test(suite,"fixed guest memory across 256 transfers",()=>{this.reuse(dir);});
+        TestRunner.finish(suite);
+    }
+}
+export {LocalTests}

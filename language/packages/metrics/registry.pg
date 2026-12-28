@@ -1,0 +1,62 @@
+import {Counter,Histogram} from "./measures.pg";
+import {DecimalText} from "packages/format/decimal.pg";
+
+// Prometheus text format 0.0.4. Bins are stored separately and become
+// cumulative only at export. Reserve derived names before mutating the registry.
+component Registry {
+    @instance state {
+        reserved:string[]=[];
+        totals:Counter[]=[];totalNames:string[]=[];
+        hist:Histogram[]=[];histNames:string[]=[];
+    }
+    private function initial(c:int):bool {
+        return c==95 || c==58 || (c>=65 && c<=90) || (c>=97 && c<=122);
+    }
+    private function valid(name:string):bool {
+        if(name=="" || name.startsWith("__")){return false;}
+        for(i in 0..name.length){
+            let c=name[i];
+            if(this.initial(c)){continue;}
+            if(i==0 || c<48 || c>57){return false;}
+        }
+        return true;
+    }
+    private function claim(name:string,endings:string[]):void {
+        if(!this.valid(name)){throw "Metrics invalid name "+name;}
+        for(s of endings){
+            if(this.reserved.includes(name+s)){throw "Metrics duplicate series "+name+s;}
+        }
+        for(s of endings){this.reserved.push(name+s);}
+    }
+    function counter(name:string,c:Counter):void {
+        this.claim(name,[""]);
+        this.totals.push(c);this.totalNames.push(name);
+    }
+    function histogram(name:string,h:Histogram):void {
+        this.claim(name,["","_count","_sum","_bucket"]);
+        this.hist.push(h);this.histNames.push(name);
+    }
+    private function distribution(name:string,h:Histogram,out:string[]):void {
+        out.push("# TYPE "+name+" histogram");
+        let counts=h.counts();let edges=h.bounds();let cumulative:long=0;
+        for(i in 0..counts.length){
+            cumulative+=counts[i];
+            let bound=i<edges.length?DecimalText.format(edges[i]):"+Inf";
+            out.push(name+"_bucket{le=\""+bound+"\"} "+cumulative);
+        }
+        out.push(name+"_sum "+DecimalText.format(h.sum()));
+        out.push(name+"_count "+h.count());
+    }
+    function exportPrometheus():string {
+        let out:string[]=[];
+        for(i in 0..this.totals.length){
+            let name=this.totalNames[i];
+            out.push("# TYPE "+name+" counter");
+            out.push(name+" "+this.totals[i].value());
+        }
+        for(i in 0..this.hist.length){this.distribution(this.histNames[i],this.hist[i],out);}
+        out.push("");
+        return out.join("\n");
+    }
+}
+export {Registry}

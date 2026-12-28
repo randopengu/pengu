@@ -1,0 +1,114 @@
+import {Context} from "../context.pg";
+import {Types} from "../types.pg";
+import {W, Bytes} from "./bytes.pg";
+import {NamesWasm} from "./symbols.pg";
+
+import {Services} from "./services.pg";
+component ABI {
+    function entry(w:W):int {
+        let first= -1;
+        let i=0;
+        while(i<w.c.methods.length){
+            if(Types.visible(w.c,i)==1){
+                if(first<0){first=i;}
+                if(NamesWasm.same(w.c,w.c.methods[i].name,"main")){return i;}
+            }
+            i=i+1;
+        }
+        if(first<0){Context.fail(w.c,324);}
+        return first;
+    }
+    function componentName(w:W,id:int):void {
+        let key=w.c.methods[id].owner;
+        if(key!=0){NamesWasm.ident(w,key);}
+        else{Bytes.ascii(w,"Module");}
+    }
+    function methodName(w:W,id:int):void {
+        let f=w.c.methods[id];
+        if(f.owner!=0){NamesWasm.ident(w,f.owner);w.out.push(95);}
+        NamesWasm.ident(w,f.name);
+    }
+    // String, bool and int results share an i32 ABI. Annotate the two cases
+    // that clients need to convert. Keep the raw WebAssembly exports intact.
+    function results(w:W,ty:int,name:string):void {
+        let section= -1;
+        let i=0;
+        while(i<w.c.methods.length){
+            if(w.c.methods[i].res==ty && Types.visible(w.c,i)==1){
+                if(section<0){
+                    section=Bytes.section(w,0);
+                    Bytes.name(w,name);
+                }else{w.out.push(10);}
+                this.methodName(w,i);
+            }
+            i=i+1;
+        }
+        if(section>=0){Bytes.close(w,section);}
+    }
+    function manifest(w:W):void {
+        let id=this.entry(w);
+        let at=Bytes.section(w,0);
+        Bytes.name(w,"pengu.host.v1");
+        Bytes.ascii(w,"{\"abi\":1,\"component\":\"");
+        this.componentName(w,id);
+        Bytes.ascii(w,"\",\"init\":[\"__pengu_start\"],\"entry\":\"");
+        this.methodName(w,id);
+        Bytes.ascii(w,"\",\"heapBase\":33554432,\"strings\":[],\"parallelMappers\":[");
+        let i=0;
+        while(i<w.c.ext.kernels.length){
+            if(i!=0){w.out.push(44);}
+            Bytes.ascii(w,"\"__pengu_kernel_");
+            this.digits(w,i);w.out.push(34);
+            i=i+1;
+        }
+        Bytes.ascii(w,"]}");
+        Bytes.close(w,at);
+    }
+    function digits(w:W,n:int):void {
+        if(n>=10){this.digits(w,n/10);}
+        w.out.push(48+n%10);
+    }
+    function strings(w:W):void {
+        Bytes.ascii(w,"static inline void pengu_init_strings(uint8_t *data, size_t n) {\n");
+        if(w.data.length==0){Bytes.ascii(w,"    (void)data; (void)n;\n}\n");return;}
+        Bytes.ascii(w,"    static const uint8_t bytes[] = {");
+        let i=0;
+        while(i<w.data.length){
+            if(i%24==0){Bytes.ascii(w,"\n        ");}
+            this.digits(w,w.data[i]);w.out.push(44);
+            i=i+1;
+        }
+        Bytes.ascii(w,"\n    };\n    if (data && n >= 64 + sizeof bytes) memcpy(data + 64, bytes, sizeof bytes);\n}\n");
+    }
+    function header(w:W):void {
+        let id=this.entry(w);
+        w.out.push(-2);
+        Bytes.ascii(w,"#pragma once\n#include <stdint.h>\n#include <stddef.h>\n#include <string.h>\n");
+        Bytes.ascii(w,"#define PENGU_COMPONENT \"");
+        this.componentName(w,id);
+        Bytes.ascii(w,"\"\n#define PENGU_ENTRY \"");
+        this.methodName(w,id);
+        Bytes.ascii(w,"\"\nstatic inline uint32_t pengu_resolve_string(uint32_t p) { return p; }\n");
+        this.strings(w);
+    }
+    function hostMemory(w:W):void {
+        Bytes.name(w,"env");Bytes.name(w,"memory");
+        w.out.push(2);
+        w.out.push(1);
+        Bytes.u(w,(w.data.length+128+65535)>>16);
+        Bytes.u(w,1024);
+    }
+    function imported(w:W,i:int):void {
+        let f=w.c.methods[i];
+        if(f.host== -2){Services.imported(w,f.aux);}
+        else if(w.c.profile==2 && NamesWasm.same(w.c,f.owner,"NativeMath")){
+            Bytes.name(w,"pengu.math.v1");
+            NamesWasm.full(w,0,f.name,"");
+        }else{
+            Bytes.name(w,"env");
+            NamesWasm.full(w,f.owner,f.name,"");
+        }
+        Bytes.arg(w,0,i);
+    }
+}
+export {ABI}

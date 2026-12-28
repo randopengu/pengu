@@ -1,0 +1,5 @@
+import {PackageChecks} from "./all.pg";
+
+component PortablePage {
+    render {<pre>{PackageChecks.main()}</pre>}
+}

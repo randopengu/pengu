@@ -1,0 +1,34 @@
+import {Json,Fs,System} from "packages/node";
+import {Candidate,TraceReader} from "./features.pg";
+import {Programs} from "./native/programs.pg";
+
+struct Example {group:string,variant:int,report:int,line:int,gold:int,rows:Candidate[]}
+
+component Corpus {
+    function load(dir:string,group:string,i:int):Example {
+        let pair=Programs.build(group,i);
+        let sample=Json.parse(Fs.utf8(dir+"/"+group+"-"+i+".json"));
+        System.require(Json.str(sample,"group")==group && Json.num(sample,"variant")==i,"Unexpected example");
+        System.require(Json.num(sample,"line")==pair.line,"Source or label changed. Recreate the corpus.");
+        let report=Json.get(sample,"report");
+        let rows=TraceReader.extract(report);
+        let gold=-1;
+        for(j in 0..rows.length){
+            if(this.matches(rows[j].row,pair.line)){gold=j;break;}
+        }
+        let ex:Example={group:group,variant:i,report:report,line:pair.line,gold:gold,rows:rows};
+        return ex;
+    }
+    function matches(row:int,line:int):bool {
+        return Json.num(row,"line")==line && Json.str(row,"file")=="sample.pg";
+    }
+    function read(dir:string,groups:string[],count:int):Example[] {
+        System.require(count>0 && count<=36,"select 1 to 36 variants");
+        let data:Example[]=[];
+        for(group of groups){
+            for(i in 0..count){data.push(this.load(dir,group,i));}
+        }
+        return data;
+    }
+}
+export {Corpus,Example}

@@ -1,0 +1,54 @@
+struct Problem { code:int }
+
+component Binding {
+    function parse(x:int):int|Problem {
+        if(x<0){let error:Problem={code:-x};return error;}
+        return x;
+    }
+    function wrap(x:int):Problem|int[] {
+        const n=try this.parse(x);
+        return [n];
+    }
+    // Problem changes from the last tag to the first tag in wrap.
+    function reordered():int {
+        let bad=this.wrap(-21);
+        if(!(bad is Problem)){return -1;}
+        let good=this.wrap(21);
+        if(good is int[]){return good[0]+bad.code;}
+        return -2;
+    }
+    state { calls:int=0; exits:int=0; }
+    function read(x:int):int|string|null effects(state) {
+        this.calls++;
+        if(x==0){return null;}
+        if(x<0){return "invalid";}
+        return x;
+    }
+    function convert(x:int):bool|string|null effects(state) output(this.exits==this.calls) {
+        try {
+            const n=try this.read(x);
+            return n==42;
+        }finally{this.exits++;}
+    }
+    function maybe(x:int):int? effects() {
+        if(x==0){return null;}
+        return x;
+    }
+    function increment(x:int):int? effects() {
+        let n:int=try this.maybe(x);
+        return n+1;
+    }
+    function reject():int? effects() output(result!=null) {
+        const x:int=try this.maybe(0);
+        return x+1;
+    }
+    function main():int effects(state) {
+        if(this.reordered()!=42){return -1;}
+        if(this.convert(-1)!="invalid"){return 1;}
+        if(this.convert(0)!=null){return 2;}
+        if(this.convert(42)!=true){return 3;}
+        if(this.exits!=3){return 4;}
+        if(this.increment(0)!=null){return 5;}
+        return this.calls==3?(this.increment(41)??0):6;
+    }
+}

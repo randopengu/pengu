@@ -1,0 +1,92 @@
+import {Patch} from "./patch.pg";
+
+struct LineEdit {op:string, line:string}
+
+component Diff {
+    // Longest common subsequence on the differing window.
+    private function lengths(a:string[],b:string[]):int[][] {
+        if(b.length>0 && a.length>1000000/b.length){throw "Diff window exceeds one million cells";}
+        let table:int[][]=[];
+        for(let i=0;i<=a.length;i++){table.push(arrayFill(b.length+1,0));}
+        for(let i=a.length-1;i>=0;i--){
+            for(let j=b.length-1;j>=0;j--){
+                let down=table[i+1][j];let right=table[i][j+1];
+                if(a[i]==b[j]){table[i][j]=table[i+1][j+1]+1;}
+                else{table[i][j]=down>right?down:right;}
+            }
+        }
+        return table;
+    }
+    private function middle(a:string[],b:string[],edits:LineEdit[]):void {
+        let table=this.lengths(a,b);
+        let i=0;let j=0;
+        while(i<a.length && j<b.length){
+            if(a[i]==b[j]){edits.push({op:" ",line:a[i]});i++;j++;}
+            else if(table[i+1][j]>=table[i][j+1]){edits.push({op:"-",line:a[i]});i++;}
+            else{edits.push({op:"+",line:b[j]});j++;}
+        }
+        while(i<a.length){edits.push({op:"-",line:a[i]});i++;}
+        while(j<b.length){edits.push({op:"+",line:b[j]});j++;}
+    }
+    function compare(before:string,after:string):LineEdit[] {
+        let a=Patch.lines(before);let b=Patch.lines(after);
+        let edits:LineEdit[]=[];
+        let i=0;let x=a.length;let y=b.length;
+        while(i<x && i<y && a[i]==b[i]){edits.push({op:" ",line:a[i]});i++;}
+        while(x>i && y>i && a[x-1]==b[y-1]){x--;y--;}
+        this.middle(a.slice(i,x),b.slice(i,y),edits);
+        while(x<a.length){edits.push({op:" ",line:a[x]});x++;}
+        return edits;
+    }
+    private function label(start:int,count:int):string {
+        let n=count==0?start:start+1;
+        return ""+n+","+count;
+    }
+    private function hunk(edits:LineEdit[],start:int,end:int,old:int,fresh:int,out:string[]):void {
+        let removed=0;let added=0;
+        for(i in start..end){
+            if(edits[i].op!="+"){removed++;}
+            if(edits[i].op!="-"){added++;}
+        }
+        out.push("@@ -"+this.label(old,removed)+" +"+this.label(fresh,added)+" @@\n");
+        for(i in start..end){
+            let line=edits[i].line;
+            out.push(edits[i].op+line);
+            if(!line.endsWith("\n")){out.push("\n\\ No newline at end of file\n");}
+        }
+    }
+    private function emit(edits:LineEdit[],changes:int[],out:string[]):void {
+        let old=0;let fresh=0;let cursor=0;let k=0;
+        while(k<changes.length){
+            let start=changes[k]-3;
+            if(start<0){start=0;}
+            while(k+1<changes.length && changes[k+1]-changes[k]<=7){k++;}
+            let end=changes[k]+4;
+            if(end>edits.length){end=edits.length;}
+            while(cursor<start){
+                if(edits[cursor].op!="+"){old++;}
+                if(edits[cursor].op!="-"){fresh++;}
+                cursor++;
+            }
+            this.hunk(edits,start,end,old,fresh,out);
+            k++;
+        }
+    }
+    function unified(before:string,after:string,left:string="a/file",right:string="b/file"):string {
+        if(left.includes("\n") || right.includes("\n") || left=="" || right==""){throw "Diff invalid filename";}
+        if(before==after){return "";}
+        let edits=this.compare(before,after);
+        let changes:int[]=[];
+        for(i in 0..edits.length){if(edits[i].op!=" "){changes.push(i);}}
+        let out=["--- "+left+"\n","+++ "+right+"\n"];
+        this.emit(edits,changes,out);
+        return out.join("");
+    }
+    function apply(before:string,patch:string):string {
+        return Patch.apply(before,patch,false);
+    }
+    function revert(after:string,patch:string):string {
+        return Patch.apply(after,patch,true);
+    }
+}
+export {Diff,LineEdit}

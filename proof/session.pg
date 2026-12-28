@@ -1,0 +1,32 @@
+import {Json,System} from "packages/node";
+
+struct Term {ty:string,code:string,length:string,member:int,payload:string}
+struct Variable {name:string,term:Term}
+struct Session {
+    program:int,contracts:int,binary:string,dir:string,deadline:long,limit:int,
+    declarations:string[],params:Variable[],globals:Variable[],
+    queries:int,checks:int,returns:int,steps:int,history:int,witness:int,site:int
+}
+
+component Context {
+    function start(image:int,binary:string,dir:string,ms:int,limit:int):Session {
+        let start=System.now();let budget:long=ms;
+        let s:Session={
+            program:Json.get(image,"program"),contracts:Json.get(image,"contracts"),
+            binary:binary,dir:dir,deadline:start+budget*1000*1000,limit:limit,
+            declarations:[],params:[],globals:[],queries:0,checks:0,
+            returns:0,steps:0,history:Json.array(),witness:0,site:0
+        };
+        return s;
+    }
+    function remaining(s:Session):int {
+        let left=(s.deadline-System.now())/1000000;
+        if(left<=0){throw "solver budget exhausted";}
+        return bridgeNarrow(left);
+    }
+    function fn(s:Session,id:int):int {
+        return Json.item(Json.get(s.program,"functions"),id);
+    }
+    function meta(s:Session,id:int):int {return Json.get(s.contracts,""+id);}
+}
+export {Term,Variable,Session,Context}

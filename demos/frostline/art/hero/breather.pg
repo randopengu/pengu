@@ -1,0 +1,89 @@
+import {Vec,v,add,mul,diff,unit,white} from "packages/p3d/math/vector3.pg";
+import {Geometry} from "packages/p3d/build/mesh.pg";
+import {Forms} from "packages/p3d/build/forms.pg";
+import {Trig} from "packages/p3d/math/trig.pg";
+
+// Six longitudinal seams wrap around each side of the face.
+component Breather {
+    function edge(s:int,j:int):Vec {
+        if(j==0){return v(0,-1.77,4.07);}
+        if(j==1){return v(1.16*s,-2.17,3.84);}
+        if(j==2){return v(2.64*s,-3.35,2.66);}
+        if(j==3){return v(4.71*s,-3.82,1.57);}
+        if(j==4){return v(6.42*s,-3.1,-0.38);}
+        if(j==5){return v(7.17*s,-2.43,-2.3);}
+        return v(7.6*s,-2.1,-6.4);
+    }
+    function core(s:int,j:int):Vec {
+        if(j==0){return v(0,-6.67,6.65);}
+        if(j==1){return v(1.59*s,-6.67,6.36);}
+        if(j==2){return v(3.08*s,-6.84,5.26);}
+        if(j==3){return v(5.21*s,-7.28,3.32);}
+        if(j==4){return v(6.35*s,-6.82,1.1);}
+        if(j==5){return v(7.03*s,-6.11,-2.2);}
+        return v(7.09*s,-5.42,-6.82);
+    }
+    function chin(s:int,j:int):Vec {
+        let p=this.core(s,j);
+        return v(p.x*0.8,-12.91+j*0.53,p.z*0.91-1.64);
+    }
+    function panel(s:int,a:Vec,b:Vec,c:Vec,d:Vec,m:int):void {
+        if(s>0){Geometry.quad(a,b,c,d,m,2,white());}
+        else{Geometry.quad(b,a,d,c,m,2,white());}
+    }
+    function line(a:Vec,b:Vec,r:decimal,m:int):void {
+        let cap=mul(unit(diff(b,a)),0.029);
+        Forms.tube(diff(a,cap),add(b,cap),r,m,12);
+    }
+    function shell(s:int):void {
+        let a=this.edge(s,0);let b=this.core(s,0);let c=this.chin(s,0);
+        for(let j=1;j<=6;j++){
+            let d=this.edge(s,j);let e=this.core(s,j);let f=this.chin(s,j);
+            this.panel(s,d,a,b,e,j==2?5:4);
+            this.panel(s,e,b,c,f,j==1?3:4);
+            this.panel(s,c,f,v(f.x,-13,-5),v(c.x,-13,-5),3);
+            this.line(a,d,0.28,3);
+            this.line(add(a,v(0,-0.17,0.18)),add(d,v(0,-0.17,0.18)),0.09,j<4?7:5);
+            this.line(b,e,0.095,3);
+            this.line(b,c,0.075,5);
+            a=d;b=e;c=f;
+        }
+        Forms.beam(v(6.1*s,-3.9,-0.7),v(8.61*s,-1.32,-7.67),1.31,1.46,3,0.24);
+        Forms.beam(v(6.48*s,-4.21,-0.91),v(8.93*s,-1.82,-7.67),0.83,0.69,5,0.16);
+    }
+    function cartridge(s:int):void {
+        let dir=unit(v(0.794*s,-0.086,0.675));
+        let up=v(0,1,0.12);
+        let right=unit(v(0.675*s,0,-0.794));
+        let origin=v(5.23*s,-7.69,2.91);
+        let p=add(origin,mul(dir,1.29));
+        let q=add(origin,mul(dir,1.83));
+        let r=add(origin,mul(dir,2.09));
+        Forms.tube(diff(origin,dir),p,2.96,3,24);
+        Forms.tube(p,q,2.71,5,24,3,0.93);
+        Forms.tube(q,r,2.51,7,24);
+        Forms.tube(r,add(r,mul(dir,0.08)),2.18,11,24);
+        for(let i=0;i<12;i++){
+            let a=i*0.5235987756;
+            let w=add(mul(right,Trig.cos(a)),mul(up,Trig.sin(a)));
+            let at=add(r,mul(w,2.344));
+            Forms.tube(diff(at,mul(dir,0.04)),add(at,mul(dir,0.06)),0.082,3,7);
+        }
+        for(let j= -4;j<=4;j++){
+            let w=bridgeF64Sqrt(4.38-j*j*0.207);
+            let at=add(add(r,mul(up,0.453*j)),mul(dir,0.198));
+            this.line(diff(at,mul(right,w)),add(at,mul(right,w)),0.111,4);
+        }
+    }
+    function build():void {
+        for(let s= -1;s<=1;s+=2){this.shell(s);this.cartridge(s);}
+        for(let i=0;i<6;i++){
+            let z=6.47-0.23*i;
+            let y= -7.31-i*0.65;
+            Forms.beam(v(0,y,z-0.29),v(0,y,z+0.19),2.43-0.18*i,0.38,11,0.136);
+        }
+        Forms.beam(v(0,-5.6,5.59),v(0,-5.6,6.53),1.81,0.66,3,0.12);
+        for(let i= -1;i<2;i++){Forms.tube(v(i*0.45,-5.6,6.5),v(i*0.45,-5.6,6.6),0.119,9,10);}
+    }
+}
+export {Breather}

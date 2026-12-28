@@ -1,0 +1,32 @@
+import {Tiny} from "./net.pg";
+import {Candidate} from "./features.pg";
+
+component Rank {
+    // Features returns newest first. Retain that order for equal scores.
+    function scores(rows:Candidate[],weights:decimal[]):decimal[] {
+        let scores:decimal[]=[];
+        let h=arrayFill(Tiny.units(),0.0);
+        for(c of rows){scores.push(Tiny.score(weights,c.values,h));}
+        return scores;
+    }
+    function order(rows:Candidate[],scores:decimal[]):int[] {
+        let ids:int[]=[];
+        for(i in 0..rows.length){
+            let at=ids.length;ids.push(i);
+            while(at>0 && scores[ids[at-1]]<scores[i]){
+                ids[at]=ids[at-1];at--;
+            }
+            ids[at]=i;
+        }
+        return ids;
+    }
+    function unique(rows:Candidate[],scores:decimal[]):int[] {
+        let seen:string[]=[];let ids:int[]=[];
+        for(i of this.order(rows,scores)){
+            let key=rows[i].key;
+            if(!seen.includes(key)){ids.push(i);seen.push(key);}
+        }
+        return ids;
+    }
+}
+export {Rank}

@@ -1,0 +1,14 @@
+// Independent demand and supply projections. Native host entry points
+// can invoke the forecast coordinator and wait for its completed value.
+component DepotForecast {
+    async function demandLoad(units:int):int { return units*3+10; }
+    async function supplyLoad(units:int):int { return units*2+4; }
+    async function forecast(units:int):int {
+        let demand=this.demandLoad(units);
+        let supply=this.supplyLoad(units);
+        let projectedDemand=await demand;
+        let projectedSupply=await supply;
+        return projectedDemand-projectedSupply;
+    }
+}
+export { DepotForecast };

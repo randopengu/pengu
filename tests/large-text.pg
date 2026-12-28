@@ -1,0 +1,76 @@
+import {Assert,TestRunner} from "packages/test";
+import {System,Fs,Process,Path,Project} from "packages/node";
+import {Build} from "packages/build";
+import {Wasm} from "packages/test/wasm.pg";
+import {Browser} from "packages/test/browser.pg";
+import {WebChecks} from "./web.pg";
+
+component LargeTextTests {
+    function exe():string {return System.sdk()+"/bin/pengu";}
+    function check(image:string,mode:string,method:string,expected:string):void {
+        let args=["run",image,method,mode,"--arena-mib","64","--fuel","100000000"];
+        let r=Process.run(this.exe(),args);
+        if(expected==""){
+            Assert.notEqual(r.status,0);
+            Assert.includes(r.stderr+r.stdout,"array arena exhausted");
+        }else{
+            Assert.equal(r.status,0,r.stderr);
+            Assert.equal(r.stdout.trim(),expected);
+        }
+    }
+    function nativeText(image:string):void {
+        for(mode of ["--vm","--jit"]){
+            this.check(image,mode,"main","98304");
+            this.check(image,mode,"large","1572869");
+            this.check(image,mode,"replaceOverflow","");
+            this.check(image,mode,"joinOverflow","");
+        }
+    }
+    function wasm(dir:string):void {
+        let file=dir+"/text.wasm";
+        Fs.binary(file,Project.compile("tests/programs","large-text.pg",false));
+        let id=Wasm.standalone(file);
+        Wasm.expect(id,"LongText_main",[],98304);
+        Wasm.expect(id,"LongText_large",[],1572869);
+        for(method of ["replaceOverflow","joinOverflow"]){
+            Wasm.start(id);Wasm.rejects(id,"LongText_"+method,[],"RuntimeError");
+        }
+        Wasm.close(id);
+    }
+    function page(dir:string):void {
+        WebChecks.run(dir,["web",Path.absolute("tests/programs/large-title.pgx"),"--out","long.html"]);
+        let id=Browser.start();Browser.page(id,960,720,false,true);
+        Browser.visit(id,dir+"/long.html");Browser.wait(id,"pengu-root[data-ready]");
+        let label=Browser.text(id,"pengu-root pre");
+        Assert.equal(label.length,65538);
+        Assert.isTrue(label.endsWith("X🐧"));
+        Browser.clean(id);Browser.close(id);
+    }
+    function zero(dir:string):void {
+        let wasm=dir+"/nul.wasm";
+        Fs.binary(wasm,Project.compile("tests/programs","nul.pg",false));
+        let w=Wasm.standalone(wasm);
+        Wasm.expect(w,"Nul_main",[],42);
+        Wasm.start(w);Wasm.rejects(w,"Nul_invalid",[],"RuntimeError");
+        Wasm.close(w);
+        for(mode of ["--vm","--jit"]){
+            let cmd=["run","tests/programs/nul.pg","Nul.echo","--args","[\"p\\u0000q\"]",mode];
+            let result=Process.run(this.exe(),cmd);
+            Assert.equal(result.status,0,result.stderr);
+            Assert.equal(result.stdout.trim(),"\"p\\u0000qZ\\u0000Q\"");
+            let invalid=Process.run(this.exe(),["run","tests/programs/nul.pg","Nul.invalid",mode]);
+            Assert.notEqual(invalid.status,0);
+        }
+    }
+    function main():void {
+        let dir=WebChecks.temp();let image=dir+"/text.pgi";
+        Build.pengu(["build","tests/programs/large-text.pg","-o",image]);
+        let suite=TestRunner.suite("Long strings and checked sizes");
+        TestRunner.test(suite,"VM and LLVM",()=>{this.nativeText(image);});
+        TestRunner.test(suite,"standalone Wasm",()=>{this.wasm(dir);});
+        TestRunner.test(suite,"NUL round trip and invalid surrogate",()=>{this.zero(dir);});
+        TestRunner.test(suite,"browser DOM",()=>{this.page(dir);});
+        TestRunner.finish(suite);
+    }
+}
+export {LargeTextTests}

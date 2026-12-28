@@ -1,0 +1,53 @@
+import {Context} from "../context.pg";
+import {W, Bytes} from "./bytes.pg";
+import {Arithmetic} from "./arithmetic.pg";
+
+component Updates {
+    function kind(w:W,slot:int):int {
+        let cells=w.c.cells;
+        let i=0;
+        while(i<cells.length){
+            if(cells[i].slot==slot){return cells[i].ty;}
+            i=i+1;
+        }
+        Context.fail(w.c,335);
+        return 0;
+    }
+    function watch(w:W,slot:int):void {
+        let ty=this.kind(w,slot);
+        let tmp=Bytes.temp(w,ty);
+        Bytes.arg(w,34,tmp);
+        Bytes.arg(w,35,w.global+slot);
+        if(ty==4){Bytes.sys(w,22);}
+        else{Arithmetic.binary(w,8509,ty);}
+        Bytes.get(w,tmp);
+        Bytes.arg(w,36,w.global+slot);
+        Bytes.arg(w,35,3);w.out.push(113);
+        Bytes.arg(w,4,64);
+        let handlers=w.c.ext.handlers;
+        let i=0;
+        while(i<handlers.length){
+            if(handlers[i]==slot){Bytes.call(w,handlers[i+1]);}
+            i=i+2;
+        }
+        w.out.push(11);
+    }
+    function access(w:W,op:int,slot:int):void {
+        if(op==32){
+            let handlers=w.c.ext.handlers;
+            let i=0;
+            while(i<handlers.length){
+                if(handlers[i]==slot){this.watch(w,slot);return;}
+                i=i+2;
+            }
+        }
+        Bytes.arg(w,op+4,w.global+slot);
+    }
+    function startup(w:W):void {
+        let v=w.c.ext.initializers;
+        let i=0;
+        while(i<v.length){Bytes.call(w,v[i]);i=i+1;}
+        Bytes.val(w,1);Bytes.arg(w,36,3);
+    }
+}
+export {Updates}

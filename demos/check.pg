@@ -1,0 +1,37 @@
+import {Build} from "packages/build";
+import {System,Fs,Process,IO,Path} from "packages/node";
+import {GameChecks} from "./frostline/tests/suite.pg";
+import {Display} from "./frostline/tests/display.pg";
+
+component DemoChecks {
+    function chat(args:string[]):void {
+        if(args.length>1){Build.usage("pengu make test-chat [MODEL]");}
+        for(name of ["options.test","native","simd","rows","reject"]){
+            Build.task("demos/qwen-chat/tests/"+name+".pg",Build.none());
+        }
+        if(args.length==1){
+            for(name of ["loader","dialog","reference"]){Build.task("demos/qwen-chat/tests/"+name+".pg",args);}
+        }
+    }
+    function all():void {
+        Fs.mkdir("logs",false);Fs.mkdir(".scratch",false);
+        if(!Fs.directory("language/node_modules/playwright")){Build.run("npm",["ci","--ignore-scripts"],"language");}
+        Build.task("demos/check-samples.pg",Build.none());
+        Build.task("demos/web/test.pg",Build.none());
+        this.chat(Build.none());
+        Build.record(Process.node(),["platform/node/task.mjs","tools/check.pg","test-native","--media-only"],"logs/media-test.log");
+        Build.record(Process.node(),["platform/node/task.mjs","demos/frostline/tests/compiler.pg"],"logs/browser-compiler.log");
+        Build.to("bin/pengu",["node","demos/frostline/tools/inspect-graphics.pg","--root","."],"logs/graphics.log");
+        GameChecks.run();IO.print("Demo checks passed.");
+    }
+    function main():void {
+        let args=Process.args();let name=args.shift();
+        if(name=="test-demos"){this.all();}
+        else if(name=="test-frostline"){GameChecks.run();}
+        else if(name=="test-chat"){this.chat(args);}
+        else if(name=="test-desktop"){Display.compare(args.length>0?args[0]:"logs/desktop");}
+        else if(name=="test-window"){Display.window();}
+        else{Build.usage("Unknown demo test: "+name);}
+    }
+}
+export {DemoChecks}

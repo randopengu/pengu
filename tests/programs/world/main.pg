@@ -1,0 +1,42 @@
+import { Rules } from "./rules.pg";
+component World {
+    state { hp:int=100; turns:long=0; score:decimal=0.0; }
+    function strike(power:int,defence:int,base:int):int {
+        let hit:int=Rules.damage(power,defence,base);
+        this.hp=this.hp-hit;
+        if(this.hp<0){this.hp=0;}
+        this.turns=this.turns+1;
+        this.score=this.score+Rules.smooth(0.5);
+        return this.hp;
+    }
+    function total(values:int[]):int {
+        let sum:int=0;
+        for(let i:int=0;i<values.length;i=i+1){
+            if(values[i]<0){continue;}
+            if(values[i]==999){break;}
+            sum=sum+values[i];
+        }
+        return sum;
+    }
+    function adjust(values:long[],by:long):long[] {
+        let result:long[]=values;
+        for(let i:int=0;i<result.length;i=i+1){result[i]=result[i]+by;}
+        return result;
+    }
+    function turnsNow():long{return this.turns;}
+    function scoreNow():decimal{return this.score;}
+    function health():int{return this.hp;}
+    function bad():int { this.hp=0;return 1/0; }
+    function recursion(n:int):int{return Rules.fib(n);}
+    function positive(n:int):int where output: result>=0 {return n;}
+    function safe(x:int):bool{return x==0 || 12/x>1;}
+    function choose(a:decimal,b:decimal,flag:bool):decimal{return flag?a:b;}
+    function wide(a:long,b:long):long{return a+b;}
+    function quotient(a:long,b:long):long{return a/b;}
+    function remainder(a:long,b:long):long{return a%b;}
+    function make(x:int):int[]{return [x,x+1,x+2];}
+    function checkIndex(a:int[],i:int):int{return a[i];}
+    function decimalDiv(a:decimal,b:decimal):decimal{return a/b;}
+    function voidStep():void{this.turns=this.turns+1;}
+    function main():int{return this.strike(40,20,37);}
+}

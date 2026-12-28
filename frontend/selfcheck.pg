@@ -1,0 +1,36 @@
+import {System,Fs,Json,IO} from "packages/node";
+import {Guest} from "packages/node/instance.pg";
+import {Tools} from "../integration/common.pg";
+import {Graph} from "./units.pg";
+
+component SelfCheck {
+    function compare(actual:int[],expected:int[],name:string):void {
+        System.require(actual.length==expected.length,name+" size changed");
+        for(i in 0..actual.length){
+            if(actual[i]!=expected[i]){System.fail(name+" differs at position "+i);}
+        }
+    }
+    function verify(compiler:string,work:string):int {
+        let g=Graph.load(compiler,Tools.compilerSource());
+        let source=Graph.args(g);let user=g.paths.length;
+        let wasm=work+"/compiler.wasm";
+        Fs.binary(wasm,Graph.web(g));
+        let full=Graph.args(g);
+        Json.push(full,Json.integer(user));Json.push(full,Json.integer(1));
+        let id=Guest.service();
+        try{
+            let count=Json.count(Guest.load(id,wasm));
+            System.require(count==0,"Expected a standalone compiler");
+            let program=Guest.compile(id,"compile",source);
+            this.compare(program,Json.ints(Json.parse(Fs.utf8(compiler))),"Compiler bytecode");
+            let module=Guest.compile(id,"web",full);
+            this.compare(module,IO.bytes(wasm),"WebAssembly compiler");
+            let report=Json.object();
+            Json.setInt(report,"imports",count);Json.setInt(report,"words",program.length);
+            Json.setInt(report,"bytes",module.length);Json.set(report,"sha256",Fs.hash(wasm));
+            Json.put(report,"pgi_identical",Json.flag(true));Json.put(report,"wasm_identical",Json.flag(true));
+            return report;
+        }finally{Guest.close(id);}
+    }
+}
+export {SelfCheck}

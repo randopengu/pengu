@@ -1,0 +1,69 @@
+import {IO} from "./io.pg";
+import {Scalar} from "./scalar.pg";
+import {Work} from "./workspace.pg";
+import {Project} from "./project.pg";
+
+// Depthwise causal convolution followed by the gated delta update.
+component Delta {
+    function convolve(w:Work,base:int,layer:int):void {
+        let data=w.qkv;
+        let history=w.history;
+        let kernel=w.params[base+3];
+        let n=4096+w.p.groups*128;
+        for(let i=0;i<n;i=i+1){
+            let p=(layer*n+i)*3;
+            let now=data[i];
+            let sum=bridgeF32Mul(bridgeF32Bits(kernel[i*4+3]),now);
+            for(let j=0;j<3;j=j+1){
+                let h=history[p+j];
+                sum=bridgeF32Add(sum,bridgeF32Mul(bridgeF32Bits(kernel[i*4+j]),h));
+            }
+            history[p]=history[p+1];history[p+1]=history[p+2];history[p+2]=now;
+            data[i]=Scalar.silu(sum,w.p.legacy);
+        }
+    }
+    function normalize(w:Work):void {
+        let data=w.qkv;
+        let width=w.p.keys*128;
+        let scale=Scalar.invRoot(128,w.p.legacy);
+        for(let t=0;t<width;t=t+128){
+            let qi=bridgeF32Mul(Scalar.norm(data,t,128,w.p.legacy,false),scale);
+            let ki=Scalar.norm(data,width+t,128,w.p.legacy,false);
+            for(let i=t;i<t+128;i=i+1){
+                data[i]=bridgeF32Mul(data[i],qi);
+                data[width+i]=bridgeF32Mul(data[width+i],ki);
+            }
+        }
+    }
+    function factors(w:Work,base:int):void {
+        let n=w.p.groups;
+        let at=4096+128*n;
+        for(let h=0;h<n;h=h+1){
+            let a=bridgeF32Bits(w.params[base+4][h]);
+            let dt=bridgeF32Bits(w.params[base+5][h]);
+            let alpha=Scalar.plus(bridgeF32Add(w.alpha[h],dt),w.p.legacy);
+            w.qkv[at+2*h]=Scalar.exp(bridgeF32Mul(a,alpha),w.p.legacy);
+            w.qkv[at+2*h+1]=Scalar.sigmoid(w.beta[h],w.p.legacy);
+        }
+        w.qkv[at+2*n]=w.pos==0?1.0:0.0;
+    }
+    function apply(w:Work,base:int,l:int):void {
+        let layer=l-l/4;
+        Project.mat(w,base+1,w.norm,w.qkv,4096+w.p.groups*128);
+        this.convolve(w,base,layer);
+        this.normalize(w);
+        Project.mat(w,base+2,w.norm,w.gate,w.gate.length);
+        Project.mat(w,base+6,w.norm,w.alpha,w.p.groups);
+        Project.mat(w,base+7,w.norm,w.beta,w.p.groups);
+        this.factors(w,base);
+        IO.dispatch(layer,w.out.length,w.qkv,w.out);
+        for(let h=0;h<w.p.groups;h=h+1){
+            Scalar.normalize(w.out,w.out,h*128,128,w.params[base+8],w.p.legacy);
+        }
+        for(let i=0;i<w.out.length;i=i+1){
+            w.out[i]=bridgeF32Mul(w.out[i],Scalar.silu(w.gate[i],w.p.legacy));
+        }
+        Project.residual(w,base+9,w.out);
+    }
+}
+export {Delta}

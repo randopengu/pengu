@@ -1,0 +1,77 @@
+// Optional reference fixture from the SSE2 host, nine little-endian f32 vectors.
+import {Verify,Session} from "./session.pg";
+import {Guest} from "packages/node/instance.pg";
+import {Assert} from "packages/test";
+import {IO,Json,Process,Fs,Path,System} from "packages/node";
+
+component Reference {
+    function maxIndex(frame:int[]):int {
+        let best=0;
+        for(i in 1..frame.length){
+            if(bridgeF32Bits(frame[i])>bridgeF32Bits(frame[best])){best=i;}
+        }
+        return best;
+    }
+    function compare(expected:int[],frame:int[],index:int):int {
+        if(expected.length==0){return -1;}
+        let start=index*frame.length;
+        for(i in 0..frame.length){
+            if(frame[i]!=expected[start+i]){return i;}
+        }
+        return -1;
+    }
+    function report(i:int,next:int,frame:int[],mismatch:int,ms:int):void {
+        let event=Json.object();
+        Json.setInt(event,"index",i);Json.setInt(event,"next",next);Json.setInt(event,"ms",ms);
+        Json.put(event,"logit",Json.real(bridgeF32Bits(frame[next])));
+        Json.setInt(event,"mismatch",mismatch);IO.print(Json.dump(event));
+    }
+    function capture(id:int,dir:string,width:int,expected:int[]):string {
+        let input=[248045,846,198,14556,248046,198,248045,74455,198];
+        let argmax=[846,198,3710,248046,198,248045,74455,198,248068];
+        let dst=Guest.allocate(id,248320);
+        Session.action(id,"begin",[input.length]);
+        IO.print("Width "+width+" "+IO.decode(Session.decode(id,input)));
+        let path=dir+"/all.bin";
+        for(i in 0..input.length){
+            let start=System.now();
+            let next=Session.call(id,"step",[input[i],1]);
+            Session.action(id,"logits",[dst]);
+            let ms=bridgeNarrow((System.now()-start)/1000000);
+            Guest.save(id,path,dst+4,248320*4,i>0);
+            let file=dir+"/step"+i;
+            Guest.save(id,file,dst+4,248320*4);
+            let frame=IO.readWords(file);
+            let mismatch=this.compare(expected,frame,i);
+            this.report(i,next,frame,mismatch,ms);
+            Assert.equal(mismatch,-1,"logit mismatch at step "+i);
+            if(width==1024 && expected.length>0){Assert.equal(this.maxIndex(frame),argmax[i]);}
+        }
+        IO.print("logits "+(Fs.size(path)/4)+" "+Fs.hash(path));
+        this.reset(id,dst,dir,input[0]);
+        return path;
+    }
+    function reset(id:int,dst:int,dir:string,first:int):void {
+        Verify.expectError(id,"step",[0,1],"Context is full");
+        Session.action(id,"reset",[]);
+        Assert.equal(Session.call(id,"position",[]),0);
+        Verify.expectError(id,"logits",[dst],"Missing logits");
+        Session.action(id,"step",[first,1]);Session.action(id,"logits",[dst]);
+        Guest.save(id,dir+"/reset",dst+4,248320*4);
+        Assert.isTrue(Fs.same(dir+"/reset",dir+"/step0"),"reset must reproduce all scores");
+        IO.print("Reset passed.");
+    }
+    function main():void {
+        let args=Process.args();Assert.isTrue(args.length>0,"Supply a Qwen3.5 model");
+        let expected:int[]=[];
+        if(args.length>1 && args[1]!="-"){
+            expected=IO.readWords(args[1]);
+            Assert.equal(expected.length,248320*9,"reference size");
+        }
+        let id=Session.open(args[0],Verify.number(args,3,12));
+        let file=this.capture(id,Fs.temp(""),Session.call(id,"initModel",[]),expected);
+        Guest.close(id);
+        if(args.length>2){Fs.copy(file,args[2]);}
+    }
+}
+export {Reference}

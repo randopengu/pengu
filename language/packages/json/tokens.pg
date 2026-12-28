@@ -1,0 +1,82 @@
+
+struct JsonNode {kind:string, text:string, keys:string[], children:int[]}
+struct JsonDocument {nodes:JsonNode[], root:int}
+struct JsonCursor {src:string, at:int, nodes:JsonNode[]}
+
+component JsonToken {
+    function errorAt(c:JsonCursor,msg:string):string {
+        return "JSON at "+`${c.at}`+": "+msg;
+    }
+    private function unit(c:JsonCursor):int {
+        if(c.at>=c.src.length){return -1;}
+        return c.src[c.at];
+    }
+    function peek(c:JsonCursor):int {
+        let n=this.unit(c);
+        while(n==32 || n==9 || n==10 || n==13){c.at++;n=this.unit(c);}
+        return n;
+    }
+    private function digits(c:JsonCursor):void {
+        let start=c.at;
+        while(this.unit(c)>=48 && this.unit(c)<=57){c.at++;}
+        if(c.at==start){throw this.errorAt(c,"expected digit");}
+    }
+    function readNumber(c:JsonCursor):string {
+        let start=c.at;
+        if(this.unit(c)==45){c.at++;}
+        if(this.unit(c)==48){c.at++;}else{this.digits(c);}
+        if(this.unit(c)==46){c.at++;this.digits(c);}
+        let e=this.unit(c);
+        if(e==69 || e==101){
+            c.at++;
+            if(this.unit(c)==43 || this.unit(c)==45){c.at++;}
+            this.digits(c);
+        }
+        return c.src.slice(start,c.at);
+    }
+    private function hex(c:JsonCursor):int {
+        let value=0;
+        for(i in 0..4){
+            let n=this.unit(c);
+            if(n>=48 && n<=57){value=value*16+n-48;}
+            else if(n>=65 && n<=70){value=value*16+n-55;}
+            else if(n>=97 && n<=102){value=value*16+n-87;}
+            else{throw this.errorAt(c,"expected hexadecimal digit");}
+            c.at++;
+        }
+        return value;
+    }
+    private function escape(c:JsonCursor):int {
+        let n=this.unit(c);
+        if(n<0){throw this.errorAt(c,"unfinished escape");}
+        c.at++;
+        if(n==117){return this.hex(c);}
+        let names=[34,92,47,98,102,110,114,116];
+        let codes=[34,92,47,8,12,10,13,9];
+        let pos=names.indexOf(n);
+        if(pos<0){throw this.errorAt(c,"unknown escape");}
+        return codes[pos];
+    }
+    private function decoded(c:JsonCursor,units:int[]):string {
+        let pair=false;
+        for(n of units){
+            if((n>=56320 && n<=57343)!=pair){throw this.errorAt(c,"unpaired surrogate");}
+            pair=n>=55296 && n<=56319;
+        }
+        if(pair){throw this.errorAt(c,"unpaired surrogate");}
+        return StringUtils.fromUnits(units);
+    }
+    function readString(c:JsonCursor):string {
+        c.at++;
+        let units:int[]=[];
+        while(c.at<c.src.length){
+            let n=c.src[c.at];c.at++;
+            if(n==34){return this.decoded(c,units);}
+            if(n<32){throw this.errorAt(c,"control in string");}
+            if(n==92){n=this.escape(c);}
+            units.push(n);
+        }
+        throw this.errorAt(c,"unterminated string");
+    }
+}
+export {JsonToken,JsonCursor,JsonDocument,JsonNode}

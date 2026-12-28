@@ -1,0 +1,30 @@
+import {Zip} from "packages/zip";
+import {ByteText} from "packages/binary";
+
+component ZipExample {
+    // Info-ZIP "zip -X fixture.zip note.txt repeat.txt", stored and deflated entries.
+    function fixture():int[] {
+        return [
+            80,75,3,4,10,0,0,0,0,0,0,0,33,84,81,104,98,200,6,0,0,0,6,0,
+            0,0,8,0,0,0,110,111,116,101,46,116,120,116,80,101,110,103,117,10,80,75,3,4,
+            20,0,0,0,8,0,0,0,33,84,132,184,196,208,9,0,0,0,44,1,0,0,10,0,
+            0,0,114,101,112,101,97,116,46,116,120,116,75,76,74,78,28,69,196,33,0,80,75,1,
+            2,30,3,10,0,0,0,0,0,0,0,33,84,81,104,98,200,6,0,0,0,6,0,0,
+            0,8,0,0,0,0,0,0,0,1,0,0,0,164,129,0,0,0,0,110,111,116,101,46,
+            116,120,116,80,75,1,2,30,3,20,0,0,0,8,0,0,0,33,84,132,184,196,208,9,
+            0,0,0,44,1,0,0,10,0,0,0,0,0,0,0,1,0,0,0,164,129,44,0,0,
+            0,114,101,112,101,97,116,46,116,120,116,80,75,5,6,0,0,0,0,2,0,2,0,110,
+            0,0,0,93,0,0,0,0,0
+        ];
+    }
+    function main():int {
+        let bytes=this.fixture();
+        let entries=Zip.list(bytes);
+        if(entries.length!=2 || entries[1].size!=300){return 1;}
+        if(ByteText.decode(Zip.read(bytes,"note.txt"))!="Pengu\n"){return 2;}
+        let selected=Zip.read(bytes,"repeat.txt",300);
+        if(selected.length!=300 || selected[299]!=99){return 3;}
+        return 42;
+    }
+}
+export {ZipExample}

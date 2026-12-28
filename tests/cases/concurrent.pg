@@ -1,0 +1,112 @@
+import {Parallel,Mutex,Semaphore,Barrier,Channel,BlockingQueue,ConcurrentHashMap,
+        CopyOnWriteArrayList,ConcurrentLinkedQueue} from "packages/concurrent";
+
+component Jobs {
+    function ordered():int {
+        let a=Parallel.range(-3,3);
+        let b=a.map((x)=>x*x,4);
+        a[0]=1;
+        return b[0]*1000+b[2]*100+b[3]*10+b[5];
+    }
+    function empty():int {
+        let a:int[]=[];
+        let b=a.map(Parallel.identity,4);
+        return b.length+parallelMapReduce(Parallel.identity,a,42,3);
+    }
+    function signed():int {
+        let a:int[]=[2147483647,1];
+        return parallelMapReduce(Parallel.identity,a,-1,4)+1;
+    }
+    function count():int {return Parallel.countNonzero([0,-5,0,7,1]);}
+    function fail():int {return parallelMapReduce((x)=>4/x,[2,0,1,0],0,4);}
+    function huge():int {return Parallel.sum(arrayFill(65537,1));}
+    function budget():int {return Parallel.sum(arrayFill(200,1));}
+    function first():int {return Parallel.range(10,11).map((x)=>x+1,16)[0];}
+    function batch():int {
+        let values=Parallel.range(0,32768);
+        let scores=values.map((x)=>(x%311)*(x%97)-x/12,4);
+        return Parallel.sum(scores,42);
+    }
+    function locks():int {
+        let x=0;
+        let a=Mutex();
+        let b=Mutex();
+        a.lock(()=>{x=1;});
+        if(a.tryLock() || !b.tryLock()){return -1;}
+        a.lock(()=>{x=x*10+2;});
+        a.lock(()=>{x=x*10+3;});
+        if(a.getWaitQueueSize()!=2){return -2;}
+        a.unlock();
+        a.unlock();
+        a.unlock();
+        if(a.isLocked() || !b.isLocked()){return -3;}
+        try {a.unlock();} catch(e){return x;}
+        return -4;
+    }
+    function permits():int {
+        let s=Semaphore(1);
+        let x=0;
+        s.acquire(()=>{x=10;});
+        if(s.tryAcquire()){return -1;}
+        s.acquire(()=>{x=x+31;});
+        if(s.getWaitQueueSize()!=1 || s.availablePermits()!=0){return -2;}
+        s.release();
+        s.release();
+        return x+s.availablePermits();
+    }
+    function barrier():int {
+        let b=Barrier(2);
+        let x=0;
+        b.await(()=>{x=1;});
+        if(x!=0 || b.getWaiting()!=1){return -1;}
+        b.await(()=>{x=x+20;});
+        b.await(()=>{x=x*2;});
+        b.await(()=>{});
+        if(b.getWaiting()!=0){return -2;}
+        return x;
+    }
+    function channel():int {
+        let x=0;
+        let c=Channel<int>();
+        c.send(10,()=>{x=x+1;});
+        if(x!=0 || c.getSendQueueSize()!=1){return -1;}
+        c.receive((n)=>{x=x+n;});
+        c.receive((n)=>{x=x+n;});
+        if(c.getReceiveQueueSize()!=1){return -2;}
+        c.send(20,()=>{x=x+1;});
+        c.receiveOrClosed((n)=>{if(n==null){x=x+10;}});
+        c.close();
+        try {c.send(0,()=>{});} catch(e){return x;}
+        return -3;
+    }
+    function buffered():int {
+        let x=0;
+        let q=BlockingQueue<int>(1);
+        q.send(10,()=>{x=x+1;});
+        q.send(20,()=>{x=x+10;});
+        if(x!=1){return -1;}
+        q.close();
+        q.receive((n)=>{x=x+n;});
+        if(x!=21){return -2;}
+        q.receive((n)=>{x=x+n;});
+        q.isEmpty((ok)=>{if(ok){x=x+1;}});
+        return x;
+    }
+    function collections():int {
+        let x=0;
+        let q=ConcurrentLinkedQueue<string>();
+        q.enqueue("a",()=>{x=1;});
+        q.dequeue((s)=>{if(s=="a"){x=x+1;}});
+        let map=ConcurrentHashMap<string,int>();
+        map.put("a",10,(old)=>{});
+        map.put("a",20,(old)=>{x=x+(old??0);});
+        let snapshot=map.values();
+        map.remove("a",(removed)=>{});
+        let list=CopyOnWriteArrayList<int>([5]);
+        list.add(5,()=>{});
+        let items=list.snapshot();
+        list.set(0,1,()=>{});
+        list.remove(1,(n)=>{});
+        return x+Parallel.sum(snapshot)+Parallel.sum(items);
+    }
+}

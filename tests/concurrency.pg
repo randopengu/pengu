@@ -1,0 +1,88 @@
+import {Json,Fs,IO,Process,System} from "packages/node";
+import {Args} from "../integration/common.pg";
+import {Pool} from "./pool.pg";
+import {Bindings} from "./bindings.pg";
+import {Check} from "./check.pg";
+
+component ConcurrencyTest {
+    function expected():int {
+        let a=Json.parse("{\"ordered\":9104,\"empty\":42,\"signed\":-2147483648,\"count\":3,\"first\":11}");
+        let names=["locks","permits","barrier","channel","buffered","collections"];
+        for(name of names){Json.setInt(a,name,name=="locks"?123:42);}
+        let batch=42;
+        for(x in 0..32768){batch+=(x%311)*(x%97)-x/12;}
+        Json.setInt(a,"batch",batch);return a;
+    }
+    function run(file:string,name:string,tier:string,want:int):int {
+        let args=["run",file,name,tier,"--stats","--fuel","100000000"];
+        let p=Check.call(System.sdk(),args);
+        Check.equal(Check.trim(p.stdout),""+want,name+" "+tier);
+        let info=Json.parse(p.stderr);
+        Check.equal(Json.str(info,"last_execution_tier"),tier=="--vm"?"vm":"llvm",name+" execution tier");
+        return Json.get(info,"runtime");
+    }
+    function batch(stats:int,tier:string,value:int):void {
+        Check.expect(Json.num(stats,"workerBatches")==2,"worker batches");
+        Check.expect(Json.num(stats,"threadsStarted")==4 && Json.num(stats,"joinedWorkerThreads")==8,"worker joins");
+        Check.expect(Json.num(stats,"vmItems")==(tier=="--vm"?65536:0),"VM jobs");
+        Check.expect(Json.num(stats,"nativeItems")==(tier=="--jit"?65536:0),"native jobs");
+        let peak=Json.num(stats,"peakActiveThreads");
+        Check.expect(peak>=2 && peak<=4,"simultaneous native workers");
+        IO.print(tier+" "+value+" peak "+peak+" items 65536");
+    }
+    function native(image:string,tier:string,expected:int):void {
+        for(name of Json.keys(expected)){
+            let value=Json.num(expected,name);
+            let stats=this.run(image,name,tier,value);
+            if(name=="empty"){Check.expect(Json.num(stats,"threadsStarted")==0,"empty job");}
+            if(name=="first"){Check.expect(Json.num(stats,"threadsStarted")==1,"first job");}
+            if(name=="batch"){this.batch(stats,tier,value);}
+        }
+        Check.reject(System.sdk(),["run",image,"fail",tier],"parallel input 1:");
+        Check.reject(System.sdk(),["run",image,"huge",tier],"limit 65536");
+        Check.reject(System.sdk(),["run",image,"budget",tier,"--fuel","300"],"parallel input 0: instruction budget exhausted");
+        this.run("tests/programs/concurrent/map.pg","run",tier,9141);
+        let stats=this.run("tests/programs/concurrent/async.pg","run",tier,42);
+        let fields=["asyncSubmitted","asyncJoined","asyncThreadCount"];
+        for(k of fields){Check.expect(Json.num(stats,k)==2,k);}
+    }
+    function invalid(dir:string):void {
+        let bodies=["return [1].map((x)=>x,0)[0];","return [1].map((x)=>x,17)[0];",
+            "return parallelMapReduce((x)=>x,[1],0,1);","return [1].map((x)=>this.stateValue+x,2)[0];",
+            "return [1].map((x)=>this.other(x),2)[0];","return [1].map((x)=>x,2).map((y)=>this.other(y),2)[0];"];
+        let probe=dir+"/bad.pg";
+        let prefix="component A {state {stateValue:int=0;} function other(x:int):int{return x;}function bad():int{";
+        for(i in 0..bodies.length){
+            Fs.write(probe,prefix+bodies[i]+"}}");
+            let code=i<3?"PGB383":"PGB380";
+            Check.reject(dir,["check",probe],code);Check.reject(dir,["check",probe,"--target","node"],code);
+        }
+    }
+    function web(dir:string,expected:int,browser:bool,station:bool):void {
+        let src=Check.file("tests/cases/concurrent.pg");
+        for(target of Check.web()){Check.run(dir,["build",src,"--target",target,"-o",dir+"/"+target+".wasm"]);}
+        Check.expect(Fs.same(dir+"/node.wasm",dir+"/browser.wasm"),"same workers on both WebAssembly targets");
+        let source=Check.example("concurrent/map.pg");
+        Check.run(dir,["build",source,"--target","c-host","-o",dir+"/sample.wasm"]);
+        Bindings.plain(dir+"/sample.wasm","Probe_run",9141);
+        if(station){
+            let wasm=dir+"/station.wasm";
+            Check.run(dir,["build",source,"--target","wasm-host","-o",wasm]);
+            let p=Check.command(dir,Check.file("bin/pengu-wasm"),[wasm,"--invoke","Probe_run"]);
+            Check.equal(Check.trim(p.stdout),"9141","station jobs");
+        }
+        Pool.node(dir,expected);
+        if(browser){Pool.browser(dir,expected);}
+    }
+    function main():void {
+        let args=Process.args();
+        let browser=Args.flag(args,"--browser");let station=Args.flag(args,"--station");Args.done(args);
+        let dir=Check.temp();let expected=this.expected();let image=dir+"/jobs.pgi";
+        this.invalid(dir);
+        Check.run(dir,["build",Check.file("tests/cases/concurrent.pg"),"-o",image]);
+        for(tier of Check.tiers()){this.native(image,tier,expected);}
+        this.web(dir,expected,browser,station);
+        IO.print("Pengu worker and coordinator checks passed.");
+    }
+}
+export {ConcurrencyTest}

@@ -1,0 +1,109 @@
+import {GL} from "./gl.pg";
+import {Shaders} from "./program.pg";
+import {Texture,Target} from "./texture.pg";
+import {Resources,Assets} from "./resources.pg";
+import {Memory} from "../../native/sys/memory.pg";
+
+struct Scene {
+    vao:int,vbo:int,bytes:int,vertices:int,maps:int[],target:Target,programs:int[]
+}
+component Graphics {
+    function create(r:Assets):Scene {
+        let s:Scene={vao:0,vbo:0,bytes:0,vertices:0,maps:arrayFill(16,0),
+            target:Texture.empty(),programs:arrayFill(r.programs.length,0)};
+        return s;
+    }
+    function close(s:Scene):void {
+        GL.glUseProgram(0);
+        GL.glDeleteVertexArrays(1,GL.slot(s.vao));
+        GL.glDeleteBuffers(1,GL.slot(s.vbo));
+        Texture.close(s.target);
+        for(id of s.maps){if(id!=0){GL.glDeleteTextures(1,GL.slot(id));}}
+        for(id of s.programs){if(id!=0){GL.glDeleteProgram(id);}}
+    }
+    function vertexBuffer(s:Scene,r:Assets,offset:int,n:int):void {
+        if(n<=0 || s.vbo!=0){throw "invalid vertex buffer";}
+        let data=Resources.slice(r,offset,n);
+        let id=GL.slot();
+        GL.glGenVertexArrays(1,id);s.vao=Memory.get32(id);
+        GL.glBindVertexArray(s.vao);
+        GL.glGenBuffers(1,id);s.vbo=Memory.get32(id);
+        GL.glBindBuffer(34962,s.vbo);
+        GL.glBufferData(34962,n,data,35044);
+        s.bytes=n;s.vertices=2147483647;
+        GL.check("vertex buffer");
+    }
+    function attribute(s:Scene,slot:int,n:int,stride:int,offset:int):void {
+        if(!bridgeU32Lt(slot,16) || !bridgeU32Lt(n-1,4) || !bridgeU32Lt(stride-1,4096)){
+            throw "invalid vertex attribute";
+        }
+        if(offset<0 || offset>stride-4*n || s.bytes<=0){throw "invalid vertex attribute";}
+        GL.glEnableVertexAttribArray(slot);
+        GL.glVertexAttribPointer(slot,n,5126,0,stride,offset);
+        let max=s.bytes/stride;
+        if(max<s.vertices){s.vertices=max;}
+    }
+    function program(s:Scene,id:int):int {
+        if(!bridgeU32Lt(id,s.programs.length) || s.programs[id]==0){throw "missing program";}
+        return s.programs[id];
+    }
+    function asset(s:Scene,r:Assets,m:string,p:int[]):int {
+        let id=p[0];
+        if(m=="texture"){
+            let map=Texture.upload(r,p);
+            if(s.maps[id]!=0){GL.glDeleteTextures(1,GL.slot(s.maps[id]));}
+            s.maps[id]=map;
+        }else if(m=="program"){
+            let code=Shaders.link(r,id);
+            if(s.programs[id]!=0){GL.glDeleteProgram(s.programs[id]);}
+            s.programs[id]=code;
+        }else if(m=="useProgram"){GL.glUseProgram(this.program(s,id));}
+        else if(m=="uniform"){return Shaders.uniform(r,this.program(s,id),p[1]);}
+        else{return this.other(s,m,p);}
+        return 0;
+    }
+    function flag(key:int,on:int):void {
+        if(on==0){GL.glDisable(key);}
+        else{GL.glEnable(key);}
+    }
+    function blend(mode:int):void {
+        this.flag(3042,mode);
+        if(mode!=0){GL.glBlendFunc(770,mode==1?771:1);}
+    }
+    function triangles(s:Scene,first:int,n:int):void {
+        if(s.vertices==2147483647 || first<0 || n<0 || n>s.vertices-first){throw "invalid draw range";}
+        GL.glDrawArrays(4,first,n);
+    }
+    function vector(p:int[],bits:bool):void {
+        if(bits){
+            GL.glUniform4f(p[0],bridgeF32Bits(p[1]),bridgeF32Bits(p[2]),bridgeF32Bits(p[3]),bridgeF32Bits(p[4]));
+        }else{
+            GL.glUniform4f(p[0],p[1] as f32,p[2] as f32,p[3] as f32,p[4] as f32);
+        }
+    }
+    function channel(v:int):f32 {return (v as f32)/(1000 as f32);}
+    function other(s:Scene,m:string,p:int[]):int {
+        let a=p[0];let b=p[1];let c=p[2];
+        if(m=="clearColor"){GL.glClearColor(this.channel(a),this.channel(b),this.channel(c),1);}
+        else if(m=="clear"){GL.glClear(((a&1)<<14)|((a&2)<<7));}
+        else if(m=="depthTest"){this.flag(2929,a);}
+        else if(m=="depthMask"){GL.glDepthMask(a==0?0:1);}
+        else if(m=="blend"){this.blend(a);}
+        else if(m=="triangles"){this.triangles(s,a,b);}
+        else{throw "invalid GPU operation "+m;}
+        return 0;
+    }
+    function draw(s:Scene,r:Assets,m:string,p:int[]):int {
+        let a=p[0];let b=p[1];let c=p[2];let d=p[3];
+        if(m=="vertexBuffer"){this.vertexBuffer(s,r,a,b);}
+        else if(m=="attribute"){this.attribute(s,a,b,c,d);}
+        else if(m=="uniformInt"){GL.glUniform1i(a,b);}
+        else if(m=="vector" || m=="vectorReal"){this.vector(p,m=="vectorReal");}
+        else if(m=="renderTo"){Texture.begin(s.target,a,b,c);}
+        else if(m=="resolveTarget"){Texture.finish(s.target);}
+        else if(m=="viewport"){GL.glViewport(a,b,c,d);}
+        else{return this.asset(s,r,m,p);}
+        return 0;
+    }
+}
+export {Graphics,Scene}

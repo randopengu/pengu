@@ -1,0 +1,50 @@
+import {Profile,ProfileIO} from "./profile.pg";
+import {IO} from "./io.pg";
+import {Raw,Cursor} from "./raw.pg";
+
+// Flat AION v4 as written by the original converter.
+component Aion {
+    function directory(p:Profile):int {
+        let at=512;
+        p.weights[0]=at;
+        at=at+ProfileIO.qbytes(248320,p.width);
+        p.weights[1]=at;
+        at=at+p.width*4;
+        for(let l=0;l<p.layers;l=l+1){
+            let attn=ProfileIO.attention(l);
+            let widths=ProfileIO.widths(p,attn);
+            let heights=ProfileIO.heights(p,attn);
+            for(let i=0;i<14;i=i+1){
+                if(heights[i]>=0){
+                    p.weights[2+14*l+i]=at;
+                    at=at+ProfileIO.bytes(widths[i],heights[i],ProfileIO.q8(i,attn));
+                }
+            }
+        }
+        return at;
+    }
+    function load(h:Cursor):Profile {
+        let p=ProfileIO.make(h.data[3]);
+        IO.check(p.width!=2560,"Use GGUF for the 4B model");
+        p.legacy=true;
+        p.base=512;
+        let at=this.directory(p);
+        let first:int[]=[1313818945,4,p.layers,p.width,p.heads,p.kv/256,p.ffn,248320,256,
+            bridgeF32ToBits(10000000.0),bridgeF32ToBits(0.000001),512,0,0,at,248046,247587];
+        let shape:int[]=[1,2048,128,16,4,16,128,4,64];
+        h.at=48;
+        IO.check(Raw.offset(h)==IO.size(),"AION length mismatch");
+        first[12]=h.data[12];
+        for(let i=0;i<first.length;i=i+1){
+            IO.check(h.data[i]==first[i],"Unsupported AION header");
+        }
+        for(let i=0;i<shape.length;i=i+1){
+            IO.check(h.data[18+i]==shape[i],"Unexpected AION delta dimensions");
+        }
+        p.vocab=at;
+        p.merges=h.data[17];
+        IO.check(p.merges>=at && p.merges+247587*12==IO.size(),"Invalid AION vocabulary span");
+        return p;
+    }
+}
+export {Aion}

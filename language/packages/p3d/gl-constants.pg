@@ -1,0 +1,6 @@
+component GL {
+    function TRIANGLES():int {return 4;}
+    function STATIC_DRAW():int {return 35044;}
+    function UNSIGNED_INT():int {return 5125;}
+}
+export {GL}

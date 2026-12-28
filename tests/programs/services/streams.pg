@@ -1,0 +1,7 @@
+import {StreamFile} from "./stream-file.pg";
+import {Fs} from "packages/node";
+
+component StreamsExample {
+    function main():int {return StreamFile.exercise(Fs.temp("")+"/sample.bin");}
+}
+export {StreamsExample}

@@ -1,0 +1,57 @@
+import {MathLib} from "packages/node";
+import {Trace} from "./trace.pg";
+import {Geometry} from "packages/p3d/build/mesh.pg";
+
+component Bake {
+    state {r:decimal=0;g:decimal=0;b:decimal=0;}
+    function lamps(x:decimal,y:decimal,z:decimal,i:decimal,j:decimal,k:decimal):void {
+        let data=Geometry.lights();
+        for(let p=0;p<data.length;p=p+7){
+            let reach=data[p+6];
+            let dz=data[p+2]-z;
+            if(bridgeF64Abs(dz)>=reach){continue;}
+            let dx=data[p]-x;
+            let dy=data[p+1]-y;
+            let d=dx*dx+dy*dy+dz*dz;
+            if(d>=reach*reach){continue;}
+            let dist=MathLib.max(1,bridgeF64Sqrt(d));
+            let normal=MathLib.max(0,(i*dx+j*dy+k*dz)/dist);
+            let falloff=1.0-dist/reach;
+            let strength=falloff*falloff*(0.29+normal*0.92);
+            this.r=this.r+strength*data[p+3];
+            this.g=this.g+strength*data[p+4];
+            this.b=this.b+strength*data[p+5];
+        }
+    }
+    function sunlight(x:decimal,y:decimal,z:decimal,i:decimal,j:decimal,k:decimal):decimal {
+        let open=0.0;
+        for(let d=0;d<4;d=d+1){
+            open=open+MathLib.clamp(Trace.distance(x,y,z,d)/275.0)*0.25;
+        }
+        let weight=open*(0.68+0.32*j)*(Trace.distance(x,y,z,4)>3500?1.0:0.45);
+        let sun=Trace.distance(x,y,z,5)>3600?1.0:0.037;
+        let diff=sun*0.84*MathLib.max(0,i*(-0.56)+j*0.86+k*0.47);
+        this.r=0.24+0.43*weight+1.04*diff;
+        this.g=0.27+0.56*weight+0.78*diff;
+        this.b=0.33+0.68*weight+0.57*diff;
+        return 0.72+0.28*open;
+    }
+    function vertices():void {
+        let data=Geometry.data();
+        let base=774+data[8]*12;
+        let end=base+data[9]*12;
+        for(let p=base;p<end;p=p+12){
+            let x=bridgeF32Bits(data[p]);let y=bridgeF32Bits(data[p+1]);let z=bridgeF32Bits(data[p+2]);
+            // A subdivision can end a fraction of an ulp below the ground.
+            // Treat the nominal seam consistently on both sides of the plane.
+            if(bridgeF64Abs(y)<0.000001){y=0.0;}
+            let i=bridgeF32Bits(data[p+3]);let j=bridgeF32Bits(data[p+4]);let k=bridgeF32Bits(data[p+5]);
+            let gain=this.sunlight(x+i*6,y+j*6,z+k*6,i,j,k);
+            this.lamps(x,y,z,i,j,k);
+            data[p+9]=bridgeF32ToBits(bridgeF32Bits(data[p+9])*this.r*gain);
+            data[p+10]=bridgeF32ToBits(bridgeF32Bits(data[p+10])*this.g*gain);
+            data[p+11]=bridgeF32ToBits(bridgeF32Bits(data[p+11])*this.b*gain);
+        }
+    }
+}
+export {Bake}

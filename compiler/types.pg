@@ -1,0 +1,194 @@
+import {C, Context, Method} from "./context.pg";
+import {Symbols} from "./symbols.pg";
+import {Layouts} from "./layouts.pg";
+import {ModelTable} from "./model.pg";
+import {Unions} from "./unions.pg";
+import {Callable} from "./callable.pg";
+import {Names} from "./names.pg";
+component Types {
+    function functionType(c:C):int {
+        let args:int[]=[];
+        while(!Context.eat(c,41)){
+            args.push(this.read(c,false));
+            if(Context.peek(c)!=41){Context.need(c,44);}
+        }
+        Context.need(c,61);Context.need(c,62);
+        return Callable.intern(c,args,this.read(c,true));
+    }
+    function base(c:C):int {
+        let k=Context.take(c);
+        if(k>=2000000){return k-2000000;}
+        if(k==40){return this.group(c);}
+        if(k==300){return 7;}
+        if(k>=210 && k<=213){return k-209;}
+        if(k==232 || k==233){return k-227;}
+        return this.named(c,k);
+    }
+    function group(c:C):int {
+        let i=c.pos;
+        let level=1;
+        while(level>0){
+            let k=c.tok[i];
+            if(k==0){Context.fail(c,101);}
+            if(k==40){level=level+1;}
+            if(k==41){level=level-1;}
+            i=i+1;
+        }
+        if(c.tok[i]==61 && c.tok[i+1]==62){return this.functionType(c);}
+        let inner=this.read(c,false);
+        Context.need(c,41);
+        return inner;
+    }
+    // A copied declaration still binds names in the file that declared it.
+    // Copies preserve the source offset of each token.
+    function source(c:C,key:int):int {
+        if(c.pos==0 || c.tok[c.pos-1]!=key){return c.unit;}
+        let at=c.at[c.pos-1];
+        if(at<c.ends[c.unit] && (c.unit==0 || at>=c.ends[c.unit-1])){return c.unit;}
+        let u=0;
+        while(u<c.ends.length && c.ends[u]<=at){u=u+1;}
+        if(u<c.ends.length && Symbols.find(c,u,key)>=0){return u;}
+        return c.unit;
+    }
+    function named(c:C,k:int):int {
+        if(!Context.identifier(k)){Context.fail(c,131);}
+        let index=Unions.member(c.vars,k);
+        if(index>=0){return c.actuals[index];}
+        let packed=Layouts.imported(c,k);
+        if(packed!=0){return packed;}
+        if(Names.isKey(c,k,"f32") && Symbols.find(c,c.unit,k)<0){return 8;}
+        let s=c.symbols[Symbols.resolve(c,this.source(c,k),k)];
+        if(s.target>=100 && s.category!=2){return s.target;}
+        if(s.category!=2){Context.fail(c,131);}
+        return s.target+100;
+    }
+    function read(c:C,allowVoid:bool):int {
+        return this.sum(c,this.single(c,allowVoid));
+    }
+    function sum(c:C,ty:int):int {
+        if(Context.peek(c)!=124 && Context.peek(c)!=63){return ty;}
+        let types:int[]=[];
+        Unions.add(c,types,ty);
+        while(true){
+            if(Context.eat(c,63)){Unions.add(c,types,7);}
+            if(!Context.eat(c,124)){break;}
+            Unions.add(c,types,this.single(c,false));
+        }
+        return Unions.intern(c,types);
+    }
+    function single(c:C,allowVoid:bool):int {
+        return this.array(c,this.base(c),allowVoid);
+    }
+    function array(c:C,base:int,allowVoid:bool):int {
+        let ty=base;
+        if(ModelTable.packed(ty)){return ty;}
+        while(Context.eat(c,91)){
+            Context.need(c,93);
+            ty=ty+1000;
+        }
+        if(ty%10000>=5000 || (ty<10000 && ty%1000==3 && (!allowVoid || ty!=3))){Context.fail(c,131);}
+        return ty;
+    }
+    function need(c:C,want:int,got:int):void {
+        if(want!=got){Context.mismatch(c,132,want,got);}
+    }
+    function field(c:C,ty:int,key:int):int {
+        if(ty<100 || ty>=1000){Context.fail(c,133);}
+        let fields=c.shapes[ty-100].fields;
+        let i=0;
+        while(i<fields.length){
+            if(fields[i].name==key){return i;}
+            i=i+1;
+        }
+        Context.fail(c,134);
+        return 0;
+    }
+    function method(c:C,u:int,owner:int,key:int):int {
+        let i=0;
+        while(i<c.methods.length){
+            let m=c.methods[i];
+            if(m.unit==u && m.name==key && m.owner==owner){return i;}
+            i=i+1;
+        }
+        i=0;
+        while(i<c.templates.length){
+            let m=c.templates[i];
+            if(m.unit==u && m.owner==owner && m.name==key){return 1000000+i;}
+            i=i+1;
+        }
+        return -1;
+    }
+    function descriptor(c:C,id:int):Method {
+        if(id>=1000000){return c.templates[id-1000000];}
+        return c.methods[id];
+    }
+    function local(c:C,owner:int,key:int):int {
+        if(owner==0 && Context.boundFree(c)){return -1;}
+        return this.method(c,c.unit,c.owner,key);
+    }
+    function target(c:C,owner:int,key:int):int {
+        if(owner==0 && c.owner>0){
+            let local=this.local(c,owner,key);
+            if(local>=0){return local;}
+        }
+        return this.remote(c,owner,key);
+    }
+    function remote(c:C,owner:int,key:int):int {
+        let u=c.unit;
+        let name=owner;
+        if(owner==0){name=key;u=this.source(c,key);}
+        if(owner==214){name=c.owner;}
+        if(name==0){Context.fail(c,135);}
+        let s=c.symbols[Symbols.resolve(c,u,name)];
+        return this.resolveMethod(c,owner,name,s.unit,s.category==1 && s.target>=100,key);
+    }
+    function resolveMethod(c:C,owner:int,name:int,unit:int,objectType:bool,key:int):int {
+        if(owner==0 && objectType){
+            let constructorId=this.method(c,unit,name,305);
+            if(constructorId<0){Context.fail(c,336);}
+            return constructorId;
+        }
+        let group=name;
+        if(owner==0){group=0;}
+        let i=this.method(c,unit,group,key);
+        if(i<0){Context.fail(c,136);}
+        if(this.descriptor(c,i).hidden && (c.unit!=unit || c.owner!=group)){Context.fail(c,137);}
+        return i;
+    }
+    function opaque(c:C,ty:int):bool {
+        if(ty>=40000){return true;}
+        let i=0;
+        while(i<c.ext.instances.length){
+            if(ty%1000==c.ext.instances[i].shape && ty<10000){return true;}
+            i=i+1;
+        }
+        return false;
+    }
+    function internal(c:C,f:Method):bool {
+        if(f.hidden || f.receiver!=0 || f.owner>=1000000){return true;}
+        let i=0;
+        while(i<f.types.length){
+            if(this.opaque(c,f.types[i])){return true;}
+            i=i+1;
+        }
+        return this.opaque(c,f.res);
+    }
+    function visible(c:C,i:int):int {
+        let f=c.methods[i];
+        if(this.internal(c,f)){return 0;}
+        if(f.unit==0){return 1;}
+        if(c.profile==4 && f.unit<c.systemUnit-1){return 1;}
+        return this.exported(c,f);
+    }
+    function exported(c:C,f:Method):int {
+        let name=f.owner;
+        if(name==0){name=f.name;}
+        let id=Symbols.find(c,0,name);
+        if(id>=0 && c.symbols[id].exposed){
+            let fromId=Symbols.resolve(c,0,name);
+            if(c.symbols[fromId].unit==f.unit){return 1;}
+        }
+        return 2;
+    }
+}
+export {Types}

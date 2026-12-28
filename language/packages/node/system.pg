@@ -1,0 +1,77 @@
+import {Process} from "./process.pg";
+
+// Explicitly trusted Node tools. Paths use the host OS and the caller's working directory.
+component Path {
+    wasm function absolute(file:string):string;
+    wasm function real(file:string):string;
+    wasm function parent(file:string):string;
+    wasm function name(file:string):string;
+    wasm function extension(file:string):string;
+    wasm function relative(base:string,file:string):string;
+    function inside(base:string,file:string):bool {
+        let sub=this.relative(base,file);
+        return sub!=".." && !StringUtils.startsWith(sub,"../") && !StringUtils.startsWith(sub,"/");
+    }
+    function stem(file:string):string {
+        return StringUtils.substring(file,0,file.length-this.extension(file).length);
+    }
+}
+
+component Fs {
+    wasm function executable(path:string):bool;
+    wasm function isLink(path:string):bool;
+    wasm function symlink(fromPath:string,toPath:string):void;
+    wasm function mtime(path:string):long;
+    wasm function file(path:string):bool;
+    wasm function directory(path:string):bool;
+    wasm function size(path:string):long;
+    wasm function list(path:string):string[];
+    wasm function base64(path:string):string;
+    wasm function utf8(path:string):string;
+    wasm function copyTree(fromDir:string,toDir:string):void;
+    wasm function copy(fromFile:string,toFile:string):void;
+    wasm function createLines(path:string,lines:string[]):void;
+    wasm function create(path:string,data:string):void;
+    wasm function writeUnits(path:string,data:int[]):void;
+    wasm function write(path:string,data:string):void;
+    wasm function truncate(path:string,n:int):void;
+    wasm function binary(path:string,data:int[]):void;
+    wasm function mkdir(path:string,exclusive:bool):void;
+    // The host removes scratch directories when this program ends, including on error.
+    wasm function temp(parent:string):string;
+    wasm function rename(fromFile:string,toFile:string):void;
+    wasm function link(original:string,output:string):bool;
+    wasm function undoLink(original:string,output:string):void;
+    wasm function same(first:string,second:string):bool;
+    wasm function remove(path:string):void;
+    wasm function hash(path:string):string;
+    wasm function atomic(path:string,parts:string[]):bool;
+    wasm function limitedLines(path:string,maxBytes:int):string[];
+}
+
+component System {
+    wasm function sdk():string;
+    wasm function env(key:string):string;
+    wasm function version():string;
+    wasm function os():string;
+    wasm function arch():string;
+    wasm function now():long;
+    wasm function cores():int;
+    wasm function isTTY():bool;
+    wasm function readInput(capacity:int):int[];
+    wasm function output(bytes:int[]):void;
+    wasm function error(message:string):void;
+    wasm function print(text:string):void;
+    wasm function exit(status:int):void;
+    function inherit(program:string,args:string[]):int {
+        return Process.launch(program,args,".",[],"","","",0);
+    }
+    function fail(message:string):void {
+        this.error(message+"\n");
+        this.exit(1);
+    }
+    function require(ok:bool,message:string):void {
+        if(!ok){this.fail(message);}
+    }
+}
+export {Path,Fs,System}

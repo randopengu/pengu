@@ -1,0 +1,49 @@
+import {System,Path,Fs,IO,Json,Process} from "packages/node";
+import {Profile} from "./profile.pg";
+import {Args,Tools} from "./common.pg";
+
+component Debug {
+    function run(file:string,args:string[]):void {
+        System.require(Path.extension(file)==".pg","debug requires a .pg source file");
+        let entry=Args.next(args,"main");
+        let json=Args.flag(args,"--json");
+        let interactive=Args.flag(args,"--interactive");
+        let script=Args.take(args,"--commands");
+        System.require(!interactive || script=="","choose either --commands or --interactive");
+        let stepping=interactive || script!="";
+        System.require(!json || !stepping,"--json requires non-interactive mode");
+        if(script!=""){System.require(Fs.file(script),"debug command file not found: "+script);}
+        let dir=Fs.temp("");
+        let path=Profile.compile(file,dir,args,true);
+        let cmd=[path,entry,"--vm","--debug-map",dir+"/lines.json"];
+        if(stepping){cmd.push("--interactive");}
+        if(json){cmd.push("--debug-json");}
+        if(Args.flag(args,"--rank")){
+            cmd.push("--debug-rank");cmd.push(Tools.file("tools/debug-rank/weights.bin"));
+        }
+        this.forward(cmd,args);
+        this.launch(cmd,script,json,dir);
+    }
+    function forward(cmd:string[],args:string[]):void {
+        while(args.length>0){
+            let flag=args.shift();cmd.push(flag);
+            if(flag=="--sqlite" || flag=="--files"){continue;}
+            System.require(["--args","--fuel","--arena-mib"].includes(flag),"unsupported debug option "+flag);
+            System.require(args.length>0,"missing value for "+flag);
+            cmd.push(args.shift());
+        }
+    }
+    function launch(cmd:string[],script:string,json:bool,dir:string):void {
+        if(!json && script==""){Tools.forward("pengu-native",cmd);return;}
+        let status=Process.launch(Tools.native(),cmd,".",[],script,json?dir+"/out":"",json?dir+"/trace":"",0);
+        if(json){
+            let text=Fs.utf8(dir+"/trace");
+            let report=Json.read(text);
+            if(report==0 || Json.get(report,"schema")==0){System.fail(text);}
+            Json.set(report,"stdout",Fs.utf8(dir+"/out"));
+            IO.print(Json.dump(report));
+        }
+        System.exit(status);
+    }
+}
+export {Debug}

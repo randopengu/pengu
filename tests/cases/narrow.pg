@@ -1,0 +1,66 @@
+struct Parcel { amount:int? }
+struct Ticket { amount:int? }
+component Flow {
+    state { next:int?=40; seen:int=0; }
+    function positive(x:int|string|bool):int {
+        if(x is int && x>0){return x+2;}
+        return 0;
+    }
+    function read(x:int?):int {
+        if(x==null){return 10;}
+        return x+2;
+    }
+    function width(x:string?):int {return x!=null?x.length:0;}
+    function guards():int {
+        return this.positive(18)+this.read(15)+this.width("five!")+this.width(null);
+    }
+    function inspect():int {
+        let value:Parcel={amount:42};
+        let choice:Ticket|Parcel=value;
+        if(choice is Ticket){return 0;}
+        if(choice is Parcel){return choice.amount??0;}
+        return 0;
+    }
+    function reset():void {this.next=null;}
+    function snapshot():int {
+        const snapshot=this.next;
+        if(snapshot!=null){
+            let f=()=>snapshot+2;
+            this.reset();
+            return f();
+        }
+        return 0;
+    }
+    function arrays():int {
+        let rows:(int|string)[]=[40,"other"];
+        let extra:int[]?=[2];
+        if(extra!=null){return (rows[0] as int)+extra[0];}
+        return 0;
+    }
+    function convert(x:int|string):bool|null|string|int {
+        let y:int|string|bool|null=x;
+        return y;
+    }
+    function equality():bool {
+        let a:int?|string=null;
+        let b:int?=0;
+        let text:bool|string="match";
+        return a!=b && this.convert("match")==text && this.convert(0)==b;
+    }
+    function code(x:string|int|null):string|int|null {
+        this.seen=this.seen+1;
+        return x;
+    }
+    function select(x:string|int|null):int {
+        switch(this.code(x)){
+            case null:{return 20;}
+            case 8:{return 11;}
+            case "armed":{return 8;}
+            default:{return 0;}
+        }
+    }
+    function labels():int {
+        let value=this.select(null)+this.select(8)+this.select("armed");
+        return value+this.seen;
+    }
+}

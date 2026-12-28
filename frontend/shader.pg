@@ -1,0 +1,48 @@
+import {Shader} from "packages/shader";
+import {ShaderFiles} from "packages/shader/files.pg";
+import {System,Fs,Path,Json,Process,IO} from "packages/node";
+import {Args} from "../integration/common.pg";
+
+component ShaderTarget {
+    function preamble(profile:string):string {
+        if(profile=="webgl2"){return "#version 300 es\nprecision highp float;\nprecision highp int;\n";}
+        if(profile=="gl330"){return "#version 330 core\n#define highp\n#define mediump\n#define lowp\n";}
+        if(profile!="raw"){throw "Select --profile webgl2, gl330 or raw";}
+        return "";
+    }
+    function output(file:string,stage:string,output:string):string {
+        if(output!=""){return output;}
+        let suffix=stage=="vertex"?".vert":".frag";
+        let name=Path.stem(file);
+        return name.endsWith(suffix)?name:name+suffix;
+    }
+    function run(cmd:string,file:string,args:string[]):void {
+        let dest=Args.take(args,"-o");
+        let other=Args.take(args,"--link");
+        let profile=Args.take(args,"--profile","webgl2");
+        if(args.length>0){throw "Unexpected shader option "+args[0];}
+        let prefix=this.preamble(profile);
+        let program=ShaderFiles.compile(file);
+        if(other!=""){Shader.link(program,ShaderFiles.compile(other));}
+        let info=Json.object();
+        Json.put(info,"ok",Json.flag(true));Json.set(info,"target","glsl");
+        Json.set(info,"stage",program.stage);Json.set(info,"profile",profile);
+        Json.setInt(info,"modules",program.files.length);
+        if(cmd=="build"){
+            if(program.stage=="library"){throw "Build a vertex or fragment shader";}
+            let path=this.output(file,program.stage,dest);
+            if(Fs.file(path)){throw "Output already exists: "+path;}
+            Fs.mkdir(Path.parent(path),false);
+            Fs.create(path,prefix+program.code);
+            Json.set(info,"output",path);
+        }else if(cmd!="check" || dest!=""){throw "Use pengu check or pengu build with --target glsl";}
+        IO.print(Json.dump(info));
+    }
+    function main():void {
+        let args=Process.args();
+        if(args.length<2){System.fail("Missing shader file");}
+        let cmd=args.shift();let file=args.shift();
+        try{this.run(cmd,file,args);}catch(why){System.fail(why);}
+    }
+}
+export {ShaderTarget}

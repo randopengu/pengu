@@ -1,0 +1,42 @@
+import {IO,Process,Digest,Bytes,JsonData} from "packages/node";
+
+component NodeChecks {
+    function data():void {
+        let args=Process.args();
+        IO.check(args.length==2 && args[1]=="two words","Argument boundaries");
+        let value=args[0];
+        let raw=IO.utf8(value);
+        IO.check(IO.decode(raw)==value,"UTF-8 round trip");
+        IO.writeText("probe/arg.txt",value);
+        IO.check(value==IO.builtText("probe/arg.txt"),"Output directory");
+        IO.check(Digest.sha256(IO.utf8("abc"))==
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad","SHA-256");
+        let a=JsonData.array("[4,3,-1]");
+        IO.check(a.length==3 && a[2]== -1,"Integer JSON");
+        IO.check(JsonData.integer("{\"a\":{\"b\":5}}","a.b")==5,"JSON path");
+    }
+    function process():void {
+        let child=Process.node();
+        let result=Process.run(child,["--version"]);
+        IO.check(result.status==0 && result.stdout[0]==118,"Node version");
+        let script="process.stdout.write(process.argv[1]);process.stderr.write('note');process.exitCode=7";
+        let arg="literal spaces & $PENGU_TEST | ()";
+        let report=Process.run(child,["-e",script,arg]);
+        IO.check(report.status==7 && report.stdout==arg && report.stderr=="note","Exit code or quoting");
+        let echo=["-e","process.stdin.pipe(process.stdout)"];
+        let raw=[255,0,0,128,42,0,0,0];
+        let id=Process.captureBytes(child,echo,raw,10000);
+        IO.check(Bytes.size(id)==8 && Bytes.word(id,4)==42,"Binary pipe");
+        let dst=[0,0];Bytes.readWords(id,0,dst);
+        IO.check(dst[0]== -2147483393 && dst[1]==42,"Little-endian copy");
+        let hash=Digest.begin();
+        Digest.update(hash,id,0,4);Digest.update(hash,id,4,4);
+        IO.check(Digest.end(hash)==Digest.sha256(raw),"Partial update");
+        Process.close(id);
+    }
+    function main():int {
+        this.data();this.process();
+        return 42;
+    }
+}
+export {NodeChecks}

@@ -1,0 +1,60 @@
+import {C, Context, Field, Shape} from "./context.pg";
+import {Copies} from "./copies.pg";
+import {Write} from "./write.pg";
+
+// Mutable bindings captured by reference use a single shared record. The
+// closure and every read/write in the original scope see that same cell.
+component Boxing {
+    function scope(c:C):void {
+        c.ext.lambdaEnd=0;
+        if(Context.peek(c)!=123){return;}
+        let end=Copies.close(c,c.pos,123,125);
+        let i=c.pos;
+        while(i<end){
+            if(c.tok[i]==61 && c.tok[i+1]==62){c.ext.lambdaEnd=end;return;}
+            i=i+1;
+        }
+    }
+    function needed(c:C,key:int):bool {
+        let i=c.pos;
+        let arrow=false;
+        while(i<c.ext.lambdaEnd){
+            if(c.tok[i]==61 && c.tok[i+1]==62){arrow=true;}
+            if(arrow && c.tok[i]==key && c.tok[i-1]!=46){return true;}
+            i=i+1;
+        }
+        return false;
+    }
+    function box(c:C,ty:int):int {
+        let ids=c.ext.boxes;
+        let i=0;
+        while(i<ids.length){
+            if(c.shapes[ids[i]-100].fields[0].ty==ty){return ids[i];}
+            i=i+1;
+        }
+        let id=c.shapes.length+100;
+        let field:Field={name:231,ty:ty};
+        let s:Shape={unit:c.unit,name:Copies.fresh(c),fields:[field]};
+        c.shapes.push(s);
+        ids.push(id);
+        return id;
+    }
+    function wrap(c:C,key:int,ty:int,writable:bool):int {
+        if(!writable || !this.needed(c,key)){return ty;}
+        let id=this.box(c,ty);
+        Write.one(c,12,id);
+        return id;
+    }
+    function read(c:C,ty:int):int {
+        let i=0;
+        while(i<c.ext.boxes.length){
+            if(c.ext.boxes[i]==ty){
+                Write.two(c,13,ty,0);
+                return c.shapes[ty-100].fields[0].ty;
+            }
+            i=i+1;
+        }
+        return ty;
+    }
+}
+export {Boxing}

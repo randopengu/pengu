@@ -1,0 +1,13 @@
+import {Run,State} from "./state.pg";
+component Indirect {
+    host function task(fn:long,r:Run,id:int,pc:int,at:int):long;
+}
+// Both execution tiers share the verified task ABI. One-shot embedded
+// entries intentionally omit a scheduler and reject task graphs on load.
+component Dispatch {
+    function invoke(r:Run,id:int,pc:int,at:int):long {
+        if(r.dispatch==0 || r.jobs==0){return State.fail(r,9);}
+        return Indirect.task(r.dispatch,r,id,pc,at);
+    }
+}
+export {Dispatch}

@@ -1,0 +1,12 @@
+// Wall-clock milliseconds from the host (maps to __pengu_get_time in WASM).
+
+component Clock {
+    function nowMillis(): int {
+        return __pengu_get_time();
+    }
+
+    function elapsedMs(sinceMillis: int): int {
+        const n = __pengu_get_time();
+        return n - sinceMillis;
+    }
+}

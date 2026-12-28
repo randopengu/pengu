@@ -1,0 +1,26 @@
+component Simd {
+    host function dotI8F32x32(bytes:long[],offset:int,x:long[],at:int):decimal;
+}
+component Dense {
+    function test(offset:int,start:int):decimal {
+        let bytes:long[]=arrayFill(5,bridgeI64Bits(-1,-1));
+        let f=bridgeF32ToBits(-1);
+        let x:long[]=arrayFill(17,bridgeI64Bits(f,f));
+        return Simd.dotI8F32x32(bytes,offset,x,start);
+    }
+    function forward():decimal {
+        let q:long[]=[];
+        let alias=q;
+        q.resize(5,bridgeI64Bits(67438087,134810123));
+        let a=bridgeF32ToBits(3);
+        let b=bridgeF32ToBits(-7);
+        let x:long[]=arrayFill(17,bridgeI64Bits(a,b));
+        return Simd.dotI8F32x32(alias,3,x,1);
+    }
+    function short():decimal {
+        let data:long[]=arrayFill(3,bridgeI64Bits(0,0));
+        let x:long[]=arrayFill(16,bridgeI64Bits(0,0));
+        return Simd.dotI8F32x32(data,0,x,0);
+    }
+}
+export {Dense}

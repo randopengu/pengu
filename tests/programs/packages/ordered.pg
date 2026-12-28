@@ -1,0 +1,15 @@
+import {OrderedMap,PriorityHeap} from "packages/ordered";
+
+component OrderedExample {
+    function main():int {
+        let map=OrderedMap<string,int>();
+        map.put("cc",3);map.put("aa",1);map.put("ab",2);map.put("aa",42);
+        if(map.range("a","b").join(",")!="aa,ab"){return 1;}
+        let jobs=PriorityHeap<string>();
+        jobs.push(11,"cc");jobs.push(6,"aa");jobs.push(6,"ab");
+        let first=jobs.pop()??"";
+        if((jobs.pop()??"")!="ab"){return 2;}
+        return map.get(first)??0;
+    }
+}
+export {OrderedExample}

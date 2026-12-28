@@ -1,0 +1,80 @@
+import {JsonToken,JsonCursor,JsonDocument,JsonNode} from "./tokens.pg";
+import {JsonReader} from "./reader.pg";
+
+struct JsonFrame {node:JsonNode,next:int}
+
+component PortableJson {
+    function parse(source:string):JsonDocument {return JsonReader.parse(source);}
+    function get(doc:JsonDocument,parent:int,key:string):int {
+        let node=doc.nodes[parent];
+        for(let i=node.keys.length-1;i>=0;i--){
+            if(node.keys[i]==key){return node.children[i];}
+        }
+        return -1;
+    }
+    private function escaped(n:int):string {
+        let short=[8,9,10,12,13];
+        let pos=short.indexOf(n);
+        if(pos>=0){return "\\"+"btnfr".charAt(pos);}
+        let hex="0123456789abcdef";
+        return "\\u"+hex.charAt(n>>12)+hex.charAt((n>>8)&15)+hex.charAt((n>>4)&15)+hex.charAt(n&15);
+    }
+    function quote(s:string):string {
+        let out:string[]=["\""];
+        let start=0;
+        for(i in 0..s.length){
+            let n=s[i];
+            if(n==34 || n==92){
+                out.push(s.slice(start,i));out.push("\\"+s.charAt(i));start=i+1;
+            }else if(n<32 || (n>=55296 && n<=57343)){
+                out.push(s.slice(start,i));
+                out.push(this.escaped(n));
+                start=i+1;
+            }
+        }
+        out.push(s.slice(start));out.push("\"");
+        return out.join("");
+    }
+    private function literal(node:JsonNode):string {
+        if(node.kind=="string"){return this.quote(node.text);}
+        if(node.kind=="null"){return "null";}
+        if(node.kind=="bool" && (node.text=="true" || node.text=="false")){return node.text;}
+        if(node.kind=="number"){
+            let c:JsonCursor={src:node.text,at:0,nodes:[]};
+            let num=JsonToken.readNumber(c);
+            if(c.at==node.text.length){return num;}
+        }
+        throw "JSON invalid scalar";
+    }
+    private function append(doc:JsonDocument,id:int,out:string[],stack:JsonFrame[]):void {
+        if(stack.length>64 || id<0 || id>=doc.nodes.length){throw "JSON invalid tree";}
+        let node=doc.nodes[id];
+        let obj=node.kind=="object";
+        if(!obj && node.kind!="array"){out.push(this.literal(node));return;}
+        if(obj && node.keys.length!=node.children.length){throw "JSON mismatched keys";}
+        out.push(obj?"{":"[");
+        let frame:JsonFrame={node:node,next:0};
+        stack.push(frame);
+    }
+    function stringify(doc:JsonDocument):string {return this.render(doc,doc.root);}
+    function render(doc:JsonDocument,id:int):string {
+        let out:string[]=[];
+        let stack:JsonFrame[]=[];
+        this.append(doc,id,out,stack);
+        while(stack.length>0){
+            let f=stack[stack.length-1];
+            let obj=f.node.kind=="object";
+            if(f.next==f.node.children.length){
+                out.push(obj?"}":"]");
+                stack.pop();
+                continue;
+            }
+            let i=f.next;f.next++;
+            if(i>0){out.push(",");}
+            if(obj){out.push(this.quote(f.node.keys[i])+":");}
+            this.append(doc,f.node.children[i],out,stack);
+        }
+        return out.join("");
+    }
+}
+export {PortableJson,JsonNode,JsonDocument}

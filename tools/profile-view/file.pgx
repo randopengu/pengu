@@ -1,0 +1,8 @@
+document FileRow {
+    render {
+        <label htmlFor={key} class={color}>
+            <span title={name}>{name}</span><span class="meter"><b style={width}/></span>
+            <span>{pct}</span><span>{time}</span><span>{calls} calls</span>
+        </label>
+    }
+}

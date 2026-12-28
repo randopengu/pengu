@@ -1,0 +1,21 @@
+import {IO,System} from "packages/node";
+import {Shader} from "packages/shader";
+import {ShaderFiles} from "packages/shader/files.pg";
+
+component Shaders {
+    function pair(name:string):void {
+        let path="shaders/"+name;
+        let vertex=ShaderFiles.compile(path+".vert.pg");
+        let fragment=ShaderFiles.compile(path+".frag.pg");
+        Shader.link(vertex,fragment);
+        IO.writeText(path+".vert",vertex.code);
+        IO.writeText(path+".frag",fragment.code);
+    }
+    function build():void {
+        try{
+            for(name of ["scene","hero","post"]){this.pair(name);}
+        }catch(why){System.fail(why);}
+        IO.writeText("media.json",IO.text("media.json"));
+    }
+}
+export {Shaders}

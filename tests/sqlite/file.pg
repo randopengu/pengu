@@ -1,0 +1,58 @@
+import {SQLite,Database,Statement} from "packages/db/sqlite";
+import {Expect} from "./assert.pg";
+
+component Shelf {
+    function insert(db:Database,value:string):void {
+        SQLite.withStatement(db,"INSERT INTO shelf(value, bytes, note) VALUES (?, ?, ?)",(s)=>{
+            SQLite.bind(s,1,value);
+            let bytes:int[]=[0,1,127,128,255,0];
+            SQLite.bindBlob(s,2,bytes);
+            bytes[0]=100;
+            SQLite.bindNull(s,3);
+            Expect.ok(!SQLite.step(s),"Unexpected INSERT result");
+        });
+    }
+    function write():int {
+        let db=SQLite.open("shared.db");
+        SQLite.exec(db,"CREATE TABLE shelf(id INTEGER PRIMARY KEY, value TEXT, bytes BLOB, note TEXT)");
+        SQLite.transaction(db,()=>{this.insert(db,"Дима 🐧 O'Neil'); DROP TABLE shelf; --");});
+        SQLite.begin(db);
+        this.insert(db,"discard");
+        SQLite.rollback(db);
+        SQLite.close(db);
+        return 1;
+    }
+    function append():int {
+        let db=SQLite.open("shared.db");
+        SQLite.transaction(db,()=>{this.insert(db,"Москва ✈ Minsk");});
+        SQLite.close(db);
+        return 2;
+    }
+    function uncommitted():int {
+        let db=SQLite.open("shared.db");
+        SQLite.begin(db);
+        this.insert(db,"Must be rolled back when the runner exits");
+        return 3;
+    }
+    function read():int {
+        let db=SQLite.open("shared.db");
+        let s=SQLite.prepare(db,"SELECT value AS player, bytes, note FROM shelf ORDER BY id");
+        Expect.ok(SQLite.columnName(s,0)=="player","Column name");
+        let n=0;
+        while(SQLite.step(s)){
+            let name=SQLite.columnText(s,0);
+            if(n==0){Expect.ok(name=="Дима 🐧 O'Neil'); DROP TABLE shelf; --","SQL text");}
+            else{Expect.ok(name=="Москва ✈ Minsk","Unexpected row");}
+            let b=SQLite.columnBlob(s,1);
+            Expect.ok(b.length==6 && b[0]==0 && b[1]==1 && b[2]==127 && b[3]==128 && b[4]==255 && b[5]==0,"Binary data");
+            Expect.ok(SQLite.isNull(s,2),"Expected null");
+            n++;
+        }
+        SQLite.finalize(s);
+        SQLite.withStatement(db,"PRAGMA integrity_check",(row)=>{
+            Expect.ok(SQLite.step(row) && SQLite.columnText(row,0)=="ok","Integrity check");
+        });
+        SQLite.close(db);
+        return n;
+    }
+}

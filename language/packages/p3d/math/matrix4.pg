@@ -1,0 +1,54 @@
+import {Trig} from "./trig.pg";
+
+// Column-major matrices, right-handed eye space, OpenGL clip depth [-1,1].
+component Matrix4 {
+    function create():decimal[] {
+        let out=arrayFill(16,0.0);
+        this.identity(out);
+        return out;
+    }
+    function identity(out:decimal[]):void {
+        for(let i=0;i<16;i=i+1){out[i]=0.0;}
+        out[0]=1.0;out[5]=1.0;out[10]=1.0;out[15]=1.0;
+    }
+    function copy(dst:decimal[],src:decimal[]):void {
+        for(let i=0;i<16;i=i+1){dst[i]=src[i];}
+    }
+    function product(out:decimal[],a:decimal[],b:decimal[]):void {
+        for(let col=0;col<16;col=col+4){
+            for(let row=0;row<4;row=row+1){
+                out[col+row]=a[row]*b[col]+a[4+row]*b[col+1]+
+                    a[8+row]*b[col+2]+a[12+row]*b[col+3];
+            }
+        }
+    }
+    function multiply(out:decimal[],a:decimal[],b:decimal[]):void {
+        let tmp=arrayFill(16,0.0);
+        this.product(tmp,a,b);
+        this.copy(out,tmp);
+    }
+    function perspective(out:decimal[],fovyDeg:decimal,aspect:decimal,near:decimal,far:decimal):void {
+        if(fovyDeg<=0 || fovyDeg>=180 || aspect<=0 || near<=0 || far<=near){
+            throw "Invalid perspective";
+        }
+        let half=fovyDeg*3.141592653589793/360.0;
+        let f=Trig.cos(half)/Trig.sin(half);
+        this.identity(out);
+        out[0]=f/aspect;out[5]=f;
+        out[10]=(far+near)/(near-far);
+        out[11]= -1.0;
+        out[14]=2.0*far*near/(near-far);
+        out[15]=0.0;
+    }
+    function translation(out:decimal[],x:decimal,y:decimal,z:decimal):void {
+        this.identity(out);
+        out[12]=x;out[13]=y;out[14]=z;
+    }
+    function rotateY(out:decimal[],deg:int):void {
+        let angle=(deg%360)*3.141592653589793/180.0;
+        let c=Trig.cos(angle);let s=Trig.sin(angle);
+        this.identity(out);
+        out[0]=c;out[2]= -s;out[8]=s;out[10]=c;
+    }
+}
+export {Matrix4}

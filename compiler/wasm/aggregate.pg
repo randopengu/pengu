@@ -1,0 +1,113 @@
+import {W, Bytes} from "./bytes.pg";
+
+component Aggregate {
+    function address(w:W,element:int):void {
+        // Pure worker bodies have no scratch locals. Keep the runtime call there.
+        if(w.c.profile==2){Bytes.val(w,Bytes.width(element));Bytes.sys(w,13);return;}
+        // Inline Arrays.at. Resolve the shared cell on every access so an alias
+        // retained across resize still sees both the new address and new length.
+        let idx=w.local;
+        let ptr=idx+1;
+        Bytes.set(w,idx);
+        Bytes.arg(w,34,ptr);Bytes.val(w,12);w.out.push(72);
+        Bytes.arg(w,4,64);w.out.push(0);w.out.push(11);
+        Bytes.get(w,ptr);Bytes.val(w,12);w.out.push(107);
+        Bytes.transfer(w,1,false,0);Bytes.transfer(w,1,false,0);Bytes.set(w,ptr);
+        // Unsigned i >= length also rejects negative indices. Match Memory.bounds.
+        Bytes.get(w,idx);Bytes.get(w,ptr);Bytes.transfer(w,1,false,0);w.out.push(79);
+        Bytes.arg(w,4,64);Bytes.val(w,1);Bytes.arg(w,36,2);w.out.push(0);w.out.push(11);
+        Bytes.get(w,ptr);Bytes.val(w,4);w.out.push(106);
+        Bytes.get(w,idx);Bytes.val(w,Bytes.width(element));w.out.push(108);w.out.push(106);
+    }
+    function access(w:W,element:int,store:bool):void {
+        let tmp=Bytes.temp(w,element);
+        if(store){Bytes.set(w,tmp);}
+        this.address(w,element);
+        if(store){Bytes.get(w,tmp);}
+        Bytes.transfer(w,element,store,0);
+    }
+    function literal(w:W,ty:int,n:int,record:bool):void {
+        let width=Bytes.width(ty-1000);
+        if(record){Bytes.val(w,n*8);Bytes.sys(w,8);}
+        else{Bytes.val(w,n);Bytes.val(w,width);Bytes.sys(w,10);}
+        Bytes.set(w,w.local);
+        let i=n;
+        while(i>0){
+            i=i-1;
+            let kind=ty-1000;
+            let offset=4+i*width;
+            if(record){kind=w.c.shapes[ty-100].fields[i].ty;offset=i*8;}
+            let tmp=Bytes.temp(w,kind);
+            Bytes.set(w,tmp);
+            Bytes.get(w,w.local);
+            Bytes.get(w,tmp);
+            Bytes.transfer(w,kind,true,offset);
+        }
+        Bytes.get(w,w.local);
+    }
+    function resize(w:W,ty:int,fresh:bool):void {
+        let width=Bytes.width(ty);
+        let ptr=w.local;
+        let old=ptr+1;
+        let n=ptr+2;
+        Bytes.set(w,n);
+        if(fresh){
+            Bytes.val(w,0);Bytes.set(w,old);
+            Bytes.get(w,n);Bytes.val(w,width);Bytes.sys(w,10);
+        }else{
+            Bytes.arg(w,34,ptr);Bytes.sys(w,12);Bytes.set(w,old);
+            Bytes.get(w,ptr);Bytes.get(w,n);Bytes.val(w,width);Bytes.sys(w,14);
+        }
+        Bytes.set(w,ptr);
+        Bytes.get(w,n);Bytes.get(w,old);w.out.push(74);
+        Bytes.arg(w,4,64);
+        Bytes.get(w,ptr);Bytes.val(w,4);w.out.push(106);
+        Bytes.get(w,old);Bytes.val(w,width);w.out.push(108);w.out.push(106);
+        Bytes.arg(w,34,ptr+6);
+        Bytes.get(w,Bytes.temp(w,ty));
+        Bytes.transfer(w,ty,true,0);
+        Bytes.get(w,ptr+6);
+        Bytes.get(w,n);Bytes.get(w,old);w.out.push(107);
+        Bytes.val(w,width);w.out.push(108);
+        Bytes.val(w,width);Bytes.sys(w,19);
+        w.out.push(11);
+        if(fresh){Bytes.get(w,ptr);}
+    }
+    function array(w:W,ty:int,op:int):void {
+        let element=ty-1000;
+        if(op==6){Bytes.val(w,Bytes.width(element));Bytes.sys(w,38);return;}
+        let store=op!=2 && op!=4;
+        let tmp=Bytes.temp(w,element);
+        if(store){Bytes.set(w,tmp);}
+        if(op==0 || op==5){this.resize(w,element,op==0);return;}
+        Bytes.val(w,Bytes.width(element));
+        Bytes.sys(w,this.arrayMethod(op));
+        if(store){Bytes.get(w,tmp);}
+        Bytes.transfer(w,element,store,0);
+    }
+    function arrayMethod(op:int):int {
+        if(op==1){return 16;}
+        if(op==2){return 18;}
+        if(op==3){return 15;}
+        return 17;
+    }
+    function readForUpdate(w:W,ty:int,field:int):void {
+        let address=w.local+1;
+        let index=w.local+2;
+        if(field<0){Bytes.set(w,index);}
+        Bytes.arg(w,34,address);
+        if(field<0){
+            Bytes.get(w,index);
+            Bytes.get(w,address);Bytes.get(w,index);
+            this.access(w,ty-1000,false);
+        }else{
+            Bytes.get(w,address);
+            this.field(w,ty,field,false);
+        }
+    }
+    function field(w:W,id:int,index:int,store:bool):void {
+        let kind=w.c.shapes[id-100].fields[index].ty;
+        Bytes.transfer(w,kind,store,index*8);
+    }
+}
+export {Aggregate}

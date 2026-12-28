@@ -1,0 +1,15 @@
+import {Diff} from "packages/diff";
+
+component DiffExample {
+    function patch():string {
+        return Diff.unified("first\nsecond\nthird","first\nxyz\nthird\n","a","b");
+    }
+    function main():int {
+        let before="first\nsecond\nthird";
+        let out=Diff.apply(before,this.patch());
+        if(out!="first\nxyz\nthird\n"){return 1;}
+        if(Diff.revert(out,this.patch())!=before){return 2;}
+        return 42;
+    }
+}
+export {DiffExample}

@@ -1,0 +1,62 @@
+import {TestRunner,Assert} from "packages/test";
+import {Fs,Process,Result,System,JsonData} from "packages/node";
+
+component PortableTests {
+    function cli(folder:string,args:string[]):Result {
+        let argv=[System.sdk()+"/tools/portable.mjs"].concat(args);
+        return Process.at(Process.node(),argv,folder);
+    }
+    function run(dir:string):void {
+        let result=this.cli(dir,["run","main.pg"]);
+        Assert.equal(result.status,0,result.stderr);
+        Assert.equal(result.stdout.trim(),"42");
+    }
+    function reject(dir:string,why:string):void {
+        let result=this.cli(dir,["run","main.pg"]);
+        Assert.notEqual(result.status,0);
+        Assert.includes(result.stderr,why);
+    }
+    function app(request:string):string {
+        return "import {A} from \""+request+"\";\r\ncomponent Main { function main():int{return A.value();} }\nexport {Main}";
+    }
+    function graph(dir:string):void {
+        Fs.mkdir(dir+"/src",false);
+        Fs.write(dir+"/main.pg",this.app("./src/a.pg"));
+        Fs.write(dir+"/src/a.pg",this.app("../main.pg"));
+        this.reject(dir,"Cyclic import main.pg");
+        Fs.write(dir+"/src/a.pg",this.app("../../outside.pg"));
+        this.reject(dir,"Import outside project");
+        Fs.write(dir+"/src/a.pg",this.app("./missing.pg"));
+        this.reject(dir,"Missing module src/missing.pg");
+        Fs.write(dir+"/src/a.pg","\r\ncomponent A { function value():int{return $bad;} } export {A}");
+        this.reject(dir,"src/a.pg:2:");
+        this.reject(dir,"PGB168 expression required");
+        Fs.write(dir+"/src/a.pg","component A {function value():int{return 42;}}\r\nexport {A}");
+        this.run(dir);
+        let path=dir+"/main.pg";let original=Fs.hash(path);
+        let blocked=this.cli(dir,["wasm","main.pg","./main.pg"]);
+        Assert.notEqual(blocked.status,0);Assert.equal(Fs.hash(path),original);
+    }
+    function project(dir:string):void {
+        let script="import {Build} from \"packages/build\"; import {Process} from \"packages/node\"; "+
+            "component BuildApp {function main():void {Build.task(\"step.pg\",Process.args());}}";
+        Fs.write(dir+"/build.pg",script);
+        let step="import {IO,Process} from \"packages/node\"; component Step {function main():void {IO.print(Process.args().join(\"|\"));}}";
+        Fs.write(dir+"/step.pg",step);
+        let result=this.cli(dir,["make","a b","*.pg","$HOME"]);
+        Assert.equal(result.status,0,result.stderr);
+        Assert.equal(result.stdout.trim(),"a b|*.pg|$HOME");
+    }
+    function main():void {
+        let dir=Fs.temp("")+"/Example project";Fs.mkdir(dir,false);
+        let suite=TestRunner.suite("Portable CLI");
+        TestRunner.test(suite,"in-memory import graph",()=>{this.graph(dir);});
+        TestRunner.test(suite,"external build with literal argv",()=>{this.project(dir);});
+        TestRunner.test(suite,"wide JSON IDs stay distinct",()=>{
+            Assert.isFalse(JsonData.equal("[9007199254740992]","[9007199254740993]"));
+            Assert.isTrue(JsonData.has("{\"rows\":[{\"ok\":false}]}","rows.0.ok"));
+        });
+        TestRunner.finish(suite);
+    }
+}
+export {PortableTests}

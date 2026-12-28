@@ -1,0 +1,36 @@
+// Q10 direction vectors. A turn is 4096 units. Angles wrap in both directions.
+component Fixed {
+    function sine(t:int):int {
+        let n=t&4095;
+        let sign=1;
+        if(n>=2048){n=n-2048;sign= -1;}
+        let v=n*(2048-n)/16;
+        return sign*(v*16384/(1310720-4*v));
+    }
+    function cosine(t:int):int {return this.sine(t+1024);}
+    function min(a:int,b:int):int {return a<b?a:b;}
+    function max(a:int,b:int):int {return a>b?a:b;}
+    function abs(n:int):int {return n<0?-n:n;}
+    function clamp(n:int,a:int,b:int):int {return this.max(a,this.min(b,n));}
+    // Four integer Newton steps for distances and aiming.
+    // Keep x*x + y*y + z*z within the positive signed 32-bit range.
+    function length(x:int,y:int,z:int):int {
+        let square=x*x+y*y+z*z;
+        if(square==0){return 0;}
+        let n=this.abs(x)+this.abs(y)+this.abs(z);
+        for(let i=0;i<4;i=i+1){n=(n+square/n)/2;}
+        return n;
+    }
+    function divisor(x:int,y:int,z:int):int {return this.max(1,this.length(x,y,z));}
+    function near(x:int,y:int,z:int,r:int):bool {return x*x+y*y+z*z<=r*r;}
+    function heading(x:int,z:int):int {
+        let ax=this.abs(x);
+        let az=this.abs(z);
+        if(ax+az==0){return 0;}
+        let t=ax<az?ax*512/az:1024-az*512/ax;
+        if(z<0){t=2048-t;}
+        if(x<0){t=4096-t;}
+        return t&4095;
+    }
+}
+export {Fixed}

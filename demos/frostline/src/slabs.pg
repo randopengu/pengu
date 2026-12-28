@@ -1,0 +1,19 @@
+import layout "./frame.pgl";
+
+component Slabs {
+    function add(game:Frame,a:int,b:int,c:int,d:int,e:int,f:int,m:int):void {
+        let i:int=game.solids.index(game.solidEnd);
+        game.solids[i].minX=a; game.solids[i].minY=b; game.solids[i].minZ=c;
+        game.solids[i].maxX=d; game.solids[i].maxY=e; game.solids[i].maxZ=f;
+        game.solids[i].material=m;
+        game.solidEnd=game.solids.offset(i+1);
+    }
+    function lift(game:Frame,offset:int,height:int):int {
+        let i:int=game.solids.index(offset);
+        let h:int=height+8;
+        game.solids[i].minY=h;
+        game.solids[i].maxY=475+h;
+        return h;
+    }
+}
+export {Slabs}

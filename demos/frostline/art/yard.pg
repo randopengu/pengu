@@ -1,0 +1,141 @@
+import {Vec,v} from "packages/p3d/math/vector3.pg";
+import {Geometry} from "packages/p3d/build/mesh.pg";
+import {Geo} from "packages/p3d/build/geo.pg";
+import {Forms} from "packages/p3d/build/forms.pg";
+import {Materials} from "./material.pg";
+
+component Yard {
+    function railing(x:int,z:int,t:int):void {
+        let mat=Materials.table();
+        let hList1:int[]=[405,454];
+        for(let k1=0;k1<hList1.length;k1=k1+1){
+            let h=hList1[k1];
+            Forms.beam(v(x,h,z),v(x,h,t),6,8,mat.BRASS,2);
+        }
+        for(let u=z;u<t+1;u=u+180){
+            Geo.rect(v(x,395,u),v(12,118,14),mat.GUN,70);
+            Geo.rect(v(x,440,u),v(14,13,16),mat.PAINT,45);
+        }
+    }
+    function tunnel(z:int,t:int,w:int,h:int,pitch:int):void {
+        let mat=Materials.table();
+        for(let f=z;f<t;f=f+pitch){
+            for(let side= -1;side<=1;side=side+2){
+                let x=w*side;
+                Geo.rect(v(x,h/2.0,f),v(43,h,54),mat.GUN,119,102);
+                Geo.rect(v(x,h*0.45,f),v(44,111,57),mat.PAINT,149);
+                Geo.rect(v(x,h*0.21,f),v(48,22,56),mat.ICE);
+                Forms.beam(v(x,h-165,f),v(x-side*146,h,f),35,48,mat.GUN,7);
+                Forms.tube(v(x-side*73,h-105,f-20),v(x-side*73,h-105,f+pitch),17,mat.COPPER,9);
+            }
+            Geo.rect(v(0,h-15,f),v(w*2,39,50),mat.GUN,151);
+            Geo.rect(v(0,h-44,f),v(307,25,38),mat.DARK,118);
+            Geo.rect(v(0,h-58,f),v(286,8,22),mat.LAMP);
+            Geometry.light(v(0,h-96,f),v(1.25,1.21,1.08),658);
+        }
+        let xList1:int[]=[-w,w];
+        for(let k1=0;k1<xList1.length;k1=k1+1){
+            let x=xList1[k1];
+            let h1List2:int[]=[40,76];
+            for(let k2=0;k2<h1List2.length;k2=k2+1){
+                let h1=h1List2[k2];
+                Forms.tube(v(x,h1,z),v(x,h1,t),16,mat.DARK,8);
+            }
+            let yList3:int[]=[116,375];
+            let mList3:int[]=[mat.ICE,mat.TRIM];
+            for(let k3=0;k3<yList3.length;k3=k3+1){
+                let y=yList3[k3];
+                let m=mList3[k3];
+                Geo.rect(v(x,y,(z+t)/2.0),v(15,9,t-z),m,103);
+            }
+            Geometry.light(v(x*0.72,138,(z+t)/2.0),v(0.02,0.66,1),587);
+        }
+    }
+    function floor():void {
+        let mat=Materials.table();
+        let xList1:int[]=[-258,258];
+        for(let k1=0;k1<xList1.length;k1=k1+1){
+            let x=xList1[k1];
+            for(let z=-1820;z<3440;z=z+120){
+                if(460<z && z<978){
+                    continue;
+                }
+                let m=z<0 || z>1890?mat.BRASS:mat.WHITE;
+                Geo.rect(v(x,0.8,z),v(9,1,110),m,120);
+            }
+            let zList2:int[]=[-775,1810,3090];
+            for(let k2=0;k2<zList2.length;k2=k2+1){
+                let z=zList2[k2];
+                Geo.rect(v(x*1.8,1,z),v(255,2,25),mat.STRIPE,78);
+            }
+        }
+        let xList3:int[]=[-930,930];
+        for(let k3=0;k3<xList3.length;k3=k3+1){
+            let x=xList3[k3];
+            Geo.rect(v(x,1,410),v(65,2,2590),mat.GRATE,122);
+            for(let i=0;i<14;i=i+1){
+                let z=-730+i*183;
+                Geo.rect(v(x,2.6,z),v(11,2,109),mat.ICE);
+            }
+        }
+        this.markings();
+    }
+    function markings():void {
+        let mat=Materials.table();
+        let zList4:int[]=[-680,-310,1207,1910,2250,2750,3440];
+        for(let k4=0;k4<zList4.length;k4=k4+1){
+            let z=zList4[k4];
+            Geo.plane(v(-43,1.6,z+42),v(86,0,0),v(0,0,-84),mat.MARK,v(0,1,0),200,0,true);
+        }
+        for(let sign= -1;sign<=1;sign=sign+2){
+            let dzList5:int[]=[0,74,148];
+            for(let k5=0;k5<dzList5.length;k5=k5+1){
+                let dz=dzList5[k5];
+                let x=sign*(680+dz);
+                for(let k= -1;k<=1;k=k+2){
+                    Forms.beam(v(x,2,-627+k*46),v(x+sign*43,2,-627),17,2,mat.BRASS);
+                }
+            }
+            for(let u=0;u<6;u=u+1){
+                let x=sign*(327+156*u);
+                Geo.rect(v(x,1,3286),v(87,2,13),mat.PAINT,66);
+            }
+        }
+        let xList6:int[]=[-1370,1370,0];
+        let zList6:int[]=[1135,1240,10190];
+        for(let k6=0;k6<xList6.length;k6=k6+1){
+            let x=xList6[k6];
+            let z=zList6[k6];
+            let h=x!=0?337:813;
+            Geo.rect(v(x,h,z),v(218,4,218),mat.DARK);
+            for(let a= -1;a<=1;a=a+2){
+                Geo.rect(v(x+a*99,h+4,z),v(5,5,199),mat.LIME);
+                Geo.rect(v(x,h+4,z+a*99),v(199,5,5),mat.LIME);
+            }
+        }
+    }
+    function services():void {
+        let mat=Materials.table();
+        for(let s= -1;s<=1;s=s+2){
+            let hList1:int[]=[941,1032];
+            for(let k1=0;k1<hList1.length;k1=k1+1){
+                let h=hList1[k1];
+                let zList2:int[]=[141,1220];
+                for(let k2=0;k2<zList2.length;k2=k2+1){
+                    let z=zList2[k2];
+                    Forms.cord(v(s*1700,h,z-372),v(s*185,1300-h%3*31,725),245,4,mat.DARK);
+                }
+            }
+            for(let k=0;k<3;k=k+1){
+                let z=3838+447*k;
+                Forms.tube(v(s*1425,572,z),v(s*1425,1470,z),54,mat.COPPER,12,179);
+                let yList3:int[]=[588,850,1100,1420];
+                for(let k3=0;k3<yList3.length;k3=k3+1){
+                    let y=yList3[k3];
+                    Forms.tube(v(s*1425,y-8,z),v(s*1425,y+8,z),62,mat.DARK,12);
+                }
+            }
+        }
+    }
+}
+export {Yard}

@@ -1,0 +1,31 @@
+import {Service,Json,Path,Fs} from "packages/node";
+
+// Browser fixtures live on a private loopback port for the lifetime of a test.
+// File requests are looked up by exact URL in this table, never joined to disk.
+component Fixture {
+    function mime(name:string):string {
+        let extensions=[".html",".css",".js",".mjs",".wasm",".svg",".png",".jpg",".mp4",".vtt",".json"];
+        let types=["text/html; charset=utf-8","text/css","text/javascript","text/javascript","application/wasm",
+                   "image/svg+xml","image/png","image/jpeg","video/mp4","text/vtt","application/json"];
+        for(i in 0..extensions.length){if(name.endsWith(extensions[i])){return types[i];}}
+        return "application/octet-stream";
+    }
+    function collect(routes:int,prefix:string,folder:string):void {
+        for(name of Fs.list(folder)){
+            let file=folder+"/"+name;
+            if(Fs.isLink(file) || name.startsWith(".")){continue;}
+            let path=prefix+name;
+            if(Fs.directory(file)){this.collect(routes,path+"/",file);}
+            else if(Fs.file(file)){
+                let item=Json.list([Path.absolute(file),this.mime(name)]);
+                Json.put(routes,path,item);
+                if(name=="index.html"){Json.put(routes,prefix,item);}
+            }
+        }
+    }
+    function serve(id:int,dir:string):string {
+        let routes=Json.object();this.collect(routes,"/",dir);
+        return Json.text(Service.call(id,"serve",routes));
+    }
+}
+export {Fixture}

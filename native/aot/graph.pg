@@ -1,0 +1,105 @@
+import {SourceBudget} from "../../compiler/limits.pg";
+import {Problems} from "../../compiler/diagnostics.pg";
+import {Compiler} from "./main.pg";
+import {Arena} from "../sys/memory.pg";
+import {IO} from "../sys/io.pg";
+import {Utf} from "../sys/utf8.pg";
+
+struct Bundle {
+    allow:string,modules:string[],active:bool[],source:int[],ends:int[],paths:int[][],links:int[][]
+}
+component BundleAPI {
+    function initial(allow:string):Bundle {
+        let g:Bundle={allow:allow,modules:[],active:[],source:[],ends:[],paths:[],links:[]};
+        return g;
+    }
+    function inside(allow:string,name:string):bool {
+        return StringUtils.startsWith(name,"native/") || StringUtils.startsWith(name,"compiler/") ||
+            (allow!="" && StringUtils.startsWith(name,allow)) ||
+            StringUtils.startsWith(name,"platform/wasm/") ||
+            StringUtils.startsWith(name,"platform/media/");
+    }
+    function path(parts:string[],item:string):void {
+        if(item=="."){return;}
+        if(item==".."){
+            if(parts.length==0){throw "Import outside project";}
+            parts.pop();return;
+        }
+        if(item==""){throw "Empty module path component";}
+        parts.push(item);
+    }
+    function resolve(allow:string,parent:string,request:string):string {
+        let parts:string[]=[];
+        if(parent!=""){
+            if(!StringUtils.startsWith(request,"./") && !StringUtils.startsWith(request,"../")){
+                throw "Expected a relative system import, got "+request;
+            }
+            parts=StringUtils.split(parent,"/");parts.pop();
+        }
+        for(item of StringUtils.split(request,"/")){this.path(parts,item);}
+        let name=StringUtils.join(parts,"/");
+        if(!this.inside(allow,name) || !StringUtils.endsWith(name,".pg")){throw "Invalid system module "+name;}
+        return name;
+    }
+    function units(s:string):int[] {
+        let a=arrayFill(s.length,0);
+        for(i in 0..s.length){a[i]=s[i];}
+        return a;
+    }
+    function read(path:string):int[] {
+        let b=IO.load(path,1048576);
+        if(b.n>1048576){throw "System module too large "+path;}
+        let src=Utf.decode(b.data,b.n);
+        let normalized=StringUtils.replaceAll(StringUtils.replaceAll(src,"\r\n","\n"),"\r","\n");
+        return this.units(normalized+"\n");
+    }
+    function find(g:Bundle,name:string):int {
+        for(i in 0..g.modules.length){
+            if(g.modules[i]==name){
+                if(g.active[i]){throw "Cyclic import "+name;}
+                return i;
+            }
+        }
+        return -1;
+    }
+    function register(g:Bundle,name:string,data:int[]):int {
+        let id=g.modules.length;
+        // Trusted system modules can exceed the guest source budget. Keep
+        // token identifiers below the compiler's synthetic symbol range.
+        if(id>=1024 || data.length+g.source.length>SourceBudget.units(true)){throw "System module budget exceeded";}
+        g.modules.push(name);g.active.push(true);g.paths.push(this.units(name));g.links.push([]);
+        for(ch of data){g.source.push(ch);}
+        g.ends.push(g.source.length);
+        return id;
+    }
+    function visit(g:Bundle,name:string,depth:int):int {
+        let known=this.find(g,name);
+        if(known>=0){return known;}
+        if(depth>=64){throw "Import depth limit";}
+        let data=this.read(name);
+        let id=this.register(g,name,data);
+        let requests=Compiler.listPaths(data);
+        if(requests.length>0 && requests[0]== -1){
+            throw Problems.format(requests,[name],data,[data.length],true);
+        }
+        let i=0;
+        while(i<requests.length){
+            let n=requests[i++];
+            let target=StringUtils.fromUnits(requests.slice(i,i+n));i+=n;
+            let child=this.visit(g,this.resolve(g.allow,name,target),depth+1);
+            g.links[id].push(child);
+        }
+        g.active[id]=false;
+        return id;
+    }
+    function compile(entry:string,allow:string):int[] {
+        let g=this.initial(allow);
+        let root=this.resolve(allow,"",entry);
+        if(allow!="" && !StringUtils.startsWith(root,allow)){throw "Entry outside selected host";}
+        this.visit(g,root,0);
+        let code=Compiler.compile(g.source,g.ends,g.paths,g.links);
+        if(code[0]== -1){throw Problems.format(code,g.modules,g.source,g.ends,true);}
+        return code;
+    }
+}
+export {BundleAPI}

@@ -1,0 +1,18 @@
+import {ClockExample} from "./clock.pg";
+import {TomlExample} from "./toml.pg";
+import {RegexExample} from "./regex.pg";
+import {McpServer} from "packages/mcp";
+
+component SharedExample {
+    function main():int {
+        if(ClockExample.main()!=42){return 1;}
+        if(TomlExample.main()!=42){return 2;}
+        if(RegexExample.main()!=42){return 3;}
+        let mcp=McpServer("test","1");
+        let ping="{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"ping\"}";
+        let response=mcp.process(ping,(name,args)=>"");
+        if(!response.includes("\"result\":{}")){return 4;}
+        return 42;
+    }
+}
+export {SharedExample}

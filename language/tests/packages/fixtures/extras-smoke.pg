@@ -1,0 +1,30 @@
+// Smoke: new minimal packages (datetime, json, crypto, net, fs) compile together.
+import { Clock } from '../../../packages/datetime/clock.pg';
+import { JsonMinimal } from '../../../packages/json/minimal.pg';
+import { HashFingerprint } from '../../../packages/crypto/hash.pg';
+import { NetHttp } from '../../../packages/net/http-utils.pg';
+import { Path } from '../../../packages/fs/path.pg';
+
+component ExtrasSmoke {
+    function main(): void {
+        const clock: Clock = Clock();
+        const t = clock.nowMillis();
+
+        const json: JsonMinimal = JsonMinimal();
+        const enc = json.encodeInt(7);
+        const arr = json.encodeIntArray2(1, 2);
+        const parsed: int = json.parseIntFragment(enc);
+
+        const hash: HashFingerprint = HashFingerprint();
+        const h: int = hash.fnv1a32("ab");
+
+        const net: NetHttp = NetHttp();
+        const url: string = net.joinPath("https://ex", "/api");
+        const q: string = net.buildQueryPair("a", "b c");
+
+        const path: Path = Path();
+        const base: string = path.basename("/x/y.txt");
+
+        log(String(t + parsed + h + base.length + url.length + q.length + arr.length));
+    }
+}

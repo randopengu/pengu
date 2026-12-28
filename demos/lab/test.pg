@@ -1,0 +1,68 @@
+import {LabBuild} from "./build.pg";
+import {System,IO,Json,Fs,Path} from "packages/node";
+import {Browser} from "packages/test/browser.pg";
+import {Assert} from "packages/test";
+import {Wasm} from "packages/test/wasm.pg";
+
+component LabChecks {
+    function answer(id:int,value:string):void {
+        Browser.wait(id,"#state:text-is('Complete')");
+        Assert.equal(Browser.text(id,"#value"),value);
+    }
+    function run(id:int,source:string):void {
+        Browser.fill(id,"#text",source);Browser.click(id,"#run");
+    }
+    function fits(id:int,key:string):void {
+        let width=Json.number(Browser.query(id,"property",[key,"clientWidth"]));
+        let scroll=Json.number(Browser.query(id,"property",[key,"scrollWidth"]));
+        Assert.lessThanOrEqual(scroll,width,key+" fits mobile viewport");
+    }
+    function edit(id:int,dir:string,sample:string):void {
+        Browser.fill(id,"#text",sample.replaceAll("18,","24,"));
+        Assert.isTrue(Json.truth(Browser.query(id,"isDisabled",["#wasm"])));
+        Browser.click(id,"#build");this.answer(id,"48");
+        Assert.includes(Browser.text(id,"#note"),"Byte-for-byte match");
+        Assert.equal(Json.text(Browser.query(id,"textContent",["#hash"])),Fs.hash("bin/pengu-compiler.wasm"));
+        let out=dir+"/download.wasm";
+        Browser.query(id,"download",["#wasm",out]);
+        let module=Wasm.standalone(out);
+        Wasm.expect(module,"Relay_main",[],48);
+        Wasm.close(module);
+    }
+    function drafts(id:int,sample:string):void {
+        let code=sample+"\n// <button>🐧</button> & "+StringUtils.join(arrayFill(32770,"x"),"");
+        Browser.fill(id,"#text",code);
+        Assert.equal(Browser.count(id,"#ink button"),0,"editor escapes program text");
+        Assert.equal(Json.text(Browser.query(id,"textContent",["#ink"])),code+"\n");
+        Browser.click(id,"button:text-is('Rays')");this.answer(id,"42");
+        Browser.click(id,"button:text-is('Score')");this.answer(id,"42");
+        Assert.equal(Json.text(Browser.query(id,"inputValue",["#text"])),code);
+        Browser.click(id,"#reset");this.answer(id,"42");
+        Assert.equal(Json.text(Browser.query(id,"inputValue",["#text"])),sample);
+    }
+    function recover(id:int,sample:string):void {
+        this.run(id,Fs.utf8("tests/programs/names.pg"));this.answer(id,"Welcome, Ada, Kai, Lin!");
+        this.run(id,"component Flag {function main():bool{return [3,4].includes(4);}}");this.answer(id,"true");
+        this.run(id,sample.replaceAll("return total;","return $missing;"));
+        Browser.wait(id,"#state.bad");Assert.includes(Browser.text(id,"#value"),"PGB168 expression required");
+        Assert.includes(Browser.text(id,"#fn"),"main.pg · line");
+        this.run(id,"component Halt {function main():int {while(true){} return 0;}}");
+        Browser.click(id,"button:has-text('Stop')");
+        Assert.includes(Browser.text(id,"#value"),"stopped");
+        Browser.click(id,"#reset");this.answer(id,"42");
+    }
+    function verify(id:int,dir:string):void {
+        let out=dir+"/Pengu Lab.html";
+        LabBuild.create(out);
+        Browser.visit(id,out);this.answer(id,"42");
+        for(name of ["Numbers","Rays","Map","Score"]){
+            Browser.click(id,"button:text-is('"+name+"')");this.answer(id,name=="Map"?"404":"42");
+        }
+        let sample=Json.text(Browser.query(id,"inputValue",["#text"]));
+        this.drafts(id,sample);this.edit(id,dir,sample);this.recover(id,sample);
+        Browser.viewport(id,390,844);
+        this.fits(id,"html");this.fits(id,"#text");
+        IO.print("Offline Lab rebuilt Pengu, exported edited Wasm and recovered from errors and cancellation.");
+    }
+}
+export {LabChecks}

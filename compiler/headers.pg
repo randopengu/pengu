@@ -1,0 +1,133 @@
+import {C, Context, Method, Field, Symbol} from "./context.pg";
+import {Types} from "./types.pg";
+import {Symbols} from "./symbols.pg";
+import {Values} from "./values.pg";
+import {Storage} from "./storage.pg";
+import {Bindings} from "./bindings.pg";
+import {Functions} from "./functions.pg";
+import {Objects} from "./objects.pg";
+import {Lifecycle} from "./lifecycle.pg";
+import {Generics} from "./generics.pg";
+import {Mapping} from "./mapping.pg";
+import {Tasks} from "./tasks.pg";
+import {Dependencies} from "./dependencies.pg";
+component Headers {
+    function record(c:C,id:int):void {
+        let shape=c.shapes[id];
+        Context.need(c,123);
+        while(!Context.eat(c,125)){
+            let name=Context.name(c);
+            let j=0;
+            while(j<shape.fields.length){
+                if(name==shape.fields[j].name){Context.fail(c,141);}
+                j=j+1;
+            }
+            if(j>=64){Context.fail(c,142);}
+            Context.need(c,58);
+            let field:Field={name:name,ty:Types.read(c,false)};
+            shape.fields.push(field);
+            if(Context.peek(c)!=125){Context.need(c,44);}
+        }
+        if(shape.fields.length==0){Context.fail(c,142);}
+    }
+    function method(c:C,owner:int,name:int,hidden:bool,device:int):void {
+        let f=Functions.make(c,owner,name,hidden,device);
+        Generics.begin(c,f);
+        Functions.receive(c,f);
+        Functions.params(c,f);
+        Context.need(c,58);
+        f.res=Types.read(c,true);
+        if(Context.peek(c)==288){Dependencies.read(c,f);}
+        Functions.conditions(c,f);
+        if(f.clause!=0 && device!=0){Context.fail(c,145);}
+        f.start=c.pos;
+        if(name==287){Objects.initialize(c,f);}
+        Generics.finish(c,f);
+        if(device!=0){Bindings.validate(c,f);}
+        else{Symbols.skip(c);}
+    }
+    function special(c:C,owner:int):void {
+        if(Context.eat(c,259)){
+            this.method(c,owner,Context.name(c),false,0);
+            let f=c.methods[c.methods.length-1];
+            if(f.params.length!=(f.receiver==0?0:1) || f.res==3){Context.fail(c,333);}
+            f.flavor=1;
+            return;
+        }
+        if(c.profile!=4){Context.fail(c,330);}
+        Context.need(c,260);
+        let f=Functions.make(c,owner,260,false,0);
+        f.flavor=2;
+        f.start=c.pos;
+        c.methods.push(f);
+        Symbols.skip(c);
+    }
+    function staticBody(c:C,at:int):void {
+        if(c.tok[at]==287){Context.failAt(c,334,c.at[at]);}
+        let i=at;
+        while(i<c.pos){
+            if(c.tok[i]==214){Context.failAt(c,135,c.at[i]);}
+            i=i+1;
+        }
+    }
+    function member(c:C,owner:int):void {
+        if(Context.eat(c,286)){Objects.constructorHeader(c,owner);return;}
+        if(Context.eat(c,288)){Lifecycle.handlers(c,owner);return;}
+        if(Context.eat(c,64)){
+            if(Context.eat(c,294)){Objects.fields(c);}
+            else{Mapping.annotation(c);}
+            return;
+        }
+        let hidden=Context.eat(c,227) || Context.eat(c,297);
+        let old=c.ext.receiver;
+        let isStatic=Context.eat(c,295);
+        if(isStatic){c.ext.receiver=0;}
+        let task=Context.eat(c,291);
+        let device=Bindings.prefix(c);
+        Context.need(c,201);
+        let start=c.pos;
+        this.method(c,owner,Context.name(c),hidden,device);
+        if(isStatic){this.staticBody(c,start);}
+        if(task){Bindings.task(c,device);Tasks.declare(c,c.methods[c.methods.length-1]);}
+        c.ext.receiver=old;
+    }
+    function methods(c:C,owner:int):void {
+        c.ext.workers=0;
+        Context.need(c,123);
+        while(!Context.eat(c,125)){
+            if(Context.peek(c)==240 || Context.peek(c)==203){
+                Storage.members(c,owner);
+                continue;
+            }
+            if(Context.peek(c)==259 || Context.peek(c)==260){this.special(c,owner);continue;}
+            this.member(c,owner);
+        }
+    }
+    function build(c:C):void {
+        let i=0;
+        while(i<c.symbols.length){
+            let record=c.symbols[i];
+            if(record.category==2){
+                c.unit=record.unit;
+                c.pos=record.start;
+                this.record(c,record.target);
+            }
+            i=i+1;
+        }
+        i=0;
+        while(i<c.symbols.length){
+            let s=c.symbols[i];
+            c.unit=s.unit;
+            c.pos=s.start;
+            if(s.category==1){
+                c.ext.receiver=s.target;
+                this.methods(c,s.name);
+                c.ext.receiver=0;
+            }
+            if(s.category==3){this.method(c,0,s.name,false,0);}
+            i=i+1;
+        }
+        Lifecycle.finish(c);
+    }
+}
+export {Headers}

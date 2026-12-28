@@ -1,0 +1,41 @@
+import {Json,MathLib} from "packages/node";
+
+// Try zero, the sign, then halve the distance from the original integer.
+component Numbers {
+    function integer(raw:string):long {
+        let negative=raw[0]==45;
+        let n:long=0;
+        for(i in (negative?1:0)..raw.length){n=n*10-(raw[i]-48);}
+        return negative?n:-n;
+    }
+    function integral(x:long):int[] {
+        let result:int[]=[];
+        if(x==0){return result;}
+        result.push(Json.integer(0));
+        if(x==1 || x== -1){return result;}
+        result.push(Json.integer(x>0?1:-1));
+        let delta=x/2;
+        while(delta!=0){
+            result.push(Json.parse(""+(x-delta)));
+            delta=delta/2;
+        }
+        return result;
+    }
+    function fractional(x:decimal):int[] {
+        let result:int[]=[];
+        if(x==0.0){return result;}
+        result.push(Json.real(0.0));
+        let truncated=MathLib.whole(x);
+        if(truncated!=x){result.push(Json.real(truncated));}
+        if(x>=1.0 || x<= -1.0){result.push(Json.real(x/2.0));}
+        return result;
+    }
+    function smaller(value:int):int[] {
+        let raw=Json.dump(value);
+        if(StringUtils.contains(raw,".") || StringUtils.contains(raw,"e")){
+            return this.fractional(Json.numeric(value));
+        }
+        return this.integral(this.integer(raw));
+    }
+}
+export {Numbers}

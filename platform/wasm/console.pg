@@ -1,0 +1,67 @@
+import {Memory,Pointer,Arena} from "../../native/sys/memory.pg";
+import {Heap} from "../../native/sys/heap.pg";
+import {Parse} from "../../native/sys/parse.pg";
+import {Out} from "../../native/sys/writer.pg";
+import {Engine,Binding} from "./engine.pg";
+import {Linear} from "./memory.pg";
+import {State,Store} from "./store.pg";
+import {GuestText} from "./strings.pg";
+import {Wamr} from "./api.pg";
+
+component Address {host function consoleImport():long;}
+component ConsoleABI {
+    function bind(list:Binding[]):void {
+        let fn=Address.consoleImport();
+        Engine.bind(list,"__console_log","(i)",fn,0);
+        Engine.bind(list,"__console_log_units","(i)",fn,1);
+        Engine.bind(list,"__console_log_i64","(I)",fn,2);
+        Engine.bind(list,"__console_log_int","(i)",fn,3);
+        Engine.bind(list,"__console_log_float","(F)",fn,4);
+        Engine.bind(list,"__console_log_bool","(i)",fn,5);
+        Engine.bind(list,"__pengu_log_setter","(ii)i",fn,6);
+    }
+    function emit(s:Store,text:string):void {
+        let out=Out.make(4194304);Out.raw(out,text);Out.byte(out,10);
+        if(out.n>s.logLeft){throw "native console output budget exceeded";}
+        s.logLeft-=out.n;
+        Out.send(out,s.meta.ui?2:1);
+    }
+    function units(s:Store,ptr:int):string {
+        if(ptr<0 || ptr%4!=0){throw "invalid console pointer";}
+        if(ptr==0){return "";}
+        let n=Memory.get32(Linear.range(s,ptr,4));
+        if(n<0 || n>s.logLeft || n>1048576){throw "native console output budget exceeded";}
+        let src=Linear.range(s,ptr+4,4*n);
+        let codes:int[]=arrayFill(n,0);
+        for(i in 0..n){
+            let u=Memory.get32(src+i*4);
+            if(u<0 || u>65535){throw "invalid console UTF-16 unit";}
+            codes[i]=u;
+        }
+        return StringUtils.fromUnits(codes);
+    }
+    function format(s:Store,op:long,args:long):string {
+        let x=Memory.get32(args);
+        if(op==0){return GuestText.read(s,x);}
+        if(op==1){return this.units(s,x);}
+        if(op==2){return Pointer.getString(Heap.digits(Memory.get64(args)));}
+        if(op==3){return ""+x;}
+        if(op==4){return Parse.display(Pointer.real(Memory.get64(args)));}
+        if(op==5){return Parse.boolText(x!=0);}
+        throw "unknown console operation";
+    }
+}
+component Export {
+    function consoleImport(env:long,args:long):void {
+        let mark=Arena.mark();
+        try{
+            let op=Wamr.wasm_runtime_get_function_attachment(env);
+            // __pengu_log_setter is a diagnostic hook. The guest writes state.
+            if(op==6){Memory.put32(args,0);return;}
+            let s=State.get(env);
+            ConsoleABI.emit(s,ConsoleABI.format(s,op,args));
+        }catch(e){Engine.fail(env,e);}
+        finally{Arena.release(mark);}
+    }
+}
+export {ConsoleABI}

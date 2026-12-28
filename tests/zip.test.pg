@@ -1,0 +1,44 @@
+import {Assert,TestRunner} from "packages/test";
+import {ZipExample} from "./programs/services/zip.pg";
+import {Zip} from "packages/zip";
+import {ZipDirectory} from "packages/zip/reader.pg";
+
+component ZipTests {
+    function main():void {
+        let suite=TestRunner.suite("Zip");
+        TestRunner.test(suite,"example",()=>{Assert.equal(ZipExample.main(),42);});
+        TestRunner.test(suite,"only selected files are decompressed and CRC checked",()=>{
+            let bytes=ZipExample.fixture();
+            let entries=Zip.list(bytes);
+            bytes[entries[0].offset]=99;
+            Assert.equal(Zip.read(bytes,"repeat.txt").length,300);
+            Assert.throws(()=>{Zip.read(bytes,"note.txt");},"CRC");
+            Assert.throws(()=>{Zip.read(bytes,"repeat.txt",299);},"limit");
+            Assert.throws(()=>{Zip.read(bytes,"missing");},"not found");
+            Assert.equal(ZipDirectory.crc32([49,50,51,52,53,54,55,56,57]),-873187034);
+        });
+        TestRunner.test(suite,"paths, encryption, offsets and truncation",()=>{
+            let bytes=ZipExample.fixture();
+            bytes[139]=46;bytes[140]=46;bytes[141]=47;
+            Assert.throws(()=>{Zip.list(bytes);},"unsafe path");
+            let encrypted=ZipExample.fixture();encrypted[101]=1;
+            Assert.throws(()=>{Zip.list(encrypted);},"encrypted");
+            let links=ZipExample.fixture();links[134]=161;
+            Assert.throws(()=>{Zip.list(links);},"special files");
+            let broken=ZipExample.fixture();broken[135]=150;
+            Assert.throws(()=>{Zip.list(broken);},"offset");
+            Assert.throws(()=>{Zip.list(bytes.slice(0,-1));},"central");
+        });
+        TestRunner.test(suite,"streamed entry with a signed data descriptor",()=>{
+            let bytes=ZipExample.fixture();
+            let descriptor=[80,75,7,8].concat(bytes.slice(14,26));
+            for(i in 14..26){bytes[i]=0;}
+            bytes[6]=8;bytes[101]=8;bytes[189]=60;bytes[219]=109;
+            let stream=bytes.slice(0,44).concat(descriptor,bytes.slice(44));
+            Assert.array(Zip.read(stream,"note.txt"),[80,101,110,103,117,10]);
+            stream[48]=0;Assert.throws(()=>{Zip.list(stream);},"CRC");
+        });
+        TestRunner.finish(suite);
+    }
+}
+export {ZipTests}

@@ -1,0 +1,39 @@
+import {IO} from "./io.pg";
+import {Scalar} from "./scalar.pg";
+
+// AION preserves the adjacent pairs and polynomial used on the original CPU.
+// GGUF stores rotary dimensions as two halves of a 64-element section.
+component Rotary {
+    function pair(x:decimal[],i:int,j:int,s:decimal,c:decimal):void {
+        let a=x[i];
+        let b=x[j];
+        x[i]=bridgeF32Sub(bridgeF32Mul(a,c),bridgeF32Mul(b,s));
+        x[j]=bridgeF32Add(bridgeF32Mul(a,s),bridgeF32Mul(b,c));
+    }
+    function poly(t:decimal,a:decimal,b:decimal,c:decimal):decimal {
+        let inner=bridgeF32Sub(1,bridgeF32Div(t,c));
+        let mid=bridgeF32Sub(1,bridgeF32Mul(bridgeF32Div(t,b),inner));
+        return bridgeF32Sub(1,bridgeF32Mul(bridgeF32Div(t,a),mid));
+    }
+    function legacy(x:decimal[],at:int,i:int,pos:int):void {
+        let exponent=bridgeF32Mul(i/32.0,16.11810);
+        let a=bridgeF32Div(pos,Scalar.exp(exponent,true));
+        let turns=IO.integer(bridgeF32Div(a,6.2831853));
+        a=bridgeF32Sub(a,bridgeF32Mul(6.2831853,turns));
+        if(a>bridgeRoundF32(3.1415926)){a=bridgeF32Sub(a,6.2831853);}
+        if(a<bridgeRoundF32(-3.1415926)){a=bridgeF32Add(a,6.2831853);}
+        let t=bridgeF32Mul(a,a);
+        let s=bridgeF32Mul(a,this.poly(t,6,20,42));
+        this.pair(x,at+2*i,at+2*i+1,s,this.poly(t,2,12,30));
+    }
+    function rotate(x:decimal[],at:int,pos:int,legacy:bool):void {
+        for(let i=0;i<32;i=i+1){
+            if(legacy){this.legacy(x,at,i,pos);}
+            else{
+                let a=pos*IO.exp(-16.11809565095832*i/32);
+                this.pair(x,at+i,at+32+i,IO.sin(a),IO.cos(a));
+            }
+        }
+    }
+}
+export {Rotary}

@@ -1,0 +1,19 @@
+// Simple Pengu example
+
+component HelloWorld {
+    state {
+        message: string = "Hello, Pengu!";
+        count: int = 0;
+    }
+    
+    relation greeting(): string {
+        this.message + " Count: " + this.count
+    }
+    
+    render {
+        <div class="hello">
+            <h1>{this.greeting}</h1>
+        </div>
+    }
+}
+

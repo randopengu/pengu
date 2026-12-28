@@ -1,0 +1,97 @@
+import {Cache,Derived} from "./derived.pg";
+import {Plan,Jobs} from "./jobs.pg";
+import {Run,State} from "./state.pg";
+import {OSR,Loops} from "./osr.pg";
+import {VM} from "./execute.pg";
+import {Start} from "./start.pg";
+import {Persistent,Snapshot} from "./persist.pg";
+import {Program} from "../image/model.pg";
+import {Engine,EngineAPI} from "../jit/llvm.pg";
+import {JIT} from "../jit/compile.pg";
+import {IO} from "../sys/io.pg";
+
+struct Counters {
+    compileNs:long,compilations:int,bytes:int,functions:int,vmCalls:int,jitCalls:int,
+    workers:long[],reloads:int,reused:int,invalidated:int
+}
+struct Session {
+    r:Run, cache:Cache, jobs:Plan, committed:Snapshot, scratch:Snapshot, engines:Engine[], loops:Loops,
+    counters:Counters, hits:int[], threshold:int, irLimit:int, startup:string[], tier:string,execNs:long
+}
+component Runtime {
+    function prepare(p:Program,mib:int,threshold:int,osr:int,irLimit:int,service:long,context:long):Session {
+        let c:Counters={compileNs:0,compilations:0,bytes:0,functions:0,vmCalls:0,jitCalls:0,
+            workers:arrayFill(12,0),reloads:0,reused:0,invalidated:0};
+        let r=State.create(p,mib);
+        r.service=service;r.request.context=context;
+        let loops=OSR.create(r,threshold==0?0:osr);
+        let rt:Session={r:r,cache:Derived.create(r),jobs:Jobs.plan(p),committed:Persistent.snapshot(p),scratch:Persistent.snapshot(p),
+            engines:[],loops:loops,counters:c,hits:arrayFill(p.methods.length,0),
+            threshold:threshold,irLimit:irLimit*1048576,startup:[],tier:"vm",execNs:0};
+        for(f of p.methods){rt.engines.push(EngineAPI.empty());}
+        return rt;
+    }
+    function open(p:Program,mib:int,threshold:int,osr:int,irLimit:int,service:long=0,context:long=0):Session {
+        let rt=this.prepare(p,mib,threshold,osr,irLimit,service,context);
+        let r=rt.r;
+        try{
+            Start.load(r,rt.committed);
+            rt.startup=r.logs;
+            Derived.commit(rt.cache);
+            return rt;
+        }catch(e){this.close(rt);throw e;}
+    }
+    function close(rt:Session):void {
+        for(e of rt.engines){EngineAPI.close(e);}
+        OSR.close(rt.loops);
+        Jobs.close(rt.jobs);
+        State.destroy(rt.r);
+    }
+    function begin(rt:Session,fuel:long):void {
+        State.reset(rt.r,fuel);
+        Persistent.restore(rt.r,rt.committed);
+        Derived.begin(rt.cache);
+        rt.loops.entered=false;
+    }
+    function commit(rt:Session):void {
+        if(rt.r.status!=0){throw "cannot commit failed invocation";}
+        Persistent.compact(rt.r,rt.scratch);
+        Derived.commit(rt.cache);
+        let temp=rt.scratch;rt.scratch=rt.committed;rt.committed=temp;
+    }
+    function promote(rt:Session,id:int):void {
+        let e=rt.engines[id];let stats=rt.counters;
+        let start=IO.nanos();
+        JIT.compileInto(e,rt.r.p,id,rt.irLimit,0,rt.r.profile);
+        stats.bytes=e.bytes;
+        stats.compilations++;stats.functions+=e.functions;
+        stats.compileNs+=IO.nanos()-start;
+    }
+    function invoke(rt:Session,id:int):long {
+        rt.hits[id]++;
+        let e=rt.engines[id];let r=rt.r;
+        if(rt.threshold!=0 && rt.hits[id]>=rt.threshold && e.code==0){this.promote(rt,id);}
+        if(rt.jobs.enabled){
+            let before=IO.nanos();let n=rt.counters.workers[6];
+            Jobs.prepare(rt.jobs,r,id,rt.threshold>0,rt.counters.workers);
+            if(rt.counters.workers[6]!=n){rt.counters.compileNs+=IO.nanos()-before;}
+        }
+        let start=IO.nanos();
+        try{return this.run(rt,id,e);}
+        finally{Jobs.finish(r);rt.execNs=IO.nanos()-start;}
+    }
+    function run(rt:Session,id:int,e:Engine):long {
+        let r=rt.r;
+        let value:long=0;
+        if(e.code!=0){
+            rt.counters.jitCalls++;rt.tier="llvm";
+            value=JIT.run(e,r,0);
+        }else{
+            rt.counters.vmCalls++;
+            value=VM.call(r,id,0);
+            rt.tier=rt.loops.entered?"osr":"vm";
+        }
+        return value;
+    }
+}
+export {Counters,Session,Runtime}

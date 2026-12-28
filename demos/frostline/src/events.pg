@@ -1,0 +1,7 @@
+import layout "./frame.pgl";
+component Events {
+    function pressed(game:Frame,b:int,k:int):bool {return (b&k)!=0 && (game.buttons&k)==0;}
+    function sound(game:Frame,bit:int):void {game.sounds=game.sounds|bit;}
+    function note(game:Frame,id:int):void {game.message=id;game.messageTicks=120;}
+}
+export {Events}

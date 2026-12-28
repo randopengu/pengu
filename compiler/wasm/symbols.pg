@@ -1,0 +1,74 @@
+import {C, Context} from "../context.pg";
+import {Chars} from "../chars.pg";
+import {Names} from "../names.pg";
+import {Types} from "../types.pg";
+import {W, Bytes} from "./bytes.pg";
+
+component NamesWasm {
+    function ident(w:W,key:int):void {
+        let c=w.c;
+        if(key<100000){Bytes.ascii(w,c.keys[key-200]);return;}
+        let i=c.at[key-100000];
+        let end=Chars.word(c.src,i,c.src.length);
+        while(i<end){w.out.push(c.src[i]);i=i+1;}
+    }
+    function full(w:W,owner:int,name:int,prefix:string):void {
+        let at=Bytes.begin(w);
+        Bytes.ascii(w,prefix);
+        if(owner>0){this.ident(w,owner);w.out.push(95);}
+        this.ident(w,name);
+        Bytes.close(w,at);
+    }
+    function same(c:C,key:int,s:string):bool {
+        if(key>=1000000){return false;}
+        if(key<100000){return c.keys[key-200]==s;}
+        let p=c.at[key-100000];
+        return Names.matches(c,p,Chars.word(c.src,p,c.src.length)-p,s);
+    }
+    function builtin(w:W,i:int,tags:string[]):void {
+        let f=w.c.methods[i];
+        let j=0;
+        while(j<tags.length){
+            if(this.same(w.c,f.name,tags[j])){
+                w.sys[j]=i;
+                w.builtin[i]=j;
+                return;
+            }
+            j=j+1;
+        }
+        if(f.host!=0){Context.fail(w.c,321);}
+    }
+    function foreign(c:C,i:int):bool {
+        let f=c.methods[i];
+        return f.unit<c.systemUnit && f.host!=0 && f.host!= -3;
+    }
+    function bind(w:W):void {
+        let c=w.c;
+        let tags:string[]=["load","store","copy","pages","grow","base","trap","bounds",
+            "alloc","checked","make","current","size","at","change","insert","append","remove","pop","spread",
+            "concat","equal","different","units","unit","substring","replaceOne","replaceEvery",
+            "parts","glue","intText","longText","empty","prefix","suffix","contains","findText","fromUnits","slice"];
+        let i=0;
+        while(i<c.methods.length){
+            let f=c.methods[i];
+            if(f.unit>=c.systemUnit){this.builtin(w,i,tags);}
+            if(this.foreign(c,i)){
+                w.index[i]=w.imports;
+                w.imports=w.imports+1;
+            }
+            if(Types.visible(c,i)==1){w.visible=w.visible+1;}
+            i=i+1;
+        }
+        let next=w.imports;
+        i=0;
+        while(i<c.methods.length){
+            if(!this.foreign(c,i)){w.index[i]=next;next=next+1;}
+            i=i+1;
+        }
+        w.start=next;
+        w.getters=next+1;
+        w.dispatch=w.getters+c.stateCount;
+        w.wrappers=w.dispatch+c.ext.signatures.length;
+    }
+}
+export {NamesWasm}

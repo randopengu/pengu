@@ -1,0 +1,10 @@
+component Shrink {
+    function unused(n:int):int {return n+100;}
+    function main(data:int[], n:int):int
+        where input:n>0, output:result>=0 {
+        let ignored:int=9;
+        let other:int=ignored+42;
+        if (data.length>0 && n>=7) {return -1;}
+        return 42;
+    }
+}

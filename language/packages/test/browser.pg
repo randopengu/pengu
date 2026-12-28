@@ -1,0 +1,68 @@
+import {System,Service,Json,Path} from "packages/node";
+import {Assert} from "./assert.pg";
+
+component Browser {
+    function executable():string {
+        let path=System.env("CHROME");if(path!=""){return path;}
+        if(System.os()=="darwin"){return "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";}
+        if(System.os()=="win32"){return "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe";}
+        return "/usr/bin/google-chrome";
+    }
+    function start(gpu:bool=false,sandbox:bool=false):int {
+        let id=Service.open(System.sdk()+"/platform/node/browser.mjs");
+        let opts=Json.object();Json.set(opts,"executablePath",this.executable());
+        if(sandbox){Json.put(opts,"chromiumSandbox",Json.flag(true));}
+        if(gpu){
+            let flags=["--enable-unsafe-swiftshader","--use-angle=swiftshader","--disable-dev-shm-usage"];
+            if(System.os()=="darwin"){flags=["--ignore-gpu-blocklist","--enable-gpu","--use-angle=metal"];}
+            Json.put(opts,"args",Json.list(flags));
+        }
+        let version=Json.text(Service.call(id,"launch",opts));
+        if(gpu){System.print("Browser "+version+"\n");}
+        return id;
+    }
+    function page(id:int,width:int=1280,height:int=720,touch:bool=false,offline:bool=false):void {
+        let opts=Json.object();let rect=Json.object();
+        Json.setInt(rect,"width",width);Json.setInt(rect,"height",height);Json.put(opts,"viewport",rect);
+        Json.put(opts,"hasTouch",Json.flag(touch));Json.put(opts,"isMobile",Json.flag(touch));
+        Json.put(opts,"offline",Json.flag(offline));Service.call(id,"page",opts);
+    }
+    function packet(method:string,data:int):int {
+        let args=Json.list([method]);Json.push(args,data);return args;
+    }
+    function runtime(id:int,method:string,data:int):int {
+        return Service.call(id,"runtime",this.packet(method,data),240000);
+    }
+    function query(id:int,method:string,args:string[]):int {return Service.call(id,method,Json.list(args));}
+    function action(id:int,method:string,target:string):void {this.query(id,method,[target]);}
+    function visit(id:int,path:string,hash:string=""):void {this.query(id,"file",[Path.absolute(path),hash]);}
+    function wait(id:int,selector:string):void {this.action(id,"wait",selector);}
+    function click(id:int,selector:string):void {this.action(id,"click",selector);}
+    function fill(id:int,selector:string,value:string):void {this.query(id,"fill",[selector,value]);}
+    function text(id:int,selector:string):string {return Json.text(this.query(id,"innerText",[selector]));}
+    function values(id:int,selector:string):string[] {return Json.strings(this.query(id,"allTextContents",[selector]));}
+    function count(id:int,selector:string):int {return Json.number(this.query(id,"count",[selector]));}
+    function pause(id:int,ms:int):void {Service.call(id,"timeout",Json.words([ms]));}
+    function viewport(id:int,width:int,height:int):void {Service.call(id,"viewport",Json.words([width,height]));}
+    function pointer(id:int,device:string,op:string,x:int,y:int):void {
+        let args=Json.list([op]);Json.push(args,Json.integer(x));Json.push(args,Json.integer(y));
+        Service.call(id,device,args);
+    }
+    // Active contacts are triples of pointer ID, x and y in CSS pixels.
+    function touches(id:int,event:string,points:int[]):void {
+        if(points.length%3!=0){throw "Expected contact ID, x and y";}
+        let data=Json.object();let list=Json.array();
+        for(i in 0..points.length/3){
+            let p=Json.object();Json.setInt(p,"id",points[3*i]);
+            Json.setInt(p,"x",points[3*i+1]);Json.setInt(p,"y",points[3*i+2]);Json.push(list,p);
+        }
+        Json.set(data,"type",event);Json.put(data,"touchPoints",list);Service.call(id,"touch",data);
+    }
+    function clean(id:int,offline:bool=true):void {
+        let failures=Json.strings(Service.call(id,"errors",Json.array()));
+        if(offline){failures=failures.concat(Json.strings(Service.call(id,"requests",Json.array())));}
+        if(failures.length!=0){throw failures.join("\n");}
+    }
+    function close(id:int):void {Service.close(id);}
+}
+export {Browser}

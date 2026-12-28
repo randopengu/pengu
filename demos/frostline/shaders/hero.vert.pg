@@ -1,0 +1,112 @@
+shader vertex Hero {
+input(0) aPosition:vec3;
+input(1) aNormal:vec3;
+input(2) aUV:vec3;
+input(3) aLight:vec3;
+uniform uEye:vec4, uWind:vec4[8];
+uniform uMode:int;
+output vLocal:vec3,vN:vec3,vView:vec3,vUV:vec3,vAux:vec3;
+output vScreen:vec2;
+output vAxis:vec3;
+
+import "packages/p3d/shaders/fiber.pg";
+function orbit(a:f32,p:f32,bank:f32):mat3{
+    let c:f32=cos(a),s:f32=sin(a),r:f32=cos(p),t:f32=sin(p),u:f32=cos(bank),v:f32=sin(bank);
+    return mat3(u,v,0., -v,u,0., 0.,0.,1.)*
+        mat3(1.,0.,0., 0.,r,t, 0.,-t,r)*mat3(c,0.,-s, 0.,1.,0., s,0.,c);
+}
+import "packages/p3d/shaders/flakes.pg";
+function drift(t:f32,root:vec3,model:mat3,focal:f32):void{
+    let id:f32=f32(gpu.vertexId/6);
+    let corner:vec2=p3Corner(gpu.vertexId);
+    let salt:vec3=vec3(p3Random(id+10.),p3Random(id+23.),p3Random(id+3.3));
+    let gust:f32=cos(.73*t)+.6*cos(1.88*t);
+    let world:vec3;
+    let size:vec2;
+    let weight:f32;
+    if(uMode==9){
+        let z:f32= -119.+salt.y*150.;
+        let span:vec2=vec2(151.,80.);
+        let speed:vec2=vec2(-43.-salt.y*17.,-11.-p3Random(id+51.4)*17.);
+        let pos:vec2=salt.xz*span+t*speed+vec2(4.*gust,3.4*sin(id+t*2.6));
+        world=root+vec3(mod(pos+.5*span,span)-.5*span,z);
+        let blur:f32=smoothstep(2.,64.,abs(z));
+        size=vec2(.064+.11*salt.z*salt.z+blur*1.37);
+        size.x+=.16*(1.-blur);
+        weight=(.28+.56*p3Random(id+17.6))*(1.-blur*.81);
+    }else{
+        let cycle:f32=fract(.94*t+salt.z);
+        let at:vec3=vec3(id<39.?6.95:-6.95,-7.84,4.72);
+        world=model*at+root;
+        world+=vec3((salt.x-.5)*1.84-16.*cycle,1.9*(salt.y-.5)+7.3*cycle,1.+6.*cycle);
+        weight=.046*(1.-cycle)*(.54+.46*sin((t-cycle)*2.4));
+        size=vec2(1.04+cycle*5.8,1.07+3.*cycle);
+    }
+    world.xy+=mat2(.943,.334,-.334,.943)*(corner*size);
+    vScreen=corner;vAux=vec3(salt.x,weight,salt.z);
+    gpu.position=vec4(world.x*focal*.5625,world.y*focal,-1.08*world.z-20.,-world.z);
+}
+function blink(time:f32):f32{
+    let phase:f32=min(abs(time-3.13),abs(time-7.21));
+    return 1.-smoothstep(.012,.133,phase);
+}
+function eyelids(pos:vec3,closed:f32):vec3{
+    let q:f32=abs(pos.x);
+    let d:f32=(q-3.3);
+    let zone:f32=smoothstep(.13,.42,pos.z)*(1.-smoothstep(.87,1.26,abs(d)));
+    let seam:f32=-.209+.073*d;
+    let side:f32=smoothstep(-.082,.078,pos.y-seam);
+    let tight:f32=1.-smoothstep(.48,1.04,abs(pos.y-seam));
+    let drop:f32=(.37-.16*d*d)*side;
+    let lift:f32=(.26-.07*d*d)*(1.-side);
+    let amount:f32=closed*zone*tight;
+    pos.y=mix(pos.y,seam+(pos.y-seam)*.14,amount);
+    pos.y+=amount*(lift-drop)*.24;
+    let shell:f32=sqrt(max(0.,1.53-(q-3.214)*(q-3.214)-pos.y*pos.y));
+    pos.z=mix(pos.z,max(pos.z,shell+.019),amount);
+    return pos;
+}
+function main():void{
+    vLocal=aPosition;vN=aNormal;vUV=aUV;vAux=aLight;vAxis=aNormal;
+    vView=vec3(0.,0.,1.);
+    vScreen=vec2(0.);
+    if(uMode==0){
+        vScreen=vec2((gpu.vertexId<<1)&2,gpu.vertexId&2);
+        gpu.position=vec4(vScreen*2.-1.,.99,1.);
+        return;
+    }
+    let t:f32=uEye.x/60.;
+    let move:f32=smoothstep(.05,8.3,t);
+    let along:f32=smoothstep(2.,5.4,t);
+    let yaw:f32=mix(-.58,.235,move)+.025*sin(t*.92)-.098*smoothstep(7.1,8.,t);
+    let pitch:f32=.085-.075*along+.023*cos(t*1.4);
+    let model:mat3=orbit(yaw,pitch,.043-.087*move);
+    let range:f32=62.+45.*smoothstep(1.,10.,t);
+    let pos:vec3=aPosition;
+    if(uMode==1){
+        let closed:f32=blink(t);
+        if(aUV.z<1.5)pos=eyelids(pos,.075+.925*closed);
+        else if(aUV.z<2.5)pos.z-=.19*closed;
+    }
+    let root:vec3=vec3(mix(1.78,-3.14,move),mix(-1.41,-1.12,move)+.09*cos(t*1.72),-range);
+    if(uMode>=9){drift(t,root,model,6.45-.65*move);return;}
+    let axis:vec3=aNormal;
+    if(uMode>=2){
+        let bend:vec4=uWind[int(aLight.y)&7]*.001;
+        let pixel:f32=2.*range/(uEye.z*6.45);
+        pos=p3Fiber(pos,axis,aUV,aLight,bend,transpose(model)*(-root)-pos,
+            f32(uMode-2),t,pixel,vAxis,vAux);
+        axis=vAxis;
+    }
+    let world:vec3=model*pos+root;
+    vView=transpose(model)*(-world);
+    vLocal=pos;
+    if(uMode==1){
+        let sway:vec2=mix(uWind[1].zw,uWind[2].zw,.64)*.001;
+        vAux=vec3(sway,0.);
+    }
+    vN=model*axis;
+    let f:f32=6.45-.65*move;
+    gpu.position=vec4(world.x*f*.5625,world.y*f,-1.08*world.z-20.,-world.z);
+}
+}

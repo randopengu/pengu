@@ -1,0 +1,10 @@
+{
+  "name": "pengu-test-dependencies",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Optional browser and WebAssembly integration tests",
+  "devDependencies": {
+    "binaryen": "124.0.0",
+    "playwright": "1.57.0"
+  }
+}

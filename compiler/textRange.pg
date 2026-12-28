@@ -1,0 +1,97 @@
+import {C} from "./context.pg";
+import {Write} from "./write.pg";
+import {Locals} from "./locals.pg";
+import {Branches} from "./branches.pg";
+
+// Subexpressions are evaluated once, left to right. Intervals use UTF-16
+// offsets, just like indexing. The original substring primitive clamps
+// the lower and upper endpoints and never returns half a surrogate pair.
+component TextRange {
+    function adjust(c:C,source:int,i:int):void {
+        Write.one(c,3,i);Write.one(c,1,0);Write.two(c,15,60,1);
+        let skip=Branches.begin(c,1);
+        Write.one(c,3,source);Write.one(c,11,3);
+        Write.one(c,3,i);Write.two(c,15,43,1);
+        let done=Branches.otherwise(c,skip);
+        Write.one(c,3,i);Branches.close(c,done);
+    }
+    function extract(c:C,source:int,lo:int,hi:int):void {
+        Write.one(c,3,source);Write.one(c,3,lo);Write.one(c,3,hi);
+        Write.one(c,11,5);
+    }
+    function range(c:C,relative:bool):int {
+        let hi=Locals.save(c,1);
+        let lo=Locals.save(c,1);
+        let s=Locals.save(c,4);
+        if(relative){
+            Write.one(c,3,s);
+            this.adjust(c,s,lo);this.adjust(c,s,hi);
+            Write.one(c,11,5);
+        }else{
+            Write.one(c,3,lo);Write.one(c,3,hi);Write.two(c,15,62,1);
+            let skip=Branches.begin(c,4);
+            this.extract(c,s,hi,lo);
+            let end=Branches.otherwise(c,skip);
+            this.extract(c,s,lo,hi);
+            Branches.close(c,end);
+        }
+        return 4;
+    }
+    function charAt(c:C):int {
+        let i=Locals.save(c,1);
+        Write.one(c,3,i);Write.one(c,3,i);Write.one(c,1,1);
+        Write.two(c,15,43,1);Write.one(c,11,5);
+        return 4;
+    }
+    function test(c:C,slot:int,lo:int,hi:int):void {
+        Write.one(c,3,slot);Write.one(c,1,lo);
+        if(lo==hi){Write.two(c,15,15677,1);return;}
+        // Choose between the second comparison and false.
+        Write.two(c,15,15933,1);
+        let skip=Branches.begin(c,2);
+        Write.one(c,3,slot);Write.one(c,1,hi);Write.two(c,15,15421,1);
+        let end=Branches.otherwise(c,skip);
+        Write.one(c,2,0);Branches.close(c,end);
+    }
+    function whitespace(c:C,ch:int):void {
+        let pairs=[32,32,9,13,160,160,5760,5760,8192,8202,8232,8233,8239,8239,
+                   8287,8287,12288,12288,65279,65279];
+        let ends:int[]=[];
+        let i=0;
+        while(i<pairs.length){
+            this.test(c,ch,pairs[i],pairs[i+1]);
+            let skip=Branches.begin(c,2);
+            Write.one(c,2,1);
+            ends.push(Branches.otherwise(c,skip));
+            i=i+2;
+        }
+        Write.one(c,2,0);
+        while(ends.length>0){Branches.close(c,ends.pop());}
+    }
+    function scan(c:C,s:int,lo:int,hi:int,forward:bool):void {
+        let slot=forward?lo:hi;
+        let head=c.pc;
+        Write.loopStart(c);
+        Write.one(c,3,lo);Write.one(c,3,hi);Write.two(c,15,60,1);
+        Write.mark(c,13,1);let empty=Write.branch(c,19);
+        Write.one(c,3,s);Write.one(c,3,slot);
+        if(!forward){Write.one(c,1,1);Write.two(c,15,45,1);}
+        Write.one(c,11,4);
+        this.whitespace(c,Locals.save(c,1));
+        Write.mark(c,13,1);let stop=Write.branch(c,19);
+        Write.one(c,3,slot);Write.one(c,1,1);
+        Write.two(c,15,forward?43:45,1);Write.one(c,4,slot);
+        Write.loopEnd(c);Write.one(c,18,head);
+        Write.patch(c,empty);Write.patch(c,stop);
+    }
+    function trim(c:C):int {
+        let s=Locals.save(c,4);
+        Write.one(c,1,0);let lo=Locals.save(c,1);
+        Write.one(c,3,s);Write.one(c,11,3);let hi=Locals.save(c,1);
+        this.scan(c,s,lo,hi,true);
+        this.scan(c,s,lo,hi,false);
+        this.extract(c,s,lo,hi);
+        return 4;
+    }
+}
+export {TextRange}

@@ -1,0 +1,60 @@
+// Separate entry for the original macOS c-host + *_glue.h format.
+import {IO,Buffer} from "../../../native/sys/io.pg";
+import {Arena} from "../../../native/sys/memory.pg";
+import {Utf} from "../../../native/sys/utf8.pg";
+import {Files} from "../file.pg";
+import {State} from "../store.pg";
+import {Call,Link} from "../call.pg";
+import {Wamr} from "../api.pg";
+import {Engine,Machine} from "../engine.pg";
+import {Binary} from "../binary.pg";
+import {Linear} from "../memory.pg";
+import {Legacy} from "./env.pg";
+import {Glue,Header} from "./glue.pg";
+import {Timers} from "./timers.pg";
+
+component Library {
+    host function wasm_runtime_lookup_memory(inst:long,name:long):long;
+}
+component Export {
+    function lifecycle(m:Machine,glue:Header):void {
+        let name=glue.meta.componentName;
+        Call.lifecycle(m,glue.ctor,true);
+        Call.lifecycle(m,name+"_initState",false);
+        Call.lifecycle(m,name+"_init",false);
+        Call.lifecycle(m,name+"_paint",false);
+        if(glue.entry.length>0){Call.lifecycle(m,glue.entry,false);}
+        if(glue.tests.length>0){Call.lifecycle(m,glue.tests,false);}
+    }
+    function run(m:Machine,glue:Header):void {
+        if(Library.wasm_runtime_lookup_memory(m.instance,Utf.cstr("memory"))==0){throw "missing exported memory";}
+        let s=State.open(m,glue.meta);let timers=Legacy.attach(s);
+        Linear.initialize(s);this.lifecycle(m,glue);
+        IO.out("[pengu-macos-native-host] OK (component "+glue.meta.componentName+")");
+        Timers.pump(m,timers,Timers.duration());
+    }
+    function execute(bytes:Buffer,glue:Header):void {
+        let symbols=Legacy.register();
+        let image=Binary.scan(bytes);
+        let module=Engine.compile(Binary.prepare(image,4,true));
+        try{
+            Link.verify(module,symbols);
+            let m=Engine.open(module,50000000);
+            try{this.run(m,glue);}finally{Engine.close(m);}
+        }finally{Wamr.wasm_runtime_unload(module);}
+    }
+    function main(argc:int,argv:long):int {
+        try{
+            Files.ignoreBrokenPipe();
+            let args=IO.args(argc,argv);
+            if(args.length==0){throw "Expected a WebAssembly file";}
+            let path=args[0];
+            let header=args.length>1?args[1]:Glue.path(path);
+            let glue=Glue.load(header);let bytes=Files.read(path);
+            Engine.begin();
+            try{this.execute(bytes,glue);}finally{Wamr.wasm_runtime_destroy();}
+            return 0;
+        }catch(e){IO.err("Error: "+e);return 1;}
+        finally{Arena.release(0);}
+    }
+}

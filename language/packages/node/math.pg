@@ -1,0 +1,17 @@
+component MathLib {
+    wasm function sin(x:decimal):decimal;
+    wasm function cos(x:decimal):decimal;
+    wasm function exp(x:decimal):decimal;
+    wasm function tanh(x:decimal):decimal;
+    wasm function pow(x:decimal,y:decimal):decimal;
+    wasm function whole(x:decimal):decimal;
+    wasm function intPart(x:decimal):int;
+    wasm function round(x:decimal):int;
+    wasm function ceil(x:decimal):int;
+    wasm function floor(x:decimal):int;
+    function min(a:decimal,b:decimal):decimal {return a<b?a:b;}
+    function max(a:decimal,b:decimal):decimal {return a>b?a:b;}
+    function clamp(n:decimal):decimal {return this.min(1.0,this.max(0.0,n));}
+    function byte(n:decimal):int {return this.intPart(this.min(255.0,this.max(0.0,n)));}
+}
+export {MathLib}

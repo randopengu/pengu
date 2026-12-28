@@ -1,0 +1,195 @@
+import {Fs,IO,Json} from "packages/node";
+import {Check} from "./check.pg";
+
+component Features {
+    function run(dir:string,file:string):void {
+        for(tier of Check.tiers()){
+            Check.equal(Check.run(dir,["run",file,"main",tier]),"42",file+" "+tier);
+        }
+        Check.equal(Check.run(dir,["node",file]),"42",file+" Node");
+    }
+    function bad(dir:string,src:string,why:string):void {
+        let file=dir+"/invalid.pg";
+        Fs.write(file,src);
+        for(target of ["native","node"]){
+            Check.reject(dir,["check",file,"--target",target],why);
+        }
+    }
+    function bindings(dir:string):void {
+        let file=Check.file("tests/features/bindings.pg");
+        this.run(dir,file);
+        let proof=Json.parse(Check.call(dir,["prove",file,"reject"],2).stdout);
+        let failure=Json.item(Json.get(proof,"functions"),0);
+        Check.equal(Json.str(failure,"status"),"REFUTED","nullable early return");
+        for(tier of Check.tiers()){
+            let err=Check.reject(dir,["run",file,"reject",tier,"--failure-site"],"PGR5002");
+            Check.expect(StringUtils.contains(err,"\"condition\":\"output\""),"early exit checks output");
+            let site=Json.get(Json.parse(StringUtils.split(err,"\n")[0]),"site");
+            Check.same(site,Json.get(failure,"site"),"nullable error exit on "+tier);
+        }
+        let head="component F {function get():int|string{return 4;} function main():";
+        this.bad(dir,head+"int{let n:int=try 42; return n;}}","PGB391");
+        this.bad(dir,head+"int|string{let n=try get();return n;}}","PGB392");
+        this.bad(dir,head+"int|string{let n:bool=try get();return 1;}}","PGB393");
+        this.bad(dir,head+"int{let n:int=try get();return n;}}","PGB394");
+        this.bad(dir,head+"bool|null{let n:int=try get();return true;}}","cannot return string");
+        let trio="component F {function get():int|string|null{return 4;}";
+        this.bad(dir,trio+"function main():int|string{let n:int=try get();return n;}}","cannot return null");
+    }
+    function effects(dir:string):void {
+        let root="component X {function main():int effects()";
+        this.bad(dir,root+"{log(42);return 42;}}","PGB397 missing dependency in effects (log)");
+        this.bad(dir,root+"{return hostInvoke(0,0,0,0,0,0);}}","effects (host)");
+        this.bad(dir,root+"{let xs=[1];xs.push(3);return 42;}}","effects (change)");
+        this.bad(dir,root+"{return this.s;}state{s:int=0;}}","effects (state)");
+        this.bad(dir,root+"{return 1;}function f():int effects(X,X){return 1;}}","PGB396");
+        this.bad(dir,"component F {function main():int effects(Typo){return 42;}}","PGB395");
+        let device="component Clock {host(74) function get():int;}";
+        this.bad(dir,device+root+"{return Clock.get();}}","effects (Clock)");
+        let file=dir+"/clock.pg";
+        Fs.write(file,device+"component X {function main():int effects(Clock){return Clock.get();}}");
+        Check.run(dir,["check",file]);
+        Check.run(dir,["check",file,"--target","node"]);
+    }
+    function indirect(dir:string):void {
+        let head="component F {function main():int effects()";
+        let middle="function via(x:int):int {if(x==0){return end();}return via(x-1);}";
+        let end="function end():int effects(F){return 42;}}";
+        this.bad(dir,head+"{return via(2);}"+middle+end,"effects (F)");
+        this.bad(dir,head+"{try{return via(0);}catch{return 0;}}"+middle+end,"effects (F)");
+        let lambda="{let f:()=>int=()=>{log(1);return 42;};return f();}}";
+        this.bad(dir,head+lambda,"effects (log)");
+        let generic="function id<T>(n:T):T effects(F){return n;}}";
+        this.bad(dir,head+"{return id(42);}"+generic,"effects (F)");
+        this.bad(dir,head+" output(this.test()){return 42;} function test():bool{log(1);return true;}}","effects (log)");
+    }
+    function site(dir:string,file:string,name:string,kind:string):void {
+        let report=Json.parse(Check.call(dir,["prove",file,name],2).stdout);
+        let failed=Json.item(Json.get(report,"functions"),0);
+        Check.equal(Json.str(failed,"status"),"REFUTED","solver rejection");
+        let site=Json.get(failed,"site");
+        Check.equal(Json.str(site,"condition"),kind,"condition side");
+        Check.expect(Json.num(site,"number")==2,"second condition");
+        let args=Json.dump(Json.get(Json.get(failed,"counterexample"),"args"));
+        for(tier of Check.tiers()){
+            let cmd=["run",file,name,tier,"--failure-site","--args",args];
+            let err=Check.reject(dir,cmd,"PGR5002");
+            let first=Json.parse(StringUtils.split(err,"\n")[0]);
+            Check.same(site,Json.get(first,"site"),"Z3 and "+tier+" agree");
+        }
+    }
+    function contracts(dir:string):void {
+        let file=Check.file("tests/features/contracts.pg");
+        this.site(dir,file,"add","output");
+        this.site(dir,file,"main","input");
+        Check.reject(dir,["node",file],"unreachable");
+        let head="component F {function main():int ";
+        let body="{return 42;}}";
+        this.bad(dir,head+"input(1)"+body,"PGB398");
+        this.bad(dir,head+"output(result)"+body,"PGB399");
+        this.bad(dir,head+"output(42){throw \"bad\";}}","PGB399");
+        this.bad(dir,head+"output(true) input(true)"+body,"PGB400");
+        this.bad(dir,head+"input()"+body,"PGB145");
+        this.bad(dir,head+"output(true false)"+body,"PGB102");
+        let parent="interface S {function eval(x:int):int input(x>0);}";
+        let child="component Child implements S {function eval(x:int):int input(x>10){return x;}}";
+        this.bad(dir,parent+child,"PGB363");
+        let good=Check.example("functions/main.pg");
+        let report=Check.report(dir,["prove",good]);
+        let functions=Json.get(report,"functions");
+        Check.expect(Json.yes(report,"ok") && Json.count(functions)==3,"all example contracts");
+        Check.expect(Json.num(Json.item(functions,1),"returns")==3,"two error paths and a successful reading");
+        Check.equal(Check.run(dir,["run",good,"main","--prove"]),"42","proof gate");
+    }
+    function variants(dir:string):void {
+        let file=Check.file("tests/features/variants.pg");
+        let out=Json.parse(Check.call(dir,["prove",file],2).stdout);
+        let list=Json.get(out,"functions");
+        let expected=["PROVED","REFUTED","INCONCLUSIVE","INCONCLUSIVE","REFUTED"];
+        Check.expect(Json.count(list)==expected.length,"variant proof count");
+        for(i in 0..expected.length){
+            let fn=Json.item(list,i);
+            Check.equal(Json.str(fn,"status"),expected[i],Json.str(fn,"function"));
+        }
+        let bad=Json.item(list,1);
+        Check.expect(StringUtils.contains(Json.str(bad,"reason"),"invalid union projection"),"unsafe unpack");
+        let args=Json.dump(Json.get(Json.get(bad,"counterexample"),"args"));
+        for(tier of Check.tiers()){
+            Check.reject(dir,["run",file,"unsafe",tier,"--args",args],"union variant mismatch");
+        }
+    }
+    function worker(dir:string):void {
+        let worker="component X {async function task(n:int):int effects(async) input(n>0) output(result<43){return n;}";
+        let entry="async function main():int effects(async){return await this.task(";
+        let file=dir+"/worker.pg";
+        this.bad(dir,worker+StringUtils.replace(entry,"effects(async)","effects()")+"42);}}","effects (async)");
+        Fs.write(file,worker+entry+"42);}}");
+        this.run(dir,file);
+        for(n of [0,43]){
+            Fs.write(file,worker+entry+n+");}}");
+            for(tier of Check.tiers()){
+                Check.reject(dir,["run",file,"main",tier],"PGR5002");
+            }
+            Check.reject(dir,["node",file],"unreachable");
+        }
+    }
+    function cache(dir:string):void {
+        let app=dir+"/app.pg";let lib=dir+"/lib.pg";
+        let src="import {Lib} from \"./lib.pg\"; component App {function main():int effects() {return Lib.via();}}";
+        let base="component Lib {function via():int{return this.read();}function read():int";
+        let tail="} } export {Lib}";
+        Fs.write(app,src);Fs.write(lib,base+"{return 41;"+tail);
+        let args=["run",app,"main","--cache-dir",dir+"/cache"];
+        Check.equal(Check.run(dir,args),"41","cold graph");
+        Check.equal(Check.run(dir,args),"41","warm graph");
+        Fs.write(lib,base+"{return 42;"+tail);
+        let edit=Check.call(dir,args);
+        let info=Json.get(Json.parse(Check.trim(edit.stderr)),"incremental");
+        Check.expect(Json.num(info,"functions_reused")==2,"both callers reused");
+        Check.equal(Check.trim(edit.stdout),"42","valid body edit");
+        Fs.write(lib,base+"{log(1);return 42;"+tail);
+        Check.reject(dir,args,"effects (log)");
+        Fs.write(lib,base+" effects(Lib){return 42;"+tail);
+        Check.reject(dir,args,"effects (Lib)");
+        Fs.write(app,StringUtils.replace(src,"effects()","effects(Lib)"));
+        Check.equal(Check.run(dir,args),"42","declared service");
+    }
+    function frames(dir:string):void {
+        let file=Check.file("tests/features/frames.pg");
+        this.run(dir,file);
+        let image=dir+"/frames.pgi";
+        Check.run(dir,["build",file,"-o",image]);
+        for(tier of Check.tiers()){
+            let deep=["run",image,"sum",tier,"--args","[[1],60]"];
+            Check.equal(Check.run(dir,deep),"1830","recursive frames "+tier);
+            deep[5]="[[1],74]";
+            Check.reject(dir,deep,"call depth exhausted");
+        }
+        let args=["run",image,"accumulate","--args","[[1,2],28]","--stats"];
+        let cold=Check.call(dir,args.concat(["--vm"]));
+        Check.expect(args.length==6,"concat preserves argument list");
+        let hot=Check.call(dir,args.concat(["--threshold","32","--osr-threshold","2"]));
+        Check.equal(Check.trim(hot.stdout),"42","resume into active loop");
+        Check.equal(cold.stdout,hot.stdout,"loop result");
+        let stats=Json.parse(hot.stderr);
+        Check.equal(Json.str(stats,"last_execution_tier"),"osr","active frame transfer");
+        Check.expect(Json.num(stats,"fuel_left")==Json.num(Json.parse(cold.stderr),"fuel_left"),"loop fuel");
+    }
+    function main():void {
+        let dir=Check.temp();
+        this.frames(dir);
+        this.run(dir,Check.file("tests/features/concatenation.pg"));
+        this.bad(dir,"component Bad{function main():int{return [1].concat([\"x\"]).length;}}","PGB132");
+        this.run(dir,Check.example("functions/main.pg"));
+        this.run(dir,Check.file("tests/features/compat.pg"));
+        this.bindings(dir);
+        this.effects(dir);
+        this.indirect(dir);
+        this.contracts(dir);
+        this.variants(dir);
+        this.worker(dir);
+        this.cache(dir);
+        IO.print("Array concatenation, call frames, OSR, signatures, try bindings, effects and proof sites passed.");
+    }
+}
+export {Features}

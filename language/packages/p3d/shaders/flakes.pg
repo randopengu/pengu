@@ -1,0 +1,38 @@
+shader library Flakes {
+// A quad for each particle from gl_VertexID, independent of vertex attributes.
+function p3Random(n:f32):f32{
+    let v:vec3=fract(vec3(n)*vec3(.1031,.1347,.0973));
+    v+=dot(v,v.zxy+31.32);
+    return fract((v.x+v.y)*v.z);
+}
+function p3Corner(vertex:int):vec2{
+    let j:int=vertex%6;
+    return vec2(j==0 || j==3 || j==5?-1.:1.,j==0 || j==1 || j==3?-1.:1.);
+}
+function p3Snow(eye:vec3,t:f32,id:f32,wind:f32,out radius:f32,out opacity:f32):vec3{
+    let seed:vec3=vec3(p3Random(id+1.6),p3Random(id+7.3),p3Random(id+11.2));
+    let span:vec3=vec3(2630.,1590.,2630.);
+    let speed:vec3=vec3(wind*(.42+.61*seed.y),-52.-seed.x*107.,27.-seed.y*55.);
+    let center:vec3=span*seed+speed*t;
+    center.x+=sin(t*1.2+seed.z*80.)*42.;
+    center.z+=sin(t*.82+seed.y*30.)*75.;
+    let p:vec3=eye+mod(center-eye+.5*span,span)-.5*span;
+    let d:f32=length(eye-p);
+    opacity=(.32+.67*seed.z)*smoothstep(31.,144.,d)*(1.-smoothstep(920.,1320.,d));
+    opacity*=1.-smoothstep(615.,790.,abs(p.y-eye.y));
+    radius=.66+seed.z*seed.z*2.24;
+    return p;
+}
+function p3Spark(center:vec3,age:f32,id:f32,energy:f32,out velocity:vec3,out opacity:f32):vec3{
+    let seed:vec3=vec3(p3Random(id+2.9),p3Random(id+77.1),p3Random(id+16.2));
+    let azimuth:f32=6.2831853*seed.x;
+    let angle:f32=seed.y*1.75-.44;
+    velocity=vec3(cos(azimuth)*cos(angle),sin(angle),sin(azimuth)*cos(angle));
+    velocity*=energy*(.19+.58*seed.z);
+    let pos:vec3=center+velocity*age;
+    pos.y-=.5*age*age;
+    velocity.y-=age;
+    opacity=1.-smoothstep(4.+seed.y*5.,12.+seed.y*10.,age);
+    return pos;
+}
+}

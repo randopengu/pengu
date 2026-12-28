@@ -1,0 +1,288 @@
+import { DepotRoutes } from "./depot-routes.pg";
+import { DepotLedger } from "./depot-ledger.pg";
+import { DepotForecast } from "./depot-forecast.pg";
+import { servicePercent } from "./service-math.pg";
+import { NativeMath } from "packages/math/native";
+
+struct Shipment { zone:int, quantity:int, cost:int }
+// PENGU STATION — native logistics simulation, deterministic workload.
+// All domain logic, state, routing, accounting and reporting are Pengu.
+// Compile with pengu-native; execute with the standalone native pengu-wasm host.
+component PenguStation {
+    state {
+        day: int = 0;
+        rng: int = 1;
+        requested: int = 0;
+        supplied: int = 0;
+        delivered: int = 0;
+        remaining: int = 0;
+        pending: int = 0;
+        energy: int = 30;
+        shipments: int = 0;
+        dispatchEvents: int = 0;
+        riskIndex: int = 0;
+        valid: bool = true;
+        scenarioName: string = "Ready";
+        title: string = "";
+    }
+
+    effects {
+        on shipments change => { this.dispatchEvents = this.dispatchEvents + 1; }
+    }
+
+    constructor() { this.title = "PENGU STATION / Native logistics"; }
+
+    relation accounted(): int { this.remaining + this.delivered }
+    relation totalDemand(): int { this.pending + this.delivered }
+
+    // Pure Pengu mapper: square the number of pending orders plus one.
+    function routeRisk(n: int): int { return (n + 1) * (n + 1); }
+
+    function minimum(a: int, b: int): int {
+        if (a < b) { return a; }
+        return b;
+    }
+
+    function sum(values: int[]): int {
+        let result: int = 0;
+        let i = 0;
+        while (i < values.length) {
+            result = result + values[i];
+            i = i + 1;
+        }
+        return result;
+    }
+
+    function nonnegative(values: int[]): bool {
+        for (let i: int = 0; i < values.length; i = i + 1) {
+            if (values[i] < 0) { return false; }
+        }
+        return true;
+    }
+
+    function nextRandom(): int {
+        this.rng = (this.rng * 25173 + 13849) % 65521;
+        return this.rng;
+    }
+
+    function routeCost(distance: int): int {
+        if (distance <= 1) { return 1; }
+        return 2 + this.routeCost(distance - 1);
+    }
+
+    function demandForecast(mode: int): decimal {
+        let factors: decimal[] = [1.75, 1.25];
+        if (mode == 1 || mode == 2) { return factors[mode - 1]; }
+        return 1.0;
+    }
+
+    function reset(seed: int, mode: int): void where output: this.day == 0, this.energy == 30, this.delivered == 0 {
+        this.day = 0;
+        this.rng = seed % 65521;
+        this.requested = 0;
+        this.supplied = 0;
+        this.delivered = 0;
+        this.remaining = 90;
+        this.pending = 0;
+        this.energy = 30;
+        this.shipments = 0;
+        this.dispatchEvents = 0;
+        this.riskIndex = 0;
+        this.valid = true;
+        switch(mode) {
+            case 0: { this.scenarioName = "Normal"; }
+            case 1: { this.scenarioName = "Demand surge"; }
+            case 2: { this.scenarioName = "Supply disruption"; }
+            default: { this.scenarioName = "Energy shortage"; }
+        }
+    }
+
+    function recharge(mode: int): void {
+        let charge: int = 14 + this.nextRandom() % 9;
+        if (mode == 3) { charge = 5 + charge % 4; }
+        this.energy = this.minimum(50, this.energy + charge);
+    }
+
+    function receiveOrders(stock: int[], backlog: int[], mode: int, forecast: decimal): void {
+        for (let zone: int = 0; zone < stock.length; zone = zone + 1) {
+            let arrival = 1 + this.nextRandom() % 6;
+            let demand = 2 + this.nextRandom() % 5;
+            if (forecast > 1.5) { demand = demand + 3; }
+            if (mode == 2 && this.day >= 6 && this.day <= 14) { arrival = 0; }
+            stock[zone] = stock[zone] + arrival;
+            backlog[zone] = backlog[zone] + demand;
+            this.supplied = this.supplied + arrival;
+            this.requested = this.requested + demand;
+        }
+    }
+
+    // Select the highest priority feasible shipment. Keep the original
+    // strictly-greater tie break and iterate zones in their original order.
+    private function selectShipment(stock: int[], backlog: int[], priority: int[], distance: int[], capacity: int): Shipment {
+        let best: int = -1;
+        let bestScore: int = -100000;
+        let bestQuantity: int = 0;
+        let bestCost: int = 0;
+        for (let zone: int = 0; zone < stock.length; zone = zone + 1) {
+            if (stock[zone] <= 0 || backlog[zone] <= 0) { continue; }
+            let quantity = this.minimum(capacity, this.minimum(stock[zone], backlog[zone]));
+            let cost = this.routeCost(distance[zone]) + quantity;
+            if (cost > this.energy) { continue; }
+            let score = backlog[zone] * priority[zone] - distance[zone] * 2 + stock[zone];
+            if (score > bestScore) {
+                best = zone;
+                bestScore = score;
+                bestQuantity = quantity;
+                bestCost = cost;
+            }
+        }
+        return { zone: best, quantity: bestQuantity, cost: bestCost };
+    }
+
+    function dispatchOne(stock: int[], backlog: int[], priority: int[], distance: int[], capacity: int): void {
+        let selected: Shipment = this.selectShipment(stock, backlog, priority, distance, capacity);
+        let best: int = selected.zone;
+        if (best < 0) { return; }
+        let quantity: int = selected.quantity;
+        let cost: int = selected.cost;
+        stock[best] = stock[best] - quantity;
+        backlog[best] = backlog[best] - quantity;
+        this.energy = this.energy - cost;
+        this.delivered = this.delivered + quantity;
+        this.shipments = this.shipments + 1;
+    }
+
+    function dispatchDay(stock: int[], backlog: int[], priority: int[], distance: int[], capacity: int, slots: int): void {
+        for (let slot: int = 0; slot < slots; slot = slot + 1) {
+            this.dispatchOne(stock, backlog, priority, distance, capacity);
+        }
+    }
+
+    function updateConservation(stock: int[], backlog: int[]): void {
+        this.remaining = this.sum(stock);
+        this.pending = this.sum(backlog);
+        this.valid = this.accounted == 90 + this.supplied
+            && this.totalDemand == this.requested
+            && this.nonnegative(stock) && this.nonnegative(backlog)
+            && this.energy >= 0 && this.energy <= 50;
+    }
+
+    function simulateCore(seed: int, days: int, analyzeRisk: bool): int {
+        if (seed < 0 || seed > 1000000 || days < 1 || days > 120) { return -1; }
+        let mode = seed % 4;
+        this.reset(seed, mode);
+        let stock: int[] = [24, 16, 20, 12, 18];
+        let backlog: int[] = [0, 0, 0, 0, 0];
+        let priority: int[] = [4, 2, 5, 3, 1];
+        let distance: int[] = DepotRoutes.distances();
+        const capacity: int = 6;
+        const slots: int = 4;
+        let forecast: decimal = this.demandForecast(mode);
+        while (this.day < days) {
+            this.day = this.day + 1;
+            this.recharge(mode);
+            this.receiveOrders(stock, backlog, mode, forecast);
+            this.dispatchDay(stock, backlog, priority, distance, capacity, slots);
+            this.updateConservation(stock, backlog);
+            if (!this.valid) { return -100 - this.day; }
+        }
+        if (analyzeRisk) { this.riskIndex = parallelMapReduce(routeRisk, backlog, 0, 4); }
+        return this.delivered * 100000 + this.pending * 100 + this.energy;
+    }
+
+    function simulate(seed: int, days: int): int { return this.simulateCore(seed, days, false); }
+
+    function risk(seed: int, days: int): int {
+        if (this.simulateCore(seed, days, true) < 0) { return -1; }
+        return this.riskIndex;
+    }
+
+    function riskScenario(seed: int): int { return this.risk(seed, 24); }
+
+    function scenario(seed: int): int {
+        return this.simulate(seed, 24);
+    }
+
+    function report(seed: int, days: int = 24): void {
+        let checksum = this.simulateCore(seed, days, true);
+        if (checksum < 0) {
+            log("ERROR: scenario rejected or invariant failed: " + checksum);
+            return;
+        }
+        log("Scenario: " + this.scenarioName);
+        log("Seed: " + seed);
+        log("Days: " + this.day);
+        log("Requested: " + this.requested);
+        log("Delivered: " + this.delivered);
+        log("Pending: " + this.pending);
+        log("Supply: " + this.supplied);
+        log("Inventory: " + this.remaining);
+        log("Inventory value: " + DepotLedger.stockValue(this.remaining));
+        log("Energy: " + this.energy);
+        log("Shipments: " + this.shipments);
+        log("Dispatch events: " + this.dispatchEvents);
+        log("Service percent: " + servicePercent(this.delivered, this.requested));
+        log("Pending loads: " + NativeMath.ceilDiv(this.pending, 6));
+        log("Risk index: " + this.riskIndex);
+        log("Dispatch band: " + (this.pending > this.delivered ? 2 : 1));
+        log("Checksum: " + checksum);
+        if (this.valid) { log("Conservation: PASS"); }
+    }
+
+    // Standalone native acceptance probes; no fallback around language defects.
+    function loopControl(): int {
+        let total: int = 0;
+        for (let i: int = 0; i < 8; i = i + 1) {
+            if (i == 2) { continue; }
+            if (i == 5) { break; }
+            total = total + i;
+        }
+        return total;
+    }
+
+    function unicodeLength(): int {
+        let text: string = "Pengu 🐧";
+        return text.length;
+    }
+
+    // Native text and manifest processing — part of the operational report.
+    function manifestReport(): void {
+        let manifest: string = "North|South|East|West|Hub";
+        let zones: string[] = StringUtils.split(manifest, "|");
+        let clean: string = StringUtils.replaceAll(manifest, "|", ", ");
+        clean = StringUtils.replace(clean, "Hub", "Central");
+        let first: string = zones[0];
+        let codes: int = 0;
+        for (let i: int = 0; i < zones.length; i = i + 1) {
+            let label: string = zones[i];
+            codes = codes + label[0];
+        }
+        log("Zones: " + StringUtils.join(zones, " / "));
+        log("Normalized: " + clean);
+        log("First code: " + StringUtils.substring(first, 0, 2));
+        log("Zone count:");
+        log(zones.length);
+        log("Initial checksum:");
+        log(codes);
+        log("Reserve score: " + DepotRoutes.reserveScore());
+        log("Route energy sum: " + DepotRoutes.routeEnergySum());
+        DepotRoutes.reportRoute(0);
+        log("Manifest valid:");
+        log(StringUtils.length(first) == 5 && zones.length == 5);
+    }
+
+    function unicodeIndex(): int {
+        let text: string = "A🐧Z";
+        return text[1] + text[2] + text[3] + text[-1] + text[4];
+    }
+
+    function main(): void {
+        log(this.title);
+        this.manifestReport();
+        this.report(12);
+        this.report(13);
+        this.report(14);
+        this.report(15);
+    }
+}
+

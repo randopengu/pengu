@@ -1,0 +1,131 @@
+document Playground {
+style {
+*{boxSizing:border-box}
+:root{--bg:#0d141a;--panel:#121d26;--line:#283744;--muted:#a0b2c3;--snow:#e9f3fa;
+--ice:#a5f0dc;--ember:#ff9955;--body:clamp(15px,1.13vw,23px);--code:clamp(16px,1.48vw,36px);
+--mono:ui-monospace,"SFMono-Regular",Menlo,Consolas,"Liberation Mono",monospace;colorScheme:dark}
+body{margin:0;background:var(--bg);color:var(--snow);font:var(--body)/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+main{width:min(92%,2180px);margin:auto;padding:clamp(20px,4.8vh,78px) 0 22px}
+header,nav,.row,h1,#choices,footer,.where,button{display:flex;alignItems:center}
+header,nav,.row,footer{justifyContent:space-between}
+h1{margin:0;fontSize:1.46em;letterSpacing:.14em;fontWeight:800}
+h1 svg{marginRight:.34em;color:var(--ember);width:1.55em;height:auto}
+h1 span{fontWeight:450;letterSpacing:-.02em;marginLeft:.44em;color:var(--muted)}
+.where,footer,#fn,#hint,#size,#state,details{color:var(--muted)}
+.where{gap:.65em;fontSize:.92em}
+i{background:var(--ice);borderRadius:100%;height:.48em;width:.48em}
+nav{margin:clamp(22px,4.2vh,68px) auto clamp(14px,2.4vh,44px)}
+button{justifyContent:center;gap:.55em;border:1px solid transparent;background:none;color:var(--muted);font:inherit;cursor:pointer;
+padding:.48em .84em;lineHeight:1.35;borderRadius:.4em;transition:background .15s,color .15s}
+button:focus-visible,summary:focus-visible{outline:2px solid var(--ember);outlineOffset:2px}
+button:disabled{opacity:.55;cursor:default}button:hover:enabled{background:#243847;color:white}
+#choices{gap:.18em}
+[aria-pressed=true]{background:#243341;color:var(--snow)}
+#run{fontWeight:700;background:var(--ember);color:#211910;minWidth:8em}
+#run:hover:enabled{background:#ffb984;color:#1b1109}
+.shortcut{font:400 .85em var(--mono);opacity:.75;marginLeft:.5em}
+article{display:grid;gridTemplateColumns:minmax(0,2.2fr) minmax(300px,1fr);gap:1em;minHeight:64vh}
+section{border:1px solid var(--line);background:var(--panel);borderRadius:.72em;overflow:hidden}
+.work,aside,.out{display:flex;flexDirection:column;minWidth:0}
+.row,#hint,footer{fontSize:.88em}.row{padding:.8em 1.34em;gap:.5em;minHeight:3.5em}
+b{letterSpacing:.04em;fontWeight:600;marginRight:auto}
+.work .row,.out .row{borderBottom:1px solid var(--line)}
+.work .row b{fontFamily:var(--mono);color:var(--ice)}
+.work .row button{padding:.16em .44em}
+#editor{flex:1;display:flex;position:relative;minHeight:max(320px,19.6em);fontSize:var(--code);overflow:hidden}
+.layer{position:relative;flex:1;overflow:hidden}
+pre,textarea{margin:0;whiteSpace:pre;tabSize:4}
+#ln,#ink,#text{font:1em/1.58 var(--mono);fontVariantLigatures:none;padding:1em 1em 1em 0}
+#ln{position:absolute;left:0;top:0;textAlign:right;width:3em;color:#718697;pointerEvents:none;userSelect:none}
+.layer{marginLeft:3.25em}
+#ink,#text{position:absolute;inset:0;border:0;background:none}
+#ink{width:max-content;minWidth:100%;height:max-content;pointerEvents:none}
+#text{margin:0;display:block;minWidth:100%;height:100%;resize:none;color:transparent;caretColor:#fff;overflow:auto;outline:0}
+#text::selection{background:#467aa678}
+.work:focus-within{borderColor:#57758b}
+@media(forced-colors:active){#ink{display:none}#text{color:CanvasText}}
+.k{color:#ffad74}.n{color:#c8b6fa}.t{color:#91ebd4}.c{color:#8da7b9}.s{color:#efcd8b}
+#hint{borderTop:1px solid var(--line);padding:1.09em 1.35em}
+aside{gap:1em}
+.out{flex:1;background:linear-gradient(125deg,#15292d,#111f27);paddingBottom:1.12em}
+#state.ok,#compiler.verified b{color:var(--ice)}
+.readout{padding:1em 1.22em;flex:1;overflowWrap:anywhere}
+#value{font:600 4.15em/1.28 var(--mono);letterSpacing:-.07em;color:var(--ice);marginLeft:-.05em}
+#value.long{fontSize:2.1em}#state.bad,#value.bad{color:#ffaf88}#value.bad{fontSize:1.03em;letterSpacing:0;lineHeight:1.55}
+#log{whiteSpace:pre-wrap;maxHeight:7em;overflow:auto;font:1em/1.4 var(--mono)}
+#fn,#size{font: .9em/1.5 var(--mono)}
+#wasm,#build{borderColor:#405564;alignSelf:flex-start;margin:0 1.28em;fontSize:.91em;color:var(--snow)}
+#compiler{paddingBottom:1.1em}#compiler .row{minHeight:0;paddingBottom:.18em}
+p{fontSize:1em;lineHeight:1.43;margin:.44em 1.18em .58em}
+details{fontSize:.82em;margin:.6em 1.43em 1em}
+summary{cursor:pointer}code{display:block;fontFamily:var(--mono);overflowWrap:anywhere;paddingTop:.7em}
+footer{paddingTop:1.1em;fontFamily:var(--mono);fontSize:.76em}
+@media(max-width:980px){article{gridTemplateColumns:1fr}aside{display:grid;gridTemplateColumns:1fr 1fr}
+#editor{minHeight:20em}.layer{marginLeft:2.8em}.shortcut{display:none}#run{minWidth:5em}}
+@media(max-width:650px){:root{--code:clamp(12px,3.55vw,15px);--body:15px}main{width:94%;paddingTop:18px}
+h1{fontSize:1.1em}.where{fontSize:.8em}aside{display:flex}
+nav{flexDirection:column;gap:.82em}#choices,#run{width:100%}#choices{justifyContent:space-between}
+#choices button{padding:.4em .55em;fontSize:.94em}footer{flexWrap:wrap;gap:.5em}
+#ln{width:2.5em}.layer{marginLeft:2.35em}#editor{minHeight:20.5em}.readout{padding:.44em 1.18em 1.1em}}
+}
+render {
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<link rel="icon" href={icon}/>
+<title>Pengu Lab · Run a program offline</title>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<meta name="color-scheme" content="dark"/>
+{styles}
+</head>
+<body>
+<main>
+<header>
+  <h1>
+    <svg width="45" height="48" viewBox="0 0 45 48" aria-hidden="true">
+      <path fill="currentColor" d="M1 44 18 4h16c10 0 13 9 8 17L30 34H17l5-10h5l7-9H24L12 44Z"/>
+      <path fill="#a5f0dc" d="M16 44h14l-7-6Z"/>
+    </svg>
+    PENGU <span>Lab</span>
+  </h1>
+  <div className="where"><i></i> Offline playground</div>
+</header>
+<nav aria-label="Programs">
+  <div id="choices">{choices}</div>
+  <button id="run" disabled={true} title="Command or Ctrl + Enter"><svg width="20" height="22" viewBox="0 0 20 22" aria-hidden="true"><path fill="currentColor" d="M4 2v18l15-9Z"/></svg><span id="action">Run</span><span id="shortcut" className="shortcut">⌘ ↵</span></button>
+</nav>
+<article>
+  <section className="work">
+    <div className="row"><b>main.pg</b><button id="reset">Reset</button><button id="source">Save .pg ↓</button></div>
+    <div id="editor">
+      <pre id="ln" aria-hidden="true"></pre>
+      <div className="layer"><pre aria-hidden="true" id="ink"></pre>
+      <textarea id="text" wrap="off" aria-label="Pengu source" spellcheck="false" autocorrect="off" autocapitalize="off" autocomplete="off"></textarea></div>
+    </div>
+    <div id="hint"></div>
+  </section>
+  <aside>
+    <section className="out">
+      <div className="row"><b>Output</b><span id="state" role="status">Starting</span></div>
+      <div className="readout" aria-live="polite">
+        <div id="value"></div>
+        <pre id="log"></pre>
+        <div id="fn"></div>
+      </div>
+      <button id="wasm" disabled={true}>Save .wasm ↓</button>
+    </section>
+    <section id="compiler">
+      <div className="row"><b>Compiler</b><span id="size"></span></div>
+      <p id="note">Build the compiler from its Pengu sources and compare every byte.</p>
+      <details><summary>Compiler SHA-256</summary><code id="hash"></code></details>
+      <button id="build" disabled={true}>Rebuild compiler <span>↻</span></button>
+    </section>
+  </aside>
+</article>
+<footer><span>Pengu → WebAssembly</span><span>Runs in a local Web Worker</span></footer>
+</main>
+<script type="application/json" id="bundle">{bundle}</script>
+<script type="module">{controller}</script>
+</body></html>
+}
+}

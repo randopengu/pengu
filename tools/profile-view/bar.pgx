@@ -1,0 +1,5 @@
+document StackFrame {
+    render {
+        <label htmlFor={key} class={color} style={pos} title={title} aria-label={title}>{name}</label>
+    }
+}

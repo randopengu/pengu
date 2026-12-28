@@ -1,0 +1,14 @@
+// Reactive AST: component shape for dependency analysis
+import { StateDeclaration } from './StateDeclaration.pg';
+import { RelationDeclaration } from './RelationDeclaration.pg';
+import { EffectDeclaration } from './EffectDeclaration.pg';
+
+component Component {
+    @instance
+    state {
+        name: string;
+        stateDeclarations: StateDeclaration[];
+        relations: RelationDeclaration[];
+        effectDeclarations: EffectDeclaration[];
+    }
+}

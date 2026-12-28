@@ -1,0 +1,116 @@
+import {IO,Json,Fs,System,Process,Path} from "packages/node";
+import {Graph} from "../frontend/units.pg";
+import {Args,Tools} from "./common.pg";
+import {ProfileData} from "./profile_data.pg";
+import {ProfileView} from "../tools/profile-view/index.pg";
+import {ProfileText} from "./profile_text.pg";
+
+struct Settings {
+    label:string,html:string,json:bool,top:int,sort:string,out:string,speedscope:string,functions:bool,baseline:string
+}
+component Profile {
+    function options(args:string[]):Settings {
+        let o:Settings={label:Args.take(args,"--label"),html:Args.take(args,"--html"),json:Args.flag(args,"--json"),top:Args.number(args,"--top",10,1,100),
+            sort:Args.take(args,"--sort","self"),out:Args.output(args,""),
+            speedscope:Args.take(args,"--speedscope"),functions:Args.flag(args,"--functions-only"),
+            baseline:Args.take(args,"--baseline")};
+        System.require(["self","total","bytes","calls"].includes(o.sort),"--sort expects self, total, bytes or calls");
+        let paths:string[]=[];
+        for(path of [o.out,o.speedscope,o.html]){
+            if(path==""){continue;}
+            let full=Path.absolute(path);
+            System.require(!paths.includes(full),"choose distinct output files");
+            System.require(!Fs.file(path) && !Fs.directory(path),"output already exists: "+path);
+            paths.push(full);
+        }
+        return o;
+    }
+    function compile(file:string,dir:string,args:string[],debug:bool=false):string {
+        let g=Graph.load(Tools.compiler(),file,Args.take(args,"--root"));
+        let inputArgs=Graph.args(g);
+        Json.push(inputArgs,Json.flag(Args.flag(args,"--ownership")));
+        let packet=Graph.invoke(g,debug?"compileDebug":"compileProfile",inputArgs).words;
+        let end=packet[0]+1;
+        System.require(end>1 && end<=packet.length,"invalid profile packet");
+        let path=dir+"/program.pgi";
+        Fs.createLines(path,[Json.dump(Json.words(packet.slice(1,end)))]);
+        Fs.createLines(dir+"/lines.json",[Json.dump(Json.words(packet.slice(end,packet.length)))]);
+        if(debug){
+            let sources=Json.object();let start=0;
+            for(i in 0..g.paths.length){
+                Json.set(sources,g.paths[i],StringUtils.fromUnits(g.src.slice(start,g.ends[i])));
+                start=g.ends[i];
+            }
+            Fs.createLines(dir+"/lines.json.sources",[Json.dump(sources)]);
+        }
+        return path;
+    }
+    function command(file:string,dir:string,args:string[],o:Settings):string[] {
+        let name=Args.next(args,"main");
+        let source=Path.extension(file)==".pg";
+        System.require(source || Path.extension(file)==".pgi","profile expects a .pg source or .pgi image");
+        let path=source?this.compile(file,dir,args):file;
+        let jit=Args.flag(args,"--jit");
+        let vm=Args.flag(args,"--vm");
+        System.require(!(jit && vm),"choose one of --vm or --jit");
+        let cmd=[path,name,jit?"--jit":"--vm","--profile-map",source?dir+"/lines.json":"-"];
+        if(o.functions){cmd.push("--functions-only");}
+        this.forward(args,cmd);
+        return cmd;
+    }
+    function forward(args:string[],cmd:string[]):void {
+        let flags=["--args-stdin","--sqlite","--files"];
+        let values=["--args","--fuel","--arena-mib","--jit-ir-mib","--repeat"];
+        while(args.length>0){
+            let flag=args.shift();
+            cmd.push(flag);
+            if(flags.includes(flag)){continue;}
+            System.require(values.includes(flag),"unsupported profile option "+flag);
+            System.require(args.length>0,"missing value for "+flag);
+            cmd.push(args.shift());
+        }
+    }
+    function read(path:string,status:int):int {
+        let raw=Fs.utf8(path);
+        let report=Json.read(raw.split("\n")[0]);
+        if(report==0 || Json.get(report,"schema")==0){
+            System.error(raw);
+            System.fail("profiling failed (native exit "+status+"). Rebuild the native runner if it is out of date.");
+        }
+        return report;
+    }
+    function publish(o:Settings,report:int,source:string):void {
+        let targets:string[]=[];let sources:string[]=[];
+        for(path of [o.out,o.speedscope,o.html]){
+            if(path==""){continue;}
+            let temp=Fs.temp(Path.parent(path))+"/profile";
+            let text=path==o.html?ProfileView.render(report,source):path==o.out?Json.dump(report):ProfileData.speedscope(report);
+            Fs.createLines(temp,[text]);sources.push(temp);targets.push(path);
+        }
+        for(i in 0..targets.length){
+            if(!Fs.link(sources[i],targets[i])){
+                for(j in 0..i){Fs.undoLink(sources[j],targets[j]);}
+                System.fail("cannot create output (file exists or is not writable): "+targets[i]);
+            }
+        }
+    }
+    function run(file:string,args:string[]):void {
+        let o=this.options(args);
+        let dir=Fs.temp("");
+        let cmd=this.command(file,dir,args,o);
+        let out=o.json?dir+"/stdout":"";
+        let status=Process.launch(Tools.native(),cmd,".",[],"",out,dir+"/metrics",0);
+        let report=this.read(dir+"/metrics",status);
+        Json.set(report,"image_sha256",Fs.hash(cmd[0]));
+        Json.put(report,"functions_only",Json.flag(o.functions));
+        if(o.label!=""){Json.set(report,"label",o.label);}
+        ProfileData.prepare(report);
+        if(o.baseline!=""){ProfileData.compare(report,o.baseline);}
+        if(o.json){Json.set(report,"stdout",Fs.utf8(out));}
+        this.publish(o,report,Path.extension(file)==".pg"?file:"");
+        if(o.json){IO.print(Json.dump(report));}
+        else{ProfileText.show(report,o.top,o.sort);}
+        System.exit(status);
+    }
+}
+export {Profile}

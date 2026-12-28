@@ -1,0 +1,357 @@
+// 3D Wireframe Primitives — importable shape library
+// All shapes render wireframe via canvas using integer Q12 math.
+// Usage: import { Primitives3D } from 'graphics3d/primitives3d.pg';
+
+export component Primitives3D {
+    const Q: int = 4096;
+    const SEGS: int = 24;
+
+    // === TRIG (self-contained, same 24-point table) ===
+    function sin24(i: int): int {
+        if (i == 0) { return 0; }
+        if (i == 1) { return 1060; }
+        if (i == 2) { return 2048; }
+        if (i == 3) { return 2896; }
+        if (i == 4) { return 3547; }
+        if (i == 5) { return 3956; }
+        if (i == 6) { return 4096; }
+        if (i == 7) { return 3956; }
+        if (i == 8) { return 3547; }
+        if (i == 9) { return 2896; }
+        if (i == 10) { return 2048; }
+        if (i == 11) { return 1060; }
+        if (i == 12) { return 0; }
+        if (i == 13) { return -1060; }
+        if (i == 14) { return -2048; }
+        if (i == 15) { return -2896; }
+        if (i == 16) { return -3547; }
+        if (i == 17) { return -3956; }
+        if (i == 18) { return -4096; }
+        if (i == 19) { return -3956; }
+        if (i == 20) { return -3547; }
+        if (i == 21) { return -2896; }
+        if (i == 22) { return -2048; }
+        if (i == 23) { return -1060; }
+        return 0;
+    }
+    function sinQ(deg: int): int {
+        let d: int = deg % 360;
+        if (d < 0) { d = d + 360; }
+        let idx: int = d / 15;
+        let frac: int = d - idx * 15;
+        let v0: int = this.sin24(idx);
+        let next: int = idx + 1;
+        if (next >= 24) { next = 0; }
+        let v1: int = this.sin24(next);
+        return v0 + (v1 - v0) * frac / 15;
+    }
+    function cosQ(deg: int): int { return this.sinQ(deg + 90); }
+
+    // === PROJECTION (self-contained) ===
+    function rotY_x(wx: int, wz: int, deg: int): int {
+        let c: int = this.cosQ(deg); let s: int = this.sinQ(deg);
+        return (wx * c + wz * s) / Q;
+    }
+    function rotY_z(wx: int, wz: int, deg: int): int {
+        let c: int = this.cosQ(deg); let s: int = this.sinQ(deg);
+        let nx: int = 0 - wx;
+        return nx * s / Q + wz * c / Q;
+    }
+    function rotX_y(wy: int, wz: int, deg: int): int {
+        let c: int = this.cosQ(deg); let s: int = this.sinQ(deg);
+        return (wy * c - wz * s) / Q;
+    }
+    function rotX_z(wy: int, wz: int, deg: int): int {
+        let c: int = this.cosQ(deg); let s: int = this.sinQ(deg);
+        return (wy * s + wz * c) / Q;
+    }
+    function pX(wx: int, wy: int, wz: int, yaw: int, pit: int, cam: int, cx: int, scl: int): int {
+        let rz: int = this.rotX_z(wy, wz, pit);
+        let xr: int = this.rotY_x(wx, rz, yaw);
+        let zr: int = this.rotY_z(wx, rz, yaw);
+        let d: int = zr + cam; if (d < 614) { d = 614; }
+        return cx + scl * xr / d;
+    }
+    function pY(wx: int, wy: int, wz: int, yaw: int, pit: int, cam: int, cy: int, scl: int): int {
+        let ry: int = this.rotX_y(wy, wz, pit);
+        let rz: int = this.rotX_z(wy, wz, pit);
+        let zr: int = this.rotY_z(wx, rz, yaw);
+        let d: int = zr + cam; if (d < 614) { d = 614; }
+        return cy - scl * ry / d;
+    }
+    function abs(v: int): int { if (v < 0) { return -v; } return v; }
+
+    // === BRESENHAM LINE ===
+    function line(x0: int, y0: int, x1: int, y1: int): void {
+        let dx: int = this.abs(x1 - x0); let dy: int = this.abs(y1 - y0);
+        let sx: int = 1; if (x0 > x1) { sx = -1; }
+        let sy: int = 1; if (y0 > y1) { sy = -1; }
+        let err: int = dx - dy; let cx: int = x0; let cy: int = y0;
+        let steps: int = 0; let maxS: int = dx + dy + 1;
+        while (steps < maxS) {
+            canvasRect(cx, cy, 2, 2);
+            if (cx == x1 && cy == y1) { steps = maxS; }
+            else { let e2: int = err * 2; if (e2 > 0 - dy) { err = err - dy; cx = cx + sx; } if (e2 < dx) { err = err + dx; cy = cy + sy; } }
+            steps += 1;
+        }
+    }
+
+    // === EDGE HELPER: project 3D line and draw ===
+    function edge(ax: int, ay: int, az: int, bx: int, by: int, bz: int,
+                  yaw: int, pit: int, cam: int, cx: int, cy: int, scl: int,
+                  r: int, g: int, b: int): void {
+        canvasColor(r, g, b);
+        this.line(
+            this.pX(ax,ay,az,yaw,pit,cam,cx,scl), this.pY(ax,ay,az,yaw,pit,cam,cy,scl),
+            this.pX(bx,by,bz,yaw,pit,cam,cx,scl), this.pY(bx,by,bz,yaw,pit,cam,cy,scl)
+        );
+    }
+
+    // ================================================================
+    //  PRIMITIVES — all take: origin (ox,oy,oz), size, camera params
+    //  Camera: yaw, pit(ch), cam(dist), cx, cy, scl(screen scale)
+    // ================================================================
+
+    // --- CUBE (wireframe, axis-aligned) ---
+    function cube(ox: int, oy: int, oz: int, half: int,
+                  yaw: int, pit: int, cam: int, cx: int, cy: int, scl: int,
+                  r: int, g: int, b: int): void {
+        let h: int = half;
+        let x0: int = ox - h; let x1: int = ox + h;
+        let y0: int = oy - h; let y1: int = oy + h;
+        let z0: int = oz - h; let z1: int = oz + h;
+        // Bottom 4
+        this.edge(x0,y0,z0, x1,y0,z0, yaw,pit,cam,cx,cy,scl, r,g,b);
+        this.edge(x1,y0,z0, x1,y0,z1, yaw,pit,cam,cx,cy,scl, r,g,b);
+        this.edge(x1,y0,z1, x0,y0,z1, yaw,pit,cam,cx,cy,scl, r,g,b);
+        this.edge(x0,y0,z1, x0,y0,z0, yaw,pit,cam,cx,cy,scl, r,g,b);
+        // Top 4
+        this.edge(x0,y1,z0, x1,y1,z0, yaw,pit,cam,cx,cy,scl, r,g,b);
+        this.edge(x1,y1,z0, x1,y1,z1, yaw,pit,cam,cx,cy,scl, r,g,b);
+        this.edge(x1,y1,z1, x0,y1,z1, yaw,pit,cam,cx,cy,scl, r,g,b);
+        this.edge(x0,y1,z1, x0,y1,z0, yaw,pit,cam,cx,cy,scl, r,g,b);
+        // Verticals 4
+        this.edge(x0,y0,z0, x0,y1,z0, yaw,pit,cam,cx,cy,scl, r,g,b);
+        this.edge(x1,y0,z0, x1,y1,z0, yaw,pit,cam,cx,cy,scl, r,g,b);
+        this.edge(x1,y0,z1, x1,y1,z1, yaw,pit,cam,cx,cy,scl, r,g,b);
+        this.edge(x0,y0,z1, x0,y1,z1, yaw,pit,cam,cx,cy,scl, r,g,b);
+    }
+
+    // --- PYRAMID (square base + apex) ---
+    function pyramid(ox: int, oy: int, oz: int, half: int, height: int,
+                     yaw: int, pit: int, cam: int, cx: int, cy: int, scl: int,
+                     r: int, g: int, b: int): void {
+        let h: int = half;
+        let x0: int = ox - h; let x1: int = ox + h;
+        let z0: int = oz - h; let z1: int = oz + h;
+        let by: int = oy; let ty: int = oy + height;
+        // Base
+        this.edge(x0,by,z0, x1,by,z0, yaw,pit,cam,cx,cy,scl, r,g,b);
+        this.edge(x1,by,z0, x1,by,z1, yaw,pit,cam,cx,cy,scl, r,g,b);
+        this.edge(x1,by,z1, x0,by,z1, yaw,pit,cam,cx,cy,scl, r,g,b);
+        this.edge(x0,by,z1, x0,by,z0, yaw,pit,cam,cx,cy,scl, r,g,b);
+        // Sides to apex
+        this.edge(x0,by,z0, ox,ty,oz, yaw,pit,cam,cx,cy,scl, r,g,b);
+        this.edge(x1,by,z0, ox,ty,oz, yaw,pit,cam,cx,cy,scl, r,g,b);
+        this.edge(x1,by,z1, ox,ty,oz, yaw,pit,cam,cx,cy,scl, r,g,b);
+        this.edge(x0,by,z1, ox,ty,oz, yaw,pit,cam,cx,cy,scl, r,g,b);
+    }
+
+    // --- CYLINDER (wireframe: 2 circles + vertical ribs) ---
+    // nRibs = number of vertical lines (8-16 typical)
+    function cylinder(ox: int, oy: int, oz: int, radius: int, height: int, nRibs: int,
+                      yaw: int, pit: int, cam: int, cx: int, cy: int, scl: int,
+                      r: int, g: int, b: int): void {
+        let step: int = 360 / nRibs;
+        let i: int = 0;
+        while (i < nRibs) {
+            let a0: int = i * step;
+            let a1: int = a0 + step;
+            let c0: int = this.cosQ(a0); let s0: int = this.sinQ(a0);
+            let c1: int = this.cosQ(a1); let s1: int = this.sinQ(a1);
+            let bx0: int = ox + radius * c0 / Q; let bz0: int = oz + radius * s0 / Q;
+            let bx1: int = ox + radius * c1 / Q; let bz1: int = oz + radius * s1 / Q;
+            let ty: int = oy + height;
+            // Bottom ring segment
+            this.edge(bx0,oy,bz0, bx1,oy,bz1, yaw,pit,cam,cx,cy,scl, r,g,b);
+            // Top ring segment
+            this.edge(bx0,ty,bz0, bx1,ty,bz1, yaw,pit,cam,cx,cy,scl, r,g,b);
+            // Vertical rib
+            this.edge(bx0,oy,bz0, bx0,ty,bz0, yaw,pit,cam,cx,cy,scl, r,g,b);
+            i += 1;
+        }
+    }
+
+    // --- CONE (base circle + lines to apex) ---
+    function cone(ox: int, oy: int, oz: int, radius: int, height: int, nRibs: int,
+                  yaw: int, pit: int, cam: int, cx: int, cy: int, scl: int,
+                  r: int, g: int, b: int): void {
+        let step: int = 360 / nRibs;
+        let ty: int = oy + height;
+        let i: int = 0;
+        while (i < nRibs) {
+            let a0: int = i * step;
+            let a1: int = a0 + step;
+            let bx0: int = ox + radius * this.cosQ(a0) / Q;
+            let bz0: int = oz + radius * this.sinQ(a0) / Q;
+            let bx1: int = ox + radius * this.cosQ(a1) / Q;
+            let bz1: int = oz + radius * this.sinQ(a1) / Q;
+            // Base ring segment
+            this.edge(bx0,oy,bz0, bx1,oy,bz1, yaw,pit,cam,cx,cy,scl, r,g,b);
+            // Side to apex
+            this.edge(bx0,oy,bz0, ox,ty,oz, yaw,pit,cam,cx,cy,scl, r,g,b);
+            i += 1;
+        }
+    }
+
+    // --- SPHERE (wireframe: latitude rings + longitude arcs) ---
+    // nLat = latitude divisions (6-12), nLon = longitude divisions (8-16)
+    function sphere(ox: int, oy: int, oz: int, radius: int, nLat: int, nLon: int,
+                    yaw: int, pit: int, cam: int, cx: int, cy: int, scl: int,
+                    r: int, g: int, b: int): void {
+        let latStep: int = 180 / nLat;
+        let lonStep: int = 360 / nLon;
+        // Latitude rings
+        let lat: int = 1;
+        while (lat < nLat) {
+            let phi: int = lat * latStep - 90;
+            let ringR: int = radius * this.cosQ(phi) / Q;
+            let ringY: int = oy + radius * this.sinQ(phi) / Q;
+            let lon: int = 0;
+            while (lon < nLon) {
+                let a0: int = lon * lonStep;
+                let a1: int = a0 + lonStep;
+                let x0: int = ox + ringR * this.cosQ(a0) / Q;
+                let z0: int = oz + ringR * this.sinQ(a0) / Q;
+                let x1: int = ox + ringR * this.cosQ(a1) / Q;
+                let z1: int = oz + ringR * this.sinQ(a1) / Q;
+                this.edge(x0,ringY,z0, x1,ringY,z1, yaw,pit,cam,cx,cy,scl, r,g,b);
+                lon += 1;
+            }
+            lat += 1;
+        }
+        // Longitude arcs (pole to pole)
+        let lon2: int = 0;
+        while (lon2 < nLon) {
+            let a: int = lon2 * lonStep;
+            let lat2: int = 0;
+            while (lat2 < nLat) {
+                let p0: int = lat2 * latStep - 90;
+                let p1: int = p0 + latStep;
+                let r0: int = radius * this.cosQ(p0) / Q;
+                let y0: int = oy + radius * this.sinQ(p0) / Q;
+                let x0: int = ox + r0 * this.cosQ(a) / Q;
+                let z0: int = oz + r0 * this.sinQ(a) / Q;
+                let r1: int = radius * this.cosQ(p1) / Q;
+                let y1: int = oy + radius * this.sinQ(p1) / Q;
+                let x1: int = ox + r1 * this.cosQ(a) / Q;
+                let z1: int = oz + r1 * this.sinQ(a) / Q;
+                this.edge(x0,y0,z0, x1,y1,z1, yaw,pit,cam,cx,cy,scl, r,g,b);
+                lat2 += 1;
+            }
+            lon2 += 1;
+        }
+    }
+
+    // --- TORUS (wireframe: rings around a circular path) ---
+    // majorR = distance from center to tube center, minorR = tube radius
+    function torus(ox: int, oy: int, oz: int, majorR: int, minorR: int,
+                   nMajor: int, nMinor: int,
+                   yaw: int, pit: int, cam: int, cx: int, cy: int, scl: int,
+                   r: int, g: int, b: int): void {
+        let majStep: int = 360 / nMajor;
+        let minStep: int = 360 / nMinor;
+        // Draw minor circles (tubes) at each major position
+        let mi: int = 0;
+        while (mi < nMajor) {
+            let ma: int = mi * majStep;
+            let cma: int = this.cosQ(ma); let sma: int = this.sinQ(ma);
+            let tcx: int = ox + majorR * cma / Q;
+            let tcz: int = oz + majorR * sma / Q;
+            // Draw one minor ring
+            let ni: int = 0;
+            while (ni < nMinor) {
+                let na0: int = ni * minStep;
+                let na1: int = na0 + minStep;
+                // Point on minor circle at angle na
+                let cr0: int = majorR + minorR * this.cosQ(na0) / Q;
+                let cr1: int = majorR + minorR * this.cosQ(na1) / Q;
+                let x0: int = ox + cr0 * cma / Q;
+                let z0: int = oz + cr0 * sma / Q;
+                let y0: int = oy + minorR * this.sinQ(na0) / Q;
+                let x1: int = ox + cr1 * cma / Q;
+                let z1: int = oz + cr1 * sma / Q;
+                let y1: int = oy + minorR * this.sinQ(na1) / Q;
+                this.edge(x0,y0,z0, x1,y1,z1, yaw,pit,cam,cx,cy,scl, r,g,b);
+                ni += 1;
+            }
+            mi += 1;
+        }
+        // Draw major rings (connecting tubes)
+        let ni2: int = 0;
+        while (ni2 < nMinor) {
+            let na: int = ni2 * minStep;
+            let mi2: int = 0;
+            while (mi2 < nMajor) {
+                let ma0: int = mi2 * majStep;
+                let ma1: int = ma0 + majStep;
+                let cr: int = majorR + minorR * this.cosQ(na) / Q;
+                let yp: int = oy + minorR * this.sinQ(na) / Q;
+                let x0: int = ox + cr * this.cosQ(ma0) / Q;
+                let z0: int = oz + cr * this.sinQ(ma0) / Q;
+                let x1: int = ox + cr * this.cosQ(ma1) / Q;
+                let z1: int = oz + cr * this.sinQ(ma1) / Q;
+                this.edge(x0,yp,z0, x1,yp,z1, yaw,pit,cam,cx,cy,scl, r,g,b);
+                mi2 += 1;
+            }
+            ni2 += 1;
+        }
+    }
+
+    // --- GRID (XZ plane at given Y) ---
+    function grid(oy: int, halfSize: int, step: int,
+                  yaw: int, pit: int, cam: int, cx: int, cy: int, scl: int,
+                  r: int, g: int, b: int): void {
+        let nh: int = 0 - halfSize;
+        let i: int = nh;
+        while (i <= halfSize) {
+            this.edge(i, oy, nh, i, oy, halfSize, yaw,pit,cam,cx,cy,scl, r,g,b);
+            this.edge(nh, oy, i, halfSize, oy, i, yaw,pit,cam,cx,cy,scl, r,g,b);
+            i += step;
+        }
+    }
+
+    // --- AXES (RGB: X=red, Y=green, Z=blue) ---
+    function axes(ox: int, oy: int, oz: int, len: int,
+                  yaw: int, pit: int, cam: int, cx: int, cy: int, scl: int): void {
+        this.edge(ox,oy,oz, ox+len,oy,oz, yaw,pit,cam,cx,cy,scl, 255,50,50);
+        this.edge(ox,oy,oz, ox,oy+len,oz, yaw,pit,cam,cx,cy,scl, 50,255,50);
+        this.edge(ox,oy,oz, ox,oy,oz+len, yaw,pit,cam,cx,cy,scl, 50,50,255);
+    }
+
+    // --- DIAMOND (double pyramid, top + bottom) ---
+    function diamond(ox: int, oy: int, oz: int, half: int, height: int,
+                     yaw: int, pit: int, cam: int, cx: int, cy: int, scl: int,
+                     r: int, g: int, b: int): void {
+        let h: int = half;
+        let hh: int = height / 2;
+        // 4 equator points
+        let x0: int = ox - h; let x1: int = ox + h;
+        let z0: int = oz - h; let z1: int = oz + h;
+        // Equator ring
+        this.edge(x0,oy,oz, ox,oy,z0, yaw,pit,cam,cx,cy,scl, r,g,b);
+        this.edge(ox,oy,z0, x1,oy,oz, yaw,pit,cam,cx,cy,scl, r,g,b);
+        this.edge(x1,oy,oz, ox,oy,z1, yaw,pit,cam,cx,cy,scl, r,g,b);
+        this.edge(ox,oy,z1, x0,oy,oz, yaw,pit,cam,cx,cy,scl, r,g,b);
+        // Top apex
+        this.edge(x0,oy,oz, ox,oy+hh,oz, yaw,pit,cam,cx,cy,scl, r,g,b);
+        this.edge(ox,oy,z0, ox,oy+hh,oz, yaw,pit,cam,cx,cy,scl, r,g,b);
+        this.edge(x1,oy,oz, ox,oy+hh,oz, yaw,pit,cam,cx,cy,scl, r,g,b);
+        this.edge(ox,oy,z1, ox,oy+hh,oz, yaw,pit,cam,cx,cy,scl, r,g,b);
+        // Bottom apex
+        this.edge(x0,oy,oz, ox,oy-hh,oz, yaw,pit,cam,cx,cy,scl, r,g,b);
+        this.edge(ox,oy,z0, ox,oy-hh,oz, yaw,pit,cam,cx,cy,scl, r,g,b);
+        this.edge(x1,oy,oz, ox,oy-hh,oz, yaw,pit,cam,cx,cy,scl, r,g,b);
+        this.edge(ox,oy,z1, ox,oy-hh,oz, yaw,pit,cam,cx,cy,scl, r,g,b);
+    }
+}

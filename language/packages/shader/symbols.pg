@@ -1,0 +1,49 @@
+import {ShaderState,Read,Value,Slot,Signature} from "./state.pg";
+import {Lex,Token} from "./lex.pg";
+
+component Symbols {
+    function enter(c:ShaderState):void {c.scope.push(c.vars.length);}
+    function leave(c:ShaderState):void {
+        let n=c.scope.pop();
+        while(c.vars.length>n){c.vars.pop();}
+    }
+    function declare(c:ShaderState,s:Slot,t:Token):void {
+        let at=c.scope[c.scope.length-1];
+        for(i in at..c.vars.length){
+            let q=c.vars[i];
+            if(q.name==s.name){Lex.fail(t,"Duplicate variable "+q.name);}
+            if(q.mode==s.mode && q.location!="" && q.location==s.location){Lex.fail(t,"Duplicate location "+q.location);}
+        }
+        c.vars.push(s);
+    }
+    function find(c:ShaderState,name:string):int {
+        for(i in 0..c.funcs.length){if(c.funcs[i].name==name){return i;}}
+        return -1;
+    }
+    function lookup(c:ShaderState,t:Token):Value {
+        let i=c.vars.length;
+        while(i>0){
+            i--;let s=c.vars[i];
+            if(s.name==t.key){
+                return Read.value(s.kind,!["input","uniform","const"].includes(s.mode));
+            }
+        }
+        Lex.fail(t,"Unknown shader variable "+t.key);
+        return Read.value("");
+    }
+    function builtIn(c:ShaderState,t:Token):Value {
+        Read.expect(c,".");let name=Read.name(c);
+        let vertex=c.src.stage=="vertex";
+        if(vertex && name.key=="position"){
+            c.out.push(t.gap+"gl_Position");
+            if(Read.key(c)=="="){c.wrotePosition=true;}
+            return Read.value("vec4",true);
+        }
+        if(vertex && name.key=="vertexId"){c.out.push(t.gap+"gl_VertexID");return Read.value("int");}
+        if(!vertex && name.key=="pixel"){c.out.push(t.gap+"gl_FragCoord");return Read.value("vec4");}
+        if(!vertex && name.key=="frontFacing"){c.out.push(t.gap+"gl_FrontFacing");return Read.value("bool");}
+        Lex.fail(name,"Unknown "+c.src.stage+" field gpu."+name.key);
+        return Read.value("");
+    }
+}
+export {Symbols}

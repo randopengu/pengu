@@ -1,0 +1,62 @@
+import {Build} from "packages/build";
+import {IO,Fs,Process,System} from "packages/node";
+import {NativeBuild} from "./tools/build/system.pg";
+import {Core} from "./tools/build/core.pg";
+
+// The optional application tree is loaded only when a target requests it.
+component ProjectBuild {
+    function demos():void {
+        if(!Fs.file("demos/build.pg")){Build.usage("The demos directory is not installed.");}
+    }
+    function standard(target:string,args:string[]):void {
+        if(target=="macos" && (System.os()!="darwin" || System.arch()!="arm64")){
+            System.fail("Use this helper on Apple Silicon macOS.");
+        }
+        if(args.length>1 || (args.length==1 && args[0]!="--test")){
+            Build.usage("Usage: pengu make core [--test]");
+        }
+        Core.build();
+        if(args.length==1){this.tests("test",Build.none());}
+    }
+    function tests(name:string,args:string[]):void {
+        if(name=="test" && args.length>0){
+            if(args.length>1 || !["--game","--demos"].includes(args[0])){
+                Build.usage("Usage: pengu make test [--demos]");
+            }
+            this.demos();
+        }
+        Build.task("tools/check.pg",[name].concat(args));
+    }
+    function compile(args:string[]):void {
+        if(args.length<2){Build.usage("pengu make aot ENTRY.pg OUTPUT [NAME=PATH ...]");}
+        let entry=args.shift();let out=args.shift();
+        NativeBuild.compile(entry,out,System.env("PENGU_LINK_LLVM")!="0",Build.none(),Build.none(),args,System.env("PENGU_HOST_ROOT"));
+    }
+    function utility(name:string,args:string[]):void {
+        if(args.length!=0){Build.usage("pengu make "+name);}
+        if(name=="devtools"){Build.pengu(["make"],"tools/devtools");return;}
+        let dir="tools/debug-rank/native";
+        NativeBuild.compile(dir+"/main.pg","bin/pengu-train",false,Build.none(),Build.none(),Build.none(),dir);
+    }
+    function main():void {
+        let args=Process.args();let name=args.length>0?args.shift():"core";
+        if(name=="aot"){this.compile(args);return;}
+        if(["devtools","ranker"].includes(name)){this.utility(name,args);return;}
+        if(name=="inventory"){Build.task("tools/inventory.pg",args);return;}
+        if(["--help","help","-h"].includes(name)){
+            IO.print("pengu make [core [--test] | native | wasm | media | test [--demos]]");
+            IO.print("pengu make devtools | ranker | profile-frostline EVENT NEW_DIRECTORY");
+            IO.print("pengu make inventory [--files]");
+            IO.print("pengu make demos [--web] | frostline [--web] | qwen-chat | test-demos");
+        }else if(["core","macos"].includes(name)){
+            this.standard(name,args);
+        }else if(["test","test-native","test-wasm","test-sqlite"].includes(name)){
+            this.tests(name,args);
+        }else if(["native","wasm","media"].includes(name)){
+            Core.direct(name,args);
+        }else{
+            this.demos();Build.task("demos/build.pg",[name].concat(args));
+        }
+    }
+}
+export {ProjectBuild}

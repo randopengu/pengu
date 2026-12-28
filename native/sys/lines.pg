@@ -1,0 +1,41 @@
+import {Posix,Buffer} from "./io.pg";
+import {Out} from "./writer.pg";
+import {Utf} from "./utf8.pg";
+import {Arena,Memory} from "./memory.pg";
+struct Lines {fd:int,buf:long,pos:int,count:int,line:string}
+component Line {
+    function open(fd:int):Lines {
+        let l:Lines={fd:fd,buf:Arena.alloc(4096),pos:0,count:0,line:""};return l;
+    }
+    function take(l:Lines):int {
+        if(l.pos>=l.count){
+            let size=Posix.read(l.fd,l.buf,4096);
+            if(size<0){throw "input read failed";}
+            if(size==0){return -1;}
+            l.count=bridgeNarrow(size);l.pos=0;
+        }
+        return Memory.get8(l.buf+l.pos++);
+    }
+    function frame(l:Lines,limit:int):Buffer {
+        let data=Out.make(limit);
+        let b=this.take(l);
+        let result:Buffer={data:0,n:0};
+        if(b<0){return result;}
+        while(b!=10){
+            if(b<0 || data.n>=limit){throw "oversized or incomplete frame";}
+            Out.byte(data,b);
+            b=this.take(l);
+        }
+        result.data=data.data;result.n=data.n;
+        return result;
+    }
+    function next(l:Lines):bool {
+        let data=Out.make(1048576);
+        let b=this.take(l);
+        if(b<0){return false;}
+        while(b>=0 && b!=10){Out.byte(data,b);b=this.take(l);}
+        l.line=Utf.decode(data.data,data.n);
+        return true;
+    }
+}
+export {Line,Lines}

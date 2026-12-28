@@ -1,0 +1,95 @@
+struct Span {first:int,end:int}
+struct Group {left:int,depth:int,head:int,block:bool,items:Span[]}
+
+// Keep comments and literals intact. Only semicolons at the group's own nesting
+// depth terminate statements, so loop headers are never split into candidates.
+component Spans {
+    function span(first:int,end:int):Span {
+        let segment:Span={first:first,end:end};return segment;
+    }
+    function group(first:int,depth:int,block:bool):Group {
+        let g:Group={left:first,depth:depth,head:0,block:block,items:[]};return g;
+    }
+    function letter(ch:int):bool {return (ch>=65 && ch<=90) || (ch>=97 && ch<=122) || ch==95;}
+    function word(s:string,i:int):int {
+        let j=i+1;
+        while(j<s.length && (this.letter(s[j]) || (s[j]>=48 && s[j]<=57))){j++;}
+        return j;
+    }
+    function quoted(s:string,i:int):int {
+        let j=i+1;
+        while(j<s.length){
+            if(s[j]==s[i]){return j+1;}
+            if(s[j]==92){j++;}
+            j++;
+        }
+        return i+1;
+    }
+    function comment(s:string,i:int):int {
+        let j=i+2;
+        if(s[i+1]==47){
+            while(j<s.length && s[j]!=10){j++;}
+            return j;
+        }
+        while(j+1<s.length){
+            if(s[j]==42 && s[j+1]==47){return j+2;}
+            j++;
+        }
+        return i;
+    }
+    function block(token:string):bool {
+        let names=["component","function","struct","enum","interface","if","else","while","for",
+                   "switch","constructor","try","catch","finally","state","abstract"];
+        for(name of names){if(token==name){return true;}}
+        return false;
+    }
+    function finish(g:Group,end:int):void {
+        g.items.push(this.span(g.left,end));g.left=end;g.head=0;g.block=false;
+    }
+    function token(s:string,at:int,g:Group):int {
+        let end=at+1;let ch=s[at];
+        if(ch==34 || ch==39){end=this.quoted(s,at);}
+        if(this.letter(ch)){
+            end=this.word(s,at);
+            if(g.head<5 && this.block(StringUtils.substring(s,at,end))){g.block=true;}
+        }
+        g.head++;return end;
+    }
+    function close(stack:Group[],groups:Span[][],end:int):void {
+        let child=stack.pop();
+        if(child.items.length>0){groups.push(child.items);}
+        let parent=stack[stack.length-1];
+        if(parent.block){this.finish(parent,end);}
+    }
+    function syntax(s:string,at:int,stack:Group[],groups:Span[][],depth:int):int {
+        let g=stack[stack.length-1];let ch=s[at];
+        if(ch==123){stack.push(this.group(at+1,depth,false));return at+1;}
+        if(ch==125 && stack.length>1){this.close(stack,groups,at+1);return at+1;}
+        if(ch==59 && depth==g.depth){this.finish(g,at+1);return at+1;}
+        return this.token(s,at,g);
+    }
+    function scan(s:string):Span[][] {
+        let groups:Span[][]=[];let stack=[this.group(0,0,false)];let comments:Span[]=[];
+        let i=0;let depth=0;
+        while(i<s.length){
+            let ch=s[i];
+            if(ch<=32){i++;continue;}
+            if(ch==47 && (s[i+1]==47 || s[i+1]==42)){
+                let end=this.comment(s,i);
+                if(end>i){comments.push(this.span(i,end));i=end;continue;}
+            }
+            let direction=this.paren(ch);
+            if(direction!=0){depth+=direction;i++;continue;}
+            i=this.syntax(s,i,stack,groups,depth);
+        }
+        if(stack[0].items.length>0){groups.push(stack[0].items);}
+        if(comments.length>0){groups.push(comments);}
+        return groups;
+    }
+    function paren(ch:int):int {
+        if(ch==40 || ch==91){return 1;}
+        if(ch==41 || ch==93){return -1;}
+        return 0;
+    }
+}
+export {Span,Group,Spans}

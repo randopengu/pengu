@@ -1,0 +1,92 @@
+import {RegexSyntax,RegexCursor,RegexPart,RegexPattern} from "./syntax.pg";
+
+component RegexCompiler {
+    private function empty(c:RegexCursor):RegexPart {
+        let id=RegexSyntax.stateId(c,"jump");
+        return {first:id,last:id};
+    }
+    private function repeat(c:RegexCursor,part:RegexPart,loop:bool,optional:bool):RegexPart {
+        let branch=RegexSyntax.stateId(c,"split");
+        let last=RegexSyntax.stateId(c,"jump");
+        c.nodes[branch].next=part.first;c.nodes[branch].alt=last;
+        c.nodes[part.last].next=loop?branch:last;
+        return {first:optional?branch:part.first,last:last};
+    }
+    private function count(c:RegexCursor):int {
+        let start=c.at;let n=0;
+        while(RegexSyntax.peek(c)>=48 && RegexSyntax.peek(c)<=57){
+            n=n*10+RegexSyntax.peek(c)-48;c.at++;
+            if(n>128){throw RegexSyntax.error(c,"repeat limit");}
+        }
+        if(start==c.at){throw RegexSyntax.error(c,"expected count");}
+        return n;
+    }
+    private function copy(c:RegexCursor,part:RegexPart,start:int,stop:int):RegexPart {
+        let delta=c.nodes.length-start;
+        for(i in start..stop){
+            let node=c.nodes[i];
+            let j=RegexSyntax.stateId(c,node.op);
+            let copy=c.nodes[j];
+            copy.ranges=node.ranges;copy.negated=node.negated;
+            if(node.next>=0){copy.next=node.next+delta;}
+            if(node.alt>=0){copy.alt=node.alt+delta;}
+        }
+        return {first:part.first+delta,last:part.last+delta};
+    }
+    private function bounded(c:RegexCursor,part:RegexPart,start:int):RegexPart {
+        let min=this.count(c);let max=min;
+        if(RegexSyntax.eat(c,44)){max=RegexSyntax.peek(c)==125?-1:this.count(c);}
+        if(!RegexSyntax.eat(c,125) || (max>=0 && min>max)){throw RegexSyntax.error(c,"invalid repetition");}
+        let stop=c.nodes.length;let result=this.empty(c);
+        let total=max<0?min+1:max;
+        for(i in 0..total){
+            let item=this.copy(c,part,start,stop);
+            if(i>=min){item=this.repeat(c,item,max<0,true);}
+            c.nodes[result.last].next=item.first;result.last=item.last;
+        }
+        return result;
+    }
+    private function term(c:RegexCursor,depth:int):RegexPart {
+        let start=c.nodes.length;
+        let item:RegexPart={first:0,last:0};
+        if(RegexSyntax.eat(c,40)){
+            item=this.expression(c,depth+1);
+            if(!RegexSyntax.eat(c,41)){throw RegexSyntax.error(c,"missing closing parenthesis");}
+        }else{item=RegexSyntax.atom(c);}
+        if(RegexSyntax.eat(c,42)){return this.repeat(c,item,true,true);}
+        if(RegexSyntax.eat(c,43)){return this.repeat(c,item,true,false);}
+        if(RegexSyntax.eat(c,63)){return this.repeat(c,item,false,true);}
+        if(RegexSyntax.eat(c,123)){return this.bounded(c,item,start);}
+        return item;
+    }
+    private function sequence(c:RegexCursor,depth:int):RegexPart {
+        let seq=this.empty(c);
+        while(c.at<c.text.length && RegexSyntax.peek(c)!=41 && RegexSyntax.peek(c)!=124){
+            let part=this.term(c,depth);
+            c.nodes[seq.last].next=part.first;seq.last=part.last;
+        }
+        return seq;
+    }
+    private function expression(c:RegexCursor,depth:int):RegexPart {
+        if(depth>12){throw RegexSyntax.error(c,"group depth limit");}
+        let expr=this.sequence(c,depth);
+        while(RegexSyntax.eat(c,124)){
+            let right=this.sequence(c,depth);
+            let branch=RegexSyntax.stateId(c,"split");
+            let end=RegexSyntax.stateId(c,"jump");
+            c.nodes[branch].next=expr.first;c.nodes[branch].alt=right.first;
+            c.nodes[expr.last].next=end;c.nodes[right.last].next=end;
+            expr.first=branch;expr.last=end;
+        }
+        return expr;
+    }
+    function compile(text:string):RegexPattern {
+        if(text.length>512){throw "Regex pattern length limit";}
+        let c:RegexCursor={text:text,at:0,nodes:[]};
+        let expr=this.expression(c,0);
+        if(c.at!=text.length){throw RegexSyntax.error(c,"unexpected closing parenthesis");}
+        c.nodes[expr.last].op="match";
+        return {nodes:c.nodes,start:expr.first};
+    }
+}
+export {RegexCompiler}

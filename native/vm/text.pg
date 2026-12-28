@@ -1,0 +1,170 @@
+import {Run,State} from "./state.pg";
+import {Arrays} from "./arrays.pg";
+import {Arena,Memory,Pointer,Allocator} from "../sys/memory.pg";
+import {Heap} from "../sys/heap.pg";
+import {Utf} from "../sys/utf8.pg";
+import {Parse} from "../sys/parse.pg";
+
+// Views are temporary and read-only. An output string or log always owns
+// its cells. Strings use UTF-16 offsets, including unpaired slice endpoints.
+component Text {
+    function view(r:Run,h:long):string {
+        let n=Arrays.size(r,h);
+        let p=Arena.alloc(24);
+        Memory.put64(p,n);Memory.put64(p+8,n);
+        Memory.put64(p+16,r.dataPtr+8*Arrays.base(r,h));
+        return Pointer.getString(p);
+    }
+    function charged(r:Run,h:long):string {
+        if(!State.spend(r,Arrays.size(r,h))){return "";}
+        return this.view(r,h);
+    }
+    function store(r:Run,s:string):long {
+        return Arrays.copy(r,Heap.data(Pointer.stringAddress(s)),s.length);
+    }
+    function read(r:Run,h:long):string {
+        let s=this.view(r,h);
+        return StringUtils.substring(s,0,s.length);
+    }
+    function slice(s:string,a:int,b:int):string {
+        let t=StringUtils.substring(s,a,b);
+        if(t.length==0){return t;}
+        let p=Heap.data(Pointer.stringAddress(t));
+        if(Utf.low(t[0])){Memory.put64(p,65533);}
+        if(Utf.high(t[t.length-1])){Memory.put64(p+8*(t.length-1),65533);}
+        return t;
+    }
+    function query(k:int,a:string,b:string):long {
+        if(k==1){return Pointer.boolean(a==b);}
+        if(k==2){return Pointer.boolean(a!=b);}
+        if(k==13){return Pointer.boolean(StringUtils.startsWith(a,b));}
+        if(k==14){return Pointer.boolean(StringUtils.endsWith(a,b));}
+        if(k==15){return Pointer.boolean(StringUtils.contains(a,b));}
+        return bridgeZeroExtend(StringUtils.indexOf(a,b));
+    }
+    function fromUnits(r:Run,h:long):long {
+        let s=this.charged(r,h);
+        if(r.status!=0){return 0;}
+        let p=Heap.data(Pointer.stringAddress(s));
+        for(i in 0..s.length){
+            let unit=Memory.get64(p+8*i);
+            if(unit<0 || unit>65535){return State.fail(r,5);}
+        }
+        if(!Utf.valid(s,true)){return State.fail(r,5);}
+        return this.store(r,s);
+    }
+    function concat(r:Run,s:string,t:string):long {
+        let size=s.length+t.length;
+        if(size>=r.data.length-r.used){return State.fail(r,8);}
+        if(!State.spend(r,size)){return 0;}
+        return this.store(r,s+t);
+    }
+    function hits(s:string,t:string,all:bool):int {
+        if(t.length==0){return all?0:1;}
+        let count=0;let start=0;
+        while(true){
+            let i=Heap.find(Pointer.stringAddress(s),Pointer.stringAddress(t),start);
+            if(i<0){break;}
+            count++;
+            if(!all){break;}
+            start=i+t.length;
+        }
+        return count;
+    }
+    function replace(r:Run,a:long,b:long,c:long,all:bool):long {
+        let s=this.charged(r,a);let t=this.charged(r,b);let v=this.charged(r,c);
+        if(r.status!=0){return 0;}
+        let count=this.hits(s,t,all);
+        if(count==0){return a;}
+        let total:long=count;
+        total=s.length+total*(v.length-t.length);
+        if(total<0 || total>=r.data.length-r.used){return State.fail(r,8);}
+        if(!State.spend(r,total)){return 0;}
+        if(all){return this.store(r,StringUtils.replaceAll(s,t,v));}
+        return this.store(r,StringUtils.replace(s,t,v));
+    }
+    function split(r:Run,s:string,sep:string):long {
+        let n=sep.length==0?s.length:this.hits(s,sep,true)+1;
+        let result=Arrays.newObject(r,n);
+        if(r.status!=0){return 0;}
+        let start=0;
+        for(i in 0..n){
+            let end=this.next(s,sep,start);
+            if(!State.spend(r,end-start+1)){return 0;}
+            let part=this.store(r,this.slice(s,start,end));
+            r.data[result+1+i]=part;
+            if(r.status!=0){return 0;}
+            start=end+sep.length;
+        }
+        return result;
+    }
+    function next(s:string,t:string,start:int):int {
+        if(t.length==0){return start+1;}
+        let i=Heap.find(Pointer.stringAddress(s),Pointer.stringAddress(t),start);
+        return i<0?s.length:i;
+    }
+    function join(r:Run,h:long,b:long):long {
+        let n=Arrays.size(r,h);let base=Arrays.base(r,h);
+        let sep=this.charged(r,b);let parts:string[]=[];let length=0;
+        for(i in 0..n){
+            let s=this.charged(r,r.data[base+i]);
+            if(r.status!=0){return 0;}
+            let added=s.length+(i==0?0:sep.length);
+            length+=added;
+            if(length>=r.data.length-r.used){return State.fail(r,8);}
+            if(!State.spend(r,added+1)){return 0;}
+            parts.push(s);
+        }
+        return this.store(r,StringUtils.join(parts,sep));
+    }
+    function convert(r:Run,k:int,a:long,b:long,c:long):long {
+        if(k==10){return this.store(r,StringUtils.intToString(bridgeNarrow(a)));}
+        if(k==11){return this.store(r,StringUtils.longToString(a));}
+        if(k==17){return this.fromUnits(r,a);}
+        if(k==9){return this.join(r,a,b);}
+        if(k==6 || k==7){return this.replace(r,a,b,c,k==7);}
+        return this.operation(r,k,a,b,c);
+    }
+    function operation(r:Run,k:int,a:long,b:long,c:long):long {
+        let s=this.charged(r,a);
+        if(r.status!=0){return 0;}
+        if(k==5){return this.store(r,this.slice(s,bridgeNarrow(b),bridgeNarrow(c)));}
+        let t=this.charged(r,b);
+        if(r.status!=0){return 0;}
+        if(k==0){return this.concat(r,s,t);}
+        if(k==8){return this.split(r,s,t);}
+        return this.query(k,s,t);
+    }
+    function method(r:Run,k:int,a:long,b:long,c:long):long {
+        if(k==3){return Arrays.size(r,a);}
+        if(k==12){return Pointer.boolean(Arrays.size(r,a)==0);}
+        if(k==4){
+            if(b>=Arrays.size(r,a)){return 0;}
+            return r.data[bridgeNarrow(a+b)+1];
+        }
+        let mark=Arena.mark();
+        let v=this.convert(r,k,a,b,c);
+        Arena.release(mark);
+        return v;
+    }
+    function format(r:Run,t:int,v:long):string {
+        if(t==1){return StringUtils.intToString(bridgeNarrow(v));}
+        if(t==2){return Parse.boolText(v!=0);}
+        if(t==4){return this.read(r,v);}
+        if(t==5){return StringUtils.longToString(v);}
+        return Parse.display(Pointer.real(v));
+    }
+    function emit(r:Run,t:int,v:long):void {
+        let line=this.format(r,t,v);
+        let cost=Utf.encode(line).n+1;
+        if(r.logs.length>=16384 || r.bytes+cost>1048576){r.status=10;return;}
+        if(!State.spend(r,cost)){return;}
+        r.bytes+=cost;r.logs.push(line);
+    }
+    function failure(r:Run):string {
+        if(r.error!=""){return r.error;}
+        if(r.status==11){return "uncaught exception: "+this.read(r,r.thrown);}
+        return State.reason(r.status);
+    }
+}
+export {Text}

@@ -1,0 +1,65 @@
+import {Arena,Memory,Allocator} from "./memory.pg";
+import {Utf} from "./utf8.pg";
+struct Buffer { data:long, n:int }
+component Posix {
+    host function read(fd:int,data:long,size:long):long;
+    host function write(fd:int,data:long,size:long):long;
+    host function fopen(path:long,mode:long):long;
+    host function fileno(stream:long):int;
+    host function fclose(stream:long):int;
+    host function clock_gettime(clock:int,time:long):int;
+    host function getenv(name:long):long;
+}
+component IO {
+    function args(argc:int,argv:long):string[] {
+        let values:string[]=[];
+        for(i in 1..argc){values.push(Utf.stringOf(Memory.get64(argv+8*i)));}
+        return values;
+    }
+    function env(name:string):string {return Utf.stringOf(Posix.getenv(Utf.cstr(name)));}
+    function nanos():long {
+        let m=Arena.mark();
+        let p=Arena.alloc(16);
+        if(Posix.clock_gettime(0,p)!=0){throw "clock_gettime failed";}
+        let time=Memory.get64(p)*1000000000+Memory.get64(p+8);
+        Arena.release(m);
+        return time;
+    }
+    function read(fd:int,limit:int):Buffer {
+        let p=Arena.alloc(limit+1);let n=0;
+        while(n<=limit){
+            let got=Posix.read(fd,p+n,limit+1-n);
+            if(got<0){throw "read failed";}
+            if(got==0){break;}
+            n+=bridgeNarrow(got);
+        }
+        let b:Buffer={data:p,n:n};
+        return b;
+    }
+    function load(path:string,limit:int):Buffer {
+        let f=Posix.fopen(Utf.cstr(path),Utf.cstr("rb"));
+        if(f==0){throw "cannot open "+path;}
+        try {
+            let b=this.read(Posix.fileno(f),limit);
+            Posix.fclose(f);
+            return b;
+        }catch(e){Posix.fclose(f);throw e;}
+    }
+    function write(fd:int,p:long,size:int):void {
+        let n=0;
+        while(n<size){
+            let sent=Posix.write(fd,p+n,size-n);
+            if(sent<=0){throw "write failed";}
+            n+=bridgeNarrow(sent);
+        }
+    }
+    function print(fd:int,text:string):void {
+        let m=Arena.mark();
+        let b=Utf.encode(text);
+        this.write(fd,b.data,b.n);
+        Arena.release(m);
+    }
+    function out(text:string):void {this.print(1,text);this.print(1,"\n");}
+    function err(text:string):void {this.print(2,text);this.print(2,"\n");}
+}
+export {IO,Posix,Buffer}

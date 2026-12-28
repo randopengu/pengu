@@ -1,0 +1,13 @@
+component Example {
+    function square(x: int): int { return x*x; }
+    function main(): int {
+        let data: int[] = [1,2,3,4,5];
+        let i: int = 0;
+        let sum: int = 0;
+        while (i < data.length) {
+            sum = sum + square(data[i]);
+            i = i + 1;
+        }
+        return sum;
+    }
+}

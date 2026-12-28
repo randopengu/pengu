@@ -1,0 +1,58 @@
+// Formatting shared by the build-time compiler and the guest JIT. Keep a
+// single buffer so that long methods never build a quadratic string chain.
+struct Sink { units:int[], n:int, serial:int, limit:int }
+component IR {
+    function create(size:int):Sink {
+        let out:Sink={units:arrayFill(size,0),n:0,serial:0,limit:size};
+        return out;
+    }
+    function reserve(o:Sink,n:int):void {
+        let required=o.n+n;
+        if(required<=o.units.length){return;}
+        if(required>o.limit){throw "reachable LLVM IR budget exceeded";}
+        let size=o.units.length*2;
+        if(size<required){size=required;}
+        if(size>o.limit){size=o.limit;}
+        o.units.resize(size,0);
+    }
+    function id(o:Sink):int {return o.serial++;}
+    function text(o:Sink,s:string):void {
+        this.reserve(o,s.length);
+        let i=o.n;
+        for(ch of s){o.units[i++]=ch;}
+        o.n=i;
+    }
+    function number(o:Sink,n:int):void {
+        this.reserve(o,1);
+        if(n<0){this.text(o,StringUtils.intToString(n));return;}
+        if(n>=10){this.number(o,n/10);}
+        o.units[o.n++]=48+n%10;
+    }
+    // $ # and ~ are decimal placeholders. All other characters copy literally.
+    function fmt(o:Sink,s:string,x:int,y:int=0,z:int=0):void {
+        this.reserve(o,s.length*11+1);
+        for(ch of s){
+            if(ch==36){this.number(o,x);}
+            else if(ch==35){this.number(o,y);}
+            else if(ch==126){this.number(o,z);}
+            else{o.units[o.n++]=ch;}
+        }
+    }
+    function reg(o:Sink,id:int):void {this.fmt(o,"%v$",id);}
+    function assign(o:Sink):int {
+        let id=this.id(o);
+        this.fmt(o,"  %v$ = ",id);
+        return id;
+    }
+    function expr(o:Sink,s:string,a:int=0,b:int=0,d:int=0):int {
+        let id=this.assign(o);
+        this.fmt(o,s,a,b,d);
+        o.units[o.n++]=10;
+        return id;
+    }
+    function data(o:Sink):int[] {
+        o.units.resize(o.n,0);
+        return o.units;
+    }
+}
+export {Sink,IR}

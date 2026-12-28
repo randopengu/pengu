@@ -1,0 +1,25 @@
+import {Browser} from "packages/test/browser.pg";
+import {Assert} from "packages/test";
+import {IO,Fs,Path} from "packages/node";
+import {WebChecks} from "../../tests/web.pg";
+import {LabChecks} from "../lab/test.pg";
+
+component DemoWeb {
+    function main():void {
+        let dir=WebChecks.temp();
+        let id=WebChecks.pair(dir,"demos/web/main.pgx");
+        Assert.includes(Fs.utf8(dir+"/pair.html"),"<style>");
+        WebChecks.run(dir,["web",Path.absolute("demos/counter/Counter.pgx"),"--out","counter.html"]);
+        let second="pengu-root >> nth=1 >> ";
+        Browser.click(id,second+"text=Hit target");
+        Assert.array(Browser.values(id,"h1"),["0","100"]);
+        Browser.click(id,second+"text=Reset");
+        Assert.array(Browser.values(id,"h1"),["0","0"]);
+        Browser.visit(id,dir+"/counter.html");Browser.click(id,"pengu-root button");
+        let label=Browser.text(id,"pengu-root");
+        Assert.includes(label,"Count");Assert.includes(label,"1");
+        LabChecks.verify(id,dir);
+        Browser.clean(id);Browser.close(id);
+    }
+}
+export {DemoWeb}

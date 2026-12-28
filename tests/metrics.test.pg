@@ -1,0 +1,51 @@
+import {Assert,TestRunner} from "packages/test";
+import {MetricsExample} from "./programs/packages/metrics.pg";
+import {DecimalText} from "packages/format/decimal.pg";
+import {Counter,Histogram,Registry} from "packages/metrics";
+
+component MetricsTests {
+    function main():void {
+        let suite=TestRunner.suite("Metrics");
+        TestRunner.test(suite,"example",()=>{Assert.equal(MetricsExample.main(),42);});
+        TestRunner.test(suite,"wide counters and invalid deltas",()=>{
+            let c=Counter();let d=Counter();d.add();c.add(4294967296);c.merge(d);
+            Assert.near(c.rate(0,1.0),4294967297.0,0.0);
+            Assert.throws(()=>{c.add(-1);},"negative");
+            Assert.throws(()=>{c.add(9223372036854775807);},"overflow");
+            Assert.throws(()=>{c.rate(0,0.0);},"interval");
+        });
+        TestRunner.test(suite,"merge validation, boundaries and snapshots",()=>{
+            let bounds=[0.0,1.0];let h=Histogram(bounds);bounds[0]=100.0;
+            h.observe(-1.0);h.observe(0.0);h.observe(1.0);h.observe(3.5);
+            let copy=h.counts();copy[0]=9;
+            Assert.equal(h.counts().join(","),"2,1,1");
+            Assert.throws(()=>{h.merge(Histogram([0.0,2.0]));},"incompatible");
+            Assert.throws(()=>{Histogram([2.0,2.0]);},"increase");
+            Assert.near(h.sum(),3.5,0.0);Assert.isTrue(h.count()==4);
+        });
+        TestRunner.test(suite,"live counters and cumulative Prometheus buckets",()=>{
+            let registry=Registry();let c=Counter();let h=Histogram([-1.0,0.125]);
+            Assert.equal(registry.exportPrometheus(),"");
+            registry.counter("jobs_total",c);
+            registry.histogram("delay",h);
+            c.add(4294967297);h.observe(-1.0);h.observe(0.5);h.observe(0.125);
+            let lines=["# TYPE jobs_total counter","jobs_total 4294967297","# TYPE delay histogram",
+                "delay_bucket{le=\"-1\"} 1","delay_bucket{le=\"0.125\"} 2","delay_bucket{le=\"+Inf\"} 3",
+                "delay_sum -0.375","delay_count 3",""];
+            Assert.equal(registry.exportPrometheus(),lines.join("\n"));
+            Assert.throws(()=>{registry.counter("delay_count",c);},"duplicate");
+            Assert.throws(()=>{registry.histogram("jobs_total",h);},"duplicate");
+            Assert.throws(()=>{registry.counter("a\nb",c);},"invalid");
+            Assert.equal(registry.exportPrometheus(),lines.join("\n"));
+        });
+        TestRunner.test(suite,"decimal formatting preserves binary64 boundaries",()=>{
+            Assert.equal(DecimalText.format(bridgeF64Bits(0,1)),"5e-324");
+            Assert.equal(DecimalText.format(bridgeF64Bits(2146435071,-1)),"1.7976931348623157e+308");
+            Assert.equal(DecimalText.format(0.1),"0.1");
+            Assert.equal(DecimalText.format(-1.0/3.0),"-0.3333333333333333");
+            Assert.throws(()=>{DecimalText.format(bridgeF64Bits(2146435072,0));},"finite");
+        });
+        TestRunner.finish(suite);
+    }
+}
+export {MetricsTests}

@@ -1,0 +1,76 @@
+import {Json,System,Path} from "packages/node";
+import {Config,Predicate} from "./config.pg";
+import {Oracle} from "./oracle.pg";
+import {TrialsRandom,RandomState} from "./random.pg";
+
+struct Sample {args:int,trials:int}
+
+component Generate {
+    function integer(ty:string,i:int,rng:RandomState):int {
+        let hi=ty=="long"?"9223372036854775807":"2147483647";
+        let lo=ty=="long"?"-9223372036854775808":"-2147483648";
+        let choices=["0","1","-1","42",hi,lo,"2","-2","7","255","1024"];
+        if(i<choices.length){return Json.parse(choices[i]);}
+        return Json.integer(TrialsRandom.below(rng,201)-100);
+    }
+    function text(i:int,rng:RandomState):int {
+        let choices=["","x","🐧","A🐧B","\n","ß","0"];
+        if(i<choices.length){return Json.literal(choices[i]);}
+        let value=choices[TrialsRandom.below(rng,choices.length)];
+        let n=TrialsRandom.below(rng,4);
+        let s="";
+        for(j in 0..n){s+=value;}
+        return Json.literal(s);
+    }
+    function sample(ty:string,i:int,rng:RandomState):int {
+        if(StringUtils.endsWith(ty,"[]")){
+            let sizes=[0,1,2,4];
+            let size=i<4?sizes[i]:TrialsRandom.below(rng,10);
+            let item=StringUtils.substring(ty,0,ty.length-2);
+            let values=Json.array();
+            for(j in 0..size){Json.push(values,this.sample(item,i+j,rng));}
+            return values;
+        }
+        if(ty=="bool"){return Json.flag(i%2==1);}
+        if(ty=="string"){return this.text(i,rng);}
+        if(ty=="decimal"){return Json.real(Json.numeric(this.integer("int",i,rng))/2.0);}
+        System.require(ty=="int" || ty=="long","generated input unsupported for "+ty);
+        return this.integer(ty,i,rng);
+    }
+    function types(image:int,fn:int,c:Config):string[] {
+        let params=Json.get(fn,"params");
+        if(c.against!=""){
+            let other=Predicate.functionAt(image,c.against);
+            let same=Oracle.same(params,Json.get(other,"params")) && Json.str(fn,"result")==Json.str(other,"result");
+            System.require(same,"comparison requires matching parameter and result types");
+        }
+        let types=Json.strings(params);
+        let rank=0;
+        for(ty of types){for(ch of ty){if(ch==91){rank++;}}}
+        System.require(rank<=8,"generated array rank budget exceeded");
+        return types;
+    }
+    function inputFailure(sig:int,fn:int):bool {
+        let site=Json.get(sig,"site");
+        if(site==0 || Json.get(site,"condition")==0){return false;}
+        return Json.str(site,"function")==Json.str(fn,"name") && Json.str(site,"condition")=="input";
+    }
+    function discover(image:int,path:string,c:Config,seed:int,trials:int,seconds:int):Sample {
+        let time:long=seconds;
+        let deadline=System.now()+time*1000000000;
+        let rng=TrialsRandom.seeded(seed);
+        let fn=Predicate.functionAt(image,c.fn);
+        let types=this.types(image,fn,c);
+        let found:Sample={args:0,trials:trials};
+        for(i in 0..trials){
+            System.require(System.now()<=deadline,"test generation time limit, no conclusion");
+            let args=Json.array();
+            for(ty of types){Json.push(args,this.sample(ty,i<11?i:TrialsRandom.below(rng,40),rng));}
+            let sig=Oracle.observe(path,Path.parent(path),c,args);
+            if(sig==0 || this.inputFailure(sig,fn)){continue;}
+            found.args=args;found.trials=i+1;return found;
+        }
+        return found;
+    }
+}
+export {Generate,Sample}

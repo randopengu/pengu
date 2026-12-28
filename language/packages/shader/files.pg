@@ -1,0 +1,22 @@
+import {Fs,Path,System} from "packages/node";
+import {Scan,Source} from "packages/source";
+import {Shader,Program} from "./index.pg";
+
+component ShaderFiles {
+    function read(file:string):Source {
+        if(!Fs.file(file)){throw "Missing shader "+file;}
+        let path=Path.real(file);
+        return Scan.open(path,Fs.utf8(path).replaceAll("\r\n","\n"));
+    }
+    function resolve(origin:string,name:string):Source {
+        if(!name.endsWith(".pg")){throw "Expected a Pengu shader file with extension .pg";}
+        let rel=name.startsWith("./") || name.startsWith("../");
+        if(!rel && !name.startsWith("packages/")){throw "Use a relative or packages/ shader import";}
+        let root=rel?Path.parent(origin):System.sdk()+"/language";
+        return this.read(root+"/"+name);
+    }
+    function compile(file:string):Program {
+        return Shader.compile(this.read(file),(origin,name)=>this.resolve(origin,name));
+    }
+}
+export {ShaderFiles}

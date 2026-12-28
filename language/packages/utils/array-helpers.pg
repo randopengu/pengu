@@ -1,0 +1,133 @@
+// Array utility functions
+// Higher-order functions (predicate, mapper) are now supported via function types
+
+component ArrayUtils {
+    function includes<T>(array: T[], item: T): bool {
+        let i = 0;
+        while (i < array.length) {
+            if (array[i] == item) {
+                return true;
+            }
+            i = i + 1;
+        }
+        return false;
+    }
+    
+    function indexOf<T>(array: T[], item: T): int {
+        let i = 0;
+        while (i < array.length) {
+            if (array[i] == item) {
+                return i;
+            }
+            i = i + 1;
+        }
+        return -1;
+    }
+    
+    function count<T>(array: T[], item: T): int {
+        let count = 0;
+        let i = 0;
+        while (i < array.length) {
+            if (array[i] == item) {
+                count = count + 1;
+            }
+            i = i + 1;
+        }
+        return count;
+    }
+    
+    function reverse<T>(array: T[]): T[] {
+        const result: T[] = [];
+        let i = array.length - 1;
+        while (i >= 0) {
+            result[result.length] = array[i];
+            i = i - 1;
+        }
+        return result;
+    }
+    
+    function slice<T>(array: T[], start: int, end: int): T[] {
+        const result: T[] = [];
+        let i = start;
+        while (i < end && i < array.length) {
+            result[result.length] = array[i];
+            i = i + 1;
+        }
+        return result;
+    }
+    
+    // Higher-order functions with function types
+    function find<T>(array: T[], predicate: (T) => bool): T? {
+        let i = 0;
+        while (i < array.length) {
+            if (predicate(array[i])) {
+                return array[i];
+            }
+            i = i + 1;
+        }
+        return null;
+    }
+    
+    function filter<T>(array: T[], predicate: (T) => bool): T[] {
+        const result: T[] = [];
+        let i = 0;
+        while (i < array.length) {
+            if (predicate(array[i])) {
+                result[result.length] = array[i];
+            }
+            i = i + 1;
+        }
+        return result;
+    }
+    
+    function map<T, R>(array: T[], mapper: (T) => R): R[] {
+        const result: R[] = [];
+        let i = 0;
+        while (i < array.length) {
+            result[result.length] = mapper(array[i]);
+            i = i + 1;
+        }
+        return result;
+    }
+    
+    function reduce<T, R>(array: T[], reducer: (R, T) => R, initial: R): R {
+        let accumulator = initial;
+        let i = 0;
+        while (i < array.length) {
+            accumulator = reducer(accumulator, array[i]);
+            i = i + 1;
+        }
+        return accumulator;
+    }
+    
+    function forEach<T>(array: T[], callback: (T) => void): void {
+        let i = 0;
+        while (i < array.length) {
+            callback(array[i]);
+            i = i + 1;
+        }
+    }
+    
+    function some<T>(array: T[], predicate: (T) => bool): bool {
+        let i = 0;
+        while (i < array.length) {
+            if (predicate(array[i])) {
+                return true;
+            }
+            i = i + 1;
+        }
+        return false;
+    }
+    
+    function every<T>(array: T[], predicate: (T) => bool): bool {
+        let i = 0;
+        while (i < array.length) {
+            if (!predicate(array[i])) {
+                return false;
+            }
+            i = i + 1;
+        }
+        return true;
+    }
+}
+

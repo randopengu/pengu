@@ -1,0 +1,95 @@
+import {Model,Program,Op} from "../image/model.pg";
+import {Graph} from "../image/graph.pg";
+import {Verify} from "../image/verify.pg";
+import {Arena} from "../sys/memory.pg";
+import {Runtime} from "../vm/runtime.pg";
+import {Check,Fixture} from "./check.pg";
+
+component TaskTests {
+    function program():Program {
+        let p=Model.program();
+        let f=Fixture.add(p,"work",[Fixture.local(0),Fixture.intValue(2),Fixture.binary(42),Fixture.ret()],1,false);
+        f.locals=[1];f.params=1;
+        let g=Fixture.add(p,"main",[Fixture.intValue(10),Fixture.op(42,0,0),Fixture.intValue(11),Fixture.op(42,0,1),
+            Fixture.op(43,1),Fixture.op(43,0),Fixture.binary(43),Fixture.ret()]);
+        g.tasks=true;return p;
+    }
+    function valid():void {
+        let p=this.program();Verify.program(p);
+        Check.number(p.methods[0].bound,4,"async finite bound");
+        Check.number(Graph.reachable(p,1)[1],0,"task dependency");
+        Check.tiers(p,"main","42");
+        for(tier in 0..2){
+            let s=Runtime.open(p,2,tier,0,2);
+            try{
+                let r=Check.value(s,"main","42");
+                Check.number(r.fuel,999984,"async fuel");
+                let w=s.counters.workers;
+                Check.number(w[7],2,"launch count");
+                Check.number(w[8],2,"collected futures");
+                Check.number(w[10],2,"max pending futures");
+                Check.number(w[6],tier,"native worker compilation");
+            }finally{Runtime.close(s);}
+        }
+    }
+    function linear():void {
+        let p=this.program();let c=p.methods[1].code;
+        c[5]=Fixture.intValue(0);Check.reject(p,"unawaited future","exactly once");
+        c[5]=Fixture.op(43,1);Check.reject(p,"repeated await","repeated await");
+        c[5]=Fixture.op(43,0);c[3].y=0;Check.reject(p,"reused slot","slot reused");
+        c[3].y=16;Check.reject(p,"slot count","future slot");
+        c[3].y=1;p.methods[1].tasks=false;Check.reject(p,"outside coordinator");
+        p.methods[1].tasks=true;
+        Fixture.add(p,"caller",[Fixture.op(17,1),Fixture.ret()]);
+        Check.reject(p,"nested coordinator","nested call");
+    }
+    function pure():void {
+        let p=this.program();
+        p.globals.push(Fixture.variable("total",1,3));
+        let f=p.methods[0];f.code[0]=Fixture.op(31,0);
+        Check.reject(p,"shared state worker","pure");
+        f.code=[Fixture.cell(2,1),Fixture.op(19,0),Fixture.intValue(5),Fixture.ret()];
+        Check.reject(p,"cyclic async kernel","finite acyclic");
+    }
+    function ownership():void {
+        let p=this.program();let f=p.methods[1];
+        f.code=[Fixture.cell(2,1),Fixture.op(19,4),Fixture.intValue(1),Fixture.op(42,0,0),
+            Fixture.intValue(42),Fixture.ret()];
+        Check.reject(p,"future join","ownership differs");
+        // All sixteen pending bits plus all sixteen used bits must not
+        // collide with the sentinel for an unseen branch.
+        let code:Op[]=[];
+        for(i in 0..16){code.push(Fixture.intValue(i));code.push(Fixture.op(42,0,i));}
+        for(i in 0..16){code.push(Fixture.op(43,i));code.push(Fixture.op(20));}
+        code.push(Fixture.intValue(42));code.push(Fixture.ret());
+        f.code=code;Verify.program(p);
+        Check.tiers(p,"main","42");
+        code.insert(32,Fixture.cell(2,1));code.insert(33,Fixture.op(19,36));
+        Check.reject(p,"all slots join","ownership differs");
+    }
+    function workers():void {
+        let p=this.program();let f=p.methods[1];f.tasks=false;
+        let map=Fixture.op(44,0,0,1);
+        f.code=[Fixture.intValue(6),Fixture.intValue(8),Fixture.intValue(7),Fixture.op(5,1001,3),Fixture.intValue(0),map,Fixture.ret()];
+        Check.reject(p,"zero workers");map.y=17;Check.reject(p,"worker limit");map.y=4;
+        Verify.program(p);
+        for(tier in 0..2){
+            let s=Runtime.open(p,2,tier,0,2);
+            try{
+                Check.value(s,"main","42");
+                Check.number(s.counters.workers[0],1,"map batches");
+                Check.number(s.counters.workers[2],3,"worker chunks");
+            }finally{Runtime.close(s);}
+        }
+        Fixture.add(p,"startup",[Fixture.op(17,1),Fixture.op(20),Fixture.ret()],3,false);
+        p.lifecycle=[2];Check.reject(p,"startup tasks","startup");
+    }
+    function run():void {
+        let m=Arena.mark();
+        this.valid();Arena.release(m);
+        this.linear();this.pure();Arena.release(m);
+        this.ownership();Arena.release(m);
+        this.workers();
+    }
+}
+export {TaskTests}

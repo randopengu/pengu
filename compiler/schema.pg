@@ -1,0 +1,36 @@
+import {C, Context, Layout} from "./context.pg";
+import {Lexer} from "./lexer.pg";
+import {Write} from "./write.pg";
+import {Layouts} from "./layouts.pg";
+
+component Schema {
+    function describe(c:C,item:Layout):void {
+        Write.name(c,item.name);
+        Write.word(c,item.size);
+        Write.word(c,item.fields.length);
+        let i=0;
+        while(i<item.fields.length){
+            let part=item.fields[i];
+            Write.name(c,part.name);
+            Write.word(c,part.start);
+            if(part.kind==1){Write.word(c,-1);}
+            else{Write.word(c,part.kind-10000);}
+            Write.word(c,part.stride);
+            Write.word(c,part.count);
+            i=i+1;
+        }
+    }
+    function read(src:int[]):int[] {
+        let empty:int[][]=[];
+        let c=Context.create(src,[src.length],empty,empty);
+        try {
+            Lexer.scan(c);
+            while(Context.peek(c)!=0){Layouts.parse(c);}
+            Write.word(c,c.layouts.length);
+            let i=0;
+            while(i<c.layouts.length){this.describe(c,c.layouts[i]);i=i+1;}
+            return Context.done(c);
+        }catch(e){return Context.problem(c);}
+    }
+}
+export {Schema}

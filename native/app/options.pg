@@ -1,0 +1,108 @@
+import {IO,Buffer} from "../sys/io.pg";
+import {Read} from "../sys/read.pg";
+import {JSON,Json} from "../sys/json.pg";
+import {Parse} from "../sys/parse.pg";
+import {Utf,Bytes} from "../sys/utf8.pg";
+
+struct Options {
+    rank:string,debugMap:string,stepMode:bool,debugJson:bool,
+    profile:string,functionsOnly:bool,file:string,name:string,args:Json[],sqlite:bool,files:bool,stdio:bool,arena:int,irLimit:int,diagnose:bool,mode:string,
+    repeat:int,threshold:int,osr:int,fuel:int,stats:bool,graph:bool,compilerInput:bool,stdinArgs:bool
+}
+struct Args { list:string[],i:int }
+component OptionsAPI {
+    function next(a:Args,name:string):string {
+        if(a.i>=a.list.length){throw "missing "+name;}
+        return a.list[a.i++];
+    }
+    function number(a:Args,name:string,low:int,high:int):int {
+        let text=this.next(a,name);
+        try{
+            if(text.length==0){throw "empty argument";}
+            let v=Parse.i32(text);
+            if(v>=low && v<=high){return v;}
+        }catch(e){throw "invalid "+name;}
+        throw "invalid "+name;
+    }
+    function buffer(s:string):Buffer {
+        let p=Utf.cstr(s);
+        let b:Buffer={data:p,n:bridgeNarrow(Bytes.strlen(p))};return b;
+    }
+    function arguments(b:Buffer,compiler:bool=false):Json[] {
+        if(b.n>4194304){throw "argument byte limit";}
+        let cursor=Read.fromBuffer(b);
+        if(compiler){cursor.budget=JSON.compilerValues();}
+        return JSON.check(JSON.parse(cursor),7).items;
+    }
+    function limit(o:Options,a:Args,flag:string):void {
+        if(flag=="--arena-mib"){o.arena=this.number(a,"temporary arena MiB",2,64);}
+        else if(flag=="--jit-ir-mib"){o.irLimit=this.number(a,"LLVM IR MiB",2,32);}
+        else if(flag=="--repeat"){o.repeat=this.number(a,"repeat",1,10000);}
+        else if(flag=="--threshold"){o.threshold=this.number(a,"threshold",1,100000);}
+        else if(flag=="--osr-threshold"){o.osr=this.number(a,"OSR threshold",0,1000000);}
+        else if(flag=="--fuel"){o.fuel=this.number(a,"fuel",1,1000000000);}
+        else{throw "unknown flag "+flag;}
+    }
+    function debug(o:Options,a:Args,flag:string):void {
+        if(flag=="--debug-rank"){o.rank=this.next(a,flag);return;}
+        if(flag=="--debug-map"){o.debugMap=this.next(a,flag);return;}
+        if(flag=="--interactive"){o.stepMode=true;return;}
+        if(flag=="--debug-json"){o.debugJson=true;return;}
+        this.limit(o,a,flag);
+    }
+    function mode(o:Options,a:Args,flag:string):void {
+        if(flag=="--profile-map"){o.profile=this.next(a,flag);return;}
+        if(flag=="--functions-only"){o.functionsOnly=true;return;}
+        if(flag=="--vm"){o.threshold=0;return;}
+        if(flag=="--jit"){o.threshold=1;return;}
+        if(flag=="--check" || flag=="--list" || flag=="--describe-image" || flag=="--emit-ir"){
+            if(o.mode!=""){throw "choose one image inspection mode";}
+            o.mode=flag;return;
+        }
+        this.debug(o,a,flag);
+    }
+    function option(o:Options,a:Args,flag:string):void {
+        if(flag=="--args"){o.stdinArgs=false;o.args=this.arguments(this.buffer(this.next(a,flag)));}
+        else if(flag=="--args-stdin"){o.stdinArgs=true;}
+        else if(flag=="--compiler-input"){o.compilerInput=true;}
+        else if(flag=="--sqlite"){o.sqlite=true;}
+        else if(flag=="--files"){o.files=true;}
+        else if(flag=="--stdio"){o.stdio=true;}
+        else if(flag=="--stats"){o.stats=true;}
+        else if(flag=="--reactivity"){o.graph=true;}
+        else if(flag=="--failure-site"){o.diagnose=true;}
+        else{this.mode(o,a,flag);}
+    }
+    function parse(args:string[]):Options {
+        if(args.length==0){throw "usage: pengu-run-native FILE.pgi [FUNCTION] [--args JSON] [--vm|--jit] [--sqlite] [--files] [--stdio] [--repeat N] [--stats] [--check|--emit-ir|--list]";}
+        let a:Args={list:args,i:1};
+        let o:Options={profile:"",functionsOnly:false,file:args[0],name:"main",args:[],sqlite:false,files:false,stdio:false,arena:2,irLimit:2,diagnose:false,mode:"",
+            repeat:1,threshold:32,osr:1024,fuel:1000000,stats:false,graph:false,compilerInput:false,stdinArgs:false,
+            rank:"",debugMap:"",stepMode:false,debugJson:false};
+        if(a.i<args.length && !StringUtils.startsWith(args[a.i],"--")){o.name=args[a.i++];}
+        while(a.i<args.length){this.option(o,a,args[a.i++]);}
+        if(!StringUtils.endsWith(o.file,".pgi")){throw "expected a .pgi image, use pengu run for source";}
+        if(o.compilerInput && !o.stdinArgs){throw "--compiler-input requires --args-stdin";}
+        this.validate(o);
+        if(o.stdinArgs){o.args=this.arguments(IO.read(0,4194304),o.compilerInput);}
+        return o;
+    }
+    function consoleConflict(o:Options):bool {return o.stepMode && (o.debugJson || o.stdinArgs);}
+    function unsupported(o:Options):bool {return o.threshold!=0 || o.repeat!=1 || o.stats || o.graph || o.mode!="" || o.profile!="";}
+    function validateDebug(o:Options):void {
+        if(o.debugMap!=""){
+            if(this.unsupported(o)){
+                throw "debug requires a single VM run";
+            }
+            if(this.consoleConflict(o)){throw "debug console requires its own stdin";}
+        }else if(o.stepMode || o.debugJson || o.rank!=""){throw "missing debug map";}
+    }
+    function validate(o:Options):void {
+        if(o.stdio && (o.stdinArgs || o.stepMode)){throw "--stdio requires its own stdin";}
+        this.validateDebug(o);
+        if(o.profile!=""){
+            if(o.threshold>1 || o.mode!="" || o.stats || o.graph){throw "profiling requires --vm or --jit";}
+        }else if(o.functionsOnly){throw "use pengu profile with --functions-only";}
+    }
+}
+export {Options,OptionsAPI}

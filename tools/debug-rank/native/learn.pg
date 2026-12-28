@@ -1,0 +1,81 @@
+import {Tiny} from "../../../native/debug/net.pg";
+import {Candidate} from "../../../native/debug/features.pg";
+
+struct Sample {gold:int,rows:Candidate[]}
+struct Workspace {h:decimal[][],scores:decimal[],grad:decimal[]}
+
+component Fit {
+    // Softmax only evaluates non-positive offsets. Reduce to [-1/16,0],
+    // sum twelve terms, then square back. This keeps the kernel host-free.
+    function expOffset(value:decimal):decimal {
+        let x=value;
+        if(x< -64.0){return 0.0;}
+        let halves=0;
+        while(x< -0.0625){x=x*0.5;halves++;}
+        let total=1.0;
+        for(let k=12;k>0;k--){total=1.0+x*total/k;}
+        for(i in 0..halves){total=total*total;}
+        return total;
+    }
+    function initial():decimal[] {
+        let seed=107;let w:decimal[]=[];
+        for(i in 0..Tiny.size()){
+            seed=seed*48271%32749;
+            w.push(seed/65536.0-0.25);
+        }
+        return w;
+    }
+    function workspace(data:Sample[]):Workspace {
+        let n=0;
+        for(e of data){if(e.rows.length>n){n=e.rows.length;}}
+        let h:decimal[][]=[];
+        for(i in 0..n){h.push(arrayFill(Tiny.units(),0.0));}
+        let work:Workspace={h:h,scores:arrayFill(n,0.0),grad:arrayFill(Tiny.size(),0.0)};
+        return work;
+    }
+    function backward(w:decimal[],x:decimal[],h:decimal[],error:decimal,grad:decimal[]):void {
+        for(j in 0..Tiny.units()){
+            let base=j*Tiny.stride();let bias=base+Tiny.width();
+            let d=1.0-Tiny.abs(h[j]);
+            let delta=error*w[bias+1]*d*d;
+            for(k in 0..Tiny.width()){grad[base+k]+=delta*x[k];}
+            grad[bias]+=delta;
+            grad[bias+1]+=error*h[j];
+        }
+    }
+    // Cross entropy over all candidate writes in this trace, one known mutation.
+    function step(e:Sample,w:decimal[],tmp:Workspace,rate:decimal):void {
+        let scores=tmp.scores;let n=e.rows.length;
+        let peak=0.0;
+        for(i in 0..n){
+            scores[i]=Tiny.score(w,e.rows[i].values,tmp.h[i]);
+            if(i==0 || scores[i]>peak){peak=scores[i];}
+        }
+        let mass=0.0;
+        for(i in 0..n){scores[i]=this.expOffset(scores[i]-peak);mass+=scores[i];}
+        for(k in 0..w.length){tmp.grad[k]=0.0;}
+        for(i in 0..n){
+            let error=scores[i]/mass-(i==e.gold?1.0:0.0);
+            this.backward(w,e.rows[i].values,tmp.h[i],error,tmp.grad);
+        }
+        for(k in 0..w.length){w[k]-=rate*(tmp.grad[k]+0.001*w[k]);}
+    }
+    function train(data:Sample[]):decimal[] {
+        let w=this.initial();let tmp=this.workspace(data);let seed=101;
+        let usable=0;
+        for(e of data){if(e.gold>=0 && e.rows.length>1){usable++;}}
+        if(usable==0){throw "No trainable rankings";}
+        for(epoch in 0..48){
+            let rate=0.035/(1.0+epoch*0.06);
+            for(let i=data.length-1;i>0;i--){
+                seed=seed*48271%32749;
+                let j=seed%(i+1);let item=data[j];data[j]=data[i];data[i]=item;
+            }
+            for(e of data){
+                if(e.gold>=0 && e.rows.length>1){this.step(e,w,tmp,rate);}
+            }
+        }
+        return w;
+    }
+}
+export {Fit,Sample}

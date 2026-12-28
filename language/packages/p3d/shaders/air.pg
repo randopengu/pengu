@@ -1,0 +1,28 @@
+shader library Air {
+// Integrate a soft light shaft up to the visible surface. Distance to the
+// beam axis is quadratic along the camera ray, with a finite depth interval.
+function p3Shaft(eye:vec3,ray:vec3,lengthToSurface:f32,center:vec3,axis:vec3,width:f32,height:f32):f32{
+    let origin:vec3=eye-center;
+    let po:vec3=origin-axis*dot(origin,axis);
+    let pd:vec3=ray-axis*dot(ray,axis);
+    let a:f32=max(.0001,dot(pd,pd));
+    let t:f32=-dot(po,pd)/a;
+    let closest:vec3=po+t*pd;
+    let r2:f32=width*width;
+    let diff:f32=r2-dot(closest,closest);
+    if(diff<=0.)return 0.;
+    let dt:f32=sqrt(diff/a);
+    let lo:f32=max(0.,t-dt), hi:f32=min(lengthToSurface,t+dt);
+    if(lo>=hi)return 0.;
+    let x:f32=lo-t,y:f32=hi-t;
+    let integral:f32=(diff*(y-x)-a*(y*y*y-x*x*x)/3.)/r2;
+    let altitude:f32=abs(dot(origin+ray*(lo+hi)*.5,axis));
+    return integral*(1.-smoothstep(height*.55,height,altitude))/(2.*width);
+}
+function p3Halo(eye:vec3,ray:vec3,depth:f32,lamp:vec3,radius:f32):f32{
+    let delta:vec3=lamp-eye;
+    let t:f32=clamp(dot(ray,delta),0.,depth);
+    let d:vec3=delta-ray*t;
+    return max(0.,1.-length(d)/radius);
+}
+}

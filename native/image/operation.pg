@@ -1,0 +1,122 @@
+import {Owned} from "./owned.pg";
+import {Op,Ty} from "./model.pg";
+import {Out,Writer} from "../sys/writer.pg";
+
+struct Names { ops:string[],arrays:string[],texts:string[],intrinsics:string[],owned:string[] }
+component Operation {
+    function names():Names {
+        let n:Names={
+            ops:["","const","const","local","store","array","array_op","len","index","set_index",
+                "text","text_op","record","field","set_field","binary","unary","call","jump","false",
+                "drop","ret","trap","assert","log","cast","const","const","catch_call","throw",
+                "const","state","set_state","intrinsic","intrinsic","intrinsic","const","pack","is_variant",
+                "unpack","make_closure","invoke","spawn","await","worker_map","cast","read_for_update","rust_string_op"],
+            owned:Owned.names(),
+            arrays:["repeat","push","pop","insert","remove","resize","slice"],
+            texts:["concat","equal","not_equal","length","char_at","substring","replace","replace_all",
+                "split","join","int_to_text","long_to_text","is_empty","starts_with","ends_with","contains",
+                "index_of","from_units"],
+            intrinsics:["bridgeF32Bits","bridgeF64Bits","bridgeI64Bits","bridgeSignExtend","bridgeZeroExtend",
+                "bridgeNarrow","bridgeRoundF32","bridgeF32Sqrt","bridgeF64Sqrt","bridgeF64Abs","bridgeF32ToBits",
+                "bridgeF64Hi","bridgeF64Lo","bridgeF32Add","bridgeF32Sub","bridgeF32Mul","bridgeF32Div",
+                "bridgeU32Div","bridgeU32Rem","bridgeU32Shr","bridgeU32Lt","bridgeU32Le","bridgeU32Gt",
+                "bridgeU32Ge","dotI8F32x32","portNumber","portReal","portInteger","portWords","portReals",
+                "portCheck","portRead","portMap","portDispatch","portReadPacked","dotPackedI8F32x32",
+                "hostInvoke","fixedIndex"]
+        };
+        return n;
+    }
+    function bits(o:Writer,v:long):void {
+        Out.byte(o,34);
+        if(v>=0){Out.number(o,v);}
+        else{
+            let half=(v>>1)&9223372036854775807;
+            Out.number(o,half/5);
+            Out.byte(o,48+bridgeNarrow((half%5)*2+(v&1)));
+        }
+        Out.byte(o,34);
+    }
+    function kind(n:Names,q:Op):string {
+        if(q.tag==47){return n.owned[q.x];}
+        if(q.tag==6){return n.arrays[q.y];}
+        if(q.tag==11){return n.texts[q.x];}
+        if(q.tag!=15 && q.tag!=16){return "";}
+        if(q.x==65536){return "udiv";}
+        if(q.x<256){return StringUtils.fromUnits([q.x]);}
+        return StringUtils.fromUnits([q.x/256,q.x%256]);
+    }
+    function number(o:Writer,key:string,value:int):void {
+        Out.byte(o,44);Out.key(o,key);
+        if(value<0){Out.raw(o,"null");}
+        else{Out.number(o,value);}
+    }
+    function ty(o:Writer,t:int):void {Out.raw(o,",\"ty\":");Out.text(o,Ty.name(t));}
+    function constant(o:Writer,q:Op):void {
+        this.ty(o,q.x);
+        Out.raw(o,",\"bits\":");this.bits(o,q.bits);
+    }
+    function literal(o:Writer,s:string):void {
+        Out.raw(o,",\"units\":[");
+        for(i in 0..s.length){Out.comma(o,i);Out.number(o,s[i]);}
+        Out.byte(o,93);
+    }
+    function slot(k:int):bool {return k==3 || k==4 || k==31 || k==32 || k==43;}
+    function special(o:Writer,n:Names,q:Op):void {
+        let k=q.tag;
+        if(k==10){this.literal(o,q.text);return;}
+        if(this.slot(k)){this.number(o,"slot",q.x);return;}
+        if(k==17 || k==28){this.number(o,"function",q.x);if(k==28){this.number(o,"handler",q.y);}return;}
+        if(k==18 || k==19){this.number(o,"to",q.x);return;}
+        if(k==29){this.number(o,"handler",q.x);return;}
+        this.more(o,n,q);
+    }
+    function more(o:Writer,n:Names,q:Op):void {
+        let k=q.tag;
+        if(k==25 || k==45){
+            Out.raw(o,",\"from\":");Out.text(o,Ty.name(k==25?1:q.x));
+            Out.raw(o,",\"to\":");Out.text(o,Ty.name(k==25?q.x:q.y));return;
+        }
+        if(bridgeU32Lt(k-33,3)){
+            Out.raw(o,",\"name\":");Out.text(o,n.intrinsics[k==35?q.x:k+3]);return;
+        }
+        if(k==40){this.number(o,"target",q.x);return;}
+        if(k==42 || k==44){this.task(o,q);return;}
+        this.typed(o,q);
+    }
+    function task(o:Writer,q:Op):void {
+        this.number(o,"function",q.x);
+        if(q.tag==42){this.number(o,"slot",q.y);return;}
+        this.number(o,"workers",q.y);
+        Out.raw(o,",\"sum\":");Out.boolValue(o,q.z==1);
+    }
+    function typed(o:Writer,q:Op):void {
+        let k=q.tag;
+        this.ty(o,q.x);
+        if(k==5){this.number(o,"count",q.y);}
+        if(k==13 || k==14 || k==46){this.number(o,"field",q.y);}
+        if(k>=37 && k<=39){this.number(o,"member",q.y);}
+        if(k==41){this.number(o,"handler",q.y);}
+    }
+    function operands(o:Writer,n:Names,q:Op):void {
+        let k=q.tag;
+        if(k>=20 && k<=23){return;}
+        if(n.ops[k]=="const"){this.constant(o,q);return;}
+        let kind=this.kind(n,q);
+        if(kind!=""){
+            if(k==6){this.ty(o,q.x);}
+            Out.raw(o,",\"kind\":");Out.text(o,kind);
+            if(k==15 || k==16){this.ty(o,q.y);}
+            return;
+        }
+        this.special(o,n,q);
+    }
+    function write(o:Writer,n:Names,q:Op):void {
+        Out.raw(o,"{\"op\":");Out.text(o,n.ops[q.tag]);
+        this.operands(o,n,q);
+        Out.byte(o,125);
+    }
+    function same(a:Op,b:Op):bool {
+        return a.tag==b.tag && a.x==b.x && a.y==b.y && a.z==b.z && a.bits==b.bits && a.text==b.text;
+    }
+}
+export {Names,Operation}

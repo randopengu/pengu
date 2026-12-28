@@ -1,0 +1,15 @@
+component TypedCounter {
+    state { count: int = 0; name: string = "Guest"; }
+    relation doubled(): int { this.count * 2 }
+    relation title(): string { "Count: " + this.count }
+    function increment(): void { this.count = this.count + 1; }
+    render {
+        <div>
+            <span>{this.name}</span>
+            <span>{this.count}</span>
+            <span>{this.doubled}</span>
+            <span>{this.title}</span>
+            <button on:click={this.increment}>{"Increment"}</button>
+        </div>
+    }
+}

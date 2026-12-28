@@ -1,0 +1,62 @@
+// Memory utilities — bulk operations on WASM linear memory
+// Analogous to java.util.Arrays / System.arraycopy
+
+component Memory {
+    // Fill count i32 slots starting at addr with val
+    // Memory.fill(0x2000, 0, 1000) — zero out 1000 cells
+    function fill(addr: int, val: int, count: int): void {
+        let i: int = 0;
+        while (i < count) {
+            memStore(addr + i * 4, val);
+            i = i + 1;
+        }
+    }
+
+    // Copy count i32 slots from src to dst
+    // Memory.copy(srcAddr, dstAddr, 500)
+    function copy(src: int, dst: int, count: int): void {
+        let i: int = 0;
+        while (i < count) {
+            memStore(dst + i * 4, memLoad(src + i * 4));
+            i = i + 1;
+        }
+    }
+
+    // Expand a bitmask int into consecutive i32 cells
+    // Each set bit becomes 1 in the corresponding i32 slot
+    // Memory.expandRow(0x2000, 0b110, 3) → [0, 1, 1]
+    function expandRow(addr: int, mask: int, width: int): void {
+        let x: int = 0;
+        while (x < width) {
+            let shifted: int = mask >> x;
+            let bit: int = shifted % 2;
+            if (bit < 0) { bit = 0 - bit; }
+            memStore(addr + x * 4, bit);
+            x = x + 1;
+        }
+    }
+
+    // Compact consecutive i32 cells back into a bitmask
+    function compactRow(addr: int, width: int): int {
+        let mask: int = 0;
+        let x: int = 0;
+        while (x < width) {
+            let val: int = memLoad(addr + x * 4);
+            if (val == 1) {
+                mask = mask + (1 << x);
+            }
+            x = x + 1;
+        }
+        return mask;
+    }
+
+    // Load i32 from address
+    function load(addr: int): int {
+        return memLoad(addr);
+    }
+
+    // Store i32 to address
+    function store(addr: int, val: int): void {
+        memStore(addr, val);
+    }
+}

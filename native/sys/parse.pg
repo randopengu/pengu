@@ -1,0 +1,106 @@
+import {Memory,Arena,Pointer} from "./memory.pg";
+import {Utf} from "./utf8.pg";
+component Locale {
+    host function strtod(s:long,endp:long):decimal;
+    host function strtof(s:long,endp:long):f32;
+}
+component Variadic {
+    host function snprintf(p:long,n:long,fmt:long,precision:int,x:decimal):int;
+}
+component Parse {
+    function digit(c:int):bool {return c>=48 && c<=57;}
+    function integer(s:string):long {
+        if(s.length==0){throw "invalid integer";}
+        let neg=s[0]==45;
+        let i=neg || s[0]==43?1:0;
+        if(i==s.length){throw "invalid integer";}
+        let v:long=0;
+        while(i<s.length){
+            let d=s[i++]-48;
+            if(d<0 || d>9){throw "invalid integer";}
+            this.limit(v,d,neg);
+            v=v*10-d;
+        }
+        return neg?v:-v;
+    }
+    function limit(v:long,d:int,negative:bool):void {
+        if(v< -922337203685477580 || (v== -922337203685477580 && d>(negative?8:7))){
+            throw "integer out of range";
+        }
+    }
+    function i32(s:string):int {
+        let n=this.integer(s);
+        if(n< -2147483648 || n>2147483647){throw "expected i32";}
+        return bridgeNarrow(n);
+    }
+    function finite(x:decimal):bool {return (bridgeF64Hi(x)&2146435072)!=2146435072;}
+    function real(s:string):decimal {
+        if(s.length==0 || s[0]<=32){throw "invalid decimal";}
+        let m=Arena.mark();
+        let p=Utf.cstr(s);let end=Arena.alloc(8);
+        let n=Locale.strtod(p,end);
+        if(Memory.get64(end)!=p+s.length){throw "invalid decimal";}
+        Arena.release(m);
+        return n;
+    }
+    function floatBits(s:string):long {
+        if(s.length==0 || s[0]<=32){throw "invalid f32";}
+        let m=Arena.mark();
+        let p=Utf.cstr(s);let end=Arena.alloc(8);
+        let n=Locale.strtof(p,end);
+        if(Memory.get64(end)!=p+s.length){throw "invalid f32";}
+        Arena.release(m);
+        return bridgeZeroExtend(bridgeF32ToBits(n));
+    }
+    function roundTrip(x:decimal,single:bool):string {
+        if(x!=x){return "NaN";}
+        if(!this.finite(x)){return x<0.0?"-Infinity":"Infinity";}
+        let p=Arena.alloc(64);let fmt=Utf.cstr("%.*g");
+        let end=single?10:18;
+        for(i in 1..end){
+            let n=Variadic.snprintf(p,64,fmt,i,x);
+            if(n<0 || n>=64){throw "decimal formatting failed";}
+            let value=single?Locale.strtof(p,0) as decimal:Locale.strtod(p,0);
+            if(value==x){return Utf.decode(p,n);}
+        }
+        throw "unrepresentable decimal";
+    }
+    function zeros(n:int):string {return StringUtils.fromUnits(arrayFill(n,48));}
+    function fixed(s:string,at:int,power:int,json:bool):string {
+        let units:int[]=[];
+        for(i in 0..at){if(s[i]!=45 && s[i]!=46){units.push(s[i]);}}
+        let digits=StringUtils.fromUnits(units);
+        let sign=s[0]==45?"-":"";
+        let n=power+1;
+        if(n<=0){return sign+"0."+this.zeros(-n)+digits;}
+        if(n>=digits.length){return sign+digits+this.zeros(n-digits.length)+(json?".0":"");}
+        return sign+StringUtils.substring(digits,0,n)+"."+StringUtils.substring(digits,n,digits.length);
+    }
+    // Match the wire representation of a floating value. Keep the type
+    // visible on integral numbers and use an unpadded, signed exponent.
+    function render(x:decimal,json:bool,single:bool=false):string {
+        let text=this.roundTrip(x,single);
+        if(!this.finite(x)){return text;}
+        let dot=false;let at=0;
+        while(at<text.length && text[at]!=101){if(text[at]==46){dot=true;}at++;}
+        if(at==text.length){return json && !dot?text+".0":text;}
+        let power=this.i32(StringUtils.substring(text,at+1,text.length));
+        return this.exponent(text,at,power,json);
+    }
+    function exponent(text:string,at:int,power:int,json:bool):string {
+        if(!json || (power>= -5 && power<16)){return this.fixed(text,at,power,json);}
+        return StringUtils.substring(text,0,at)+"e"+(power<0?"":"+")+power;
+    }
+    function shortest(x:decimal):string {return this.render(x,true);}
+    function display(x:decimal):string {
+        if(x==x && !this.finite(x)){return x<0.0?"-inf":"inf";}
+        return this.render(x,false);
+    }
+    function display32(bits:int):string {
+        let x=bridgeF32Bits(bits);
+        if(!this.finite(x)){return this.display(x);}
+        return this.render(x,false,true);
+    }
+    function boolText(x:bool):string {return x?"true":"false";}
+}
+export {Parse}

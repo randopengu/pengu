@@ -1,0 +1,28 @@
+import {Assert,TestRunner} from "packages/test";
+import {JsonRpcExample} from "./programs/packages/jsonrpc.pg";
+import {JsonRpc} from "packages/jsonrpc";
+
+component JsonRpcTests {
+    function main():void {
+        let suite=TestRunner.suite("JsonRpc");
+        TestRunner.test(suite,"example",()=>{Assert.equal(JsonRpcExample.main(),42);});
+        TestRunner.test(suite,"batch item errors and null id",()=>{
+            let request=JsonRpc.request("null","a\"b","[]");
+            let items=JsonRpc.parseBatch("[3,"+request+",{}]");
+            Assert.equal(items[0].code,"-32600");
+            Assert.equal(items[1].method,"a\"b");
+            Assert.equal(items[1].kind,"request");
+            Assert.equal(items[2].kind,"invalid");
+        });
+        TestRunner.test(suite,"validation",()=>{
+            Assert.throws(()=>{JsonRpc.batch([]);},"empty");
+            Assert.throws(()=>{JsonRpc.request("true","read");},"id");
+            Assert.throws(()=>{JsonRpc.notification("go","1");},"params");
+            Assert.throws(()=>{JsonRpc.parse("{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":null,\"error\":null}");},"response");
+            Assert.throws(()=>{JsonRpc.result("0","1,\"extra\":true");},"trailing");
+            Assert.throws(()=>{JsonRpc.parse("{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":1.1}}");},"integer");
+        });
+        TestRunner.finish(suite);
+    }
+}
+export {JsonRpcTests}

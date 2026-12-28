@@ -1,0 +1,44 @@
+import layout "./frame.pgl";
+import {Fixed} from "packages/p3d/math/fixed.pg";
+// Actors are vertical cylinders. The renderer and shots can use wider bounds
+// for extremities. Actor centres and level dimensions are in centimetres.
+component Bodies {
+    function radius(kind:int):int {
+        if(kind==4){return 34;}
+        if(kind==3){return 157;}
+        if(kind==2){return 53;}
+        return 46;
+    }
+    function half(kind:int):int {
+        if(kind==4){return 91;}
+        if(kind==3){return 173;}
+        if(kind==2){return 103;}
+        return 45;
+    }
+    function touches(game:Frame,i:int,x:int,z:int,r:int):bool {
+        let limit:int=r+this.radius(game.robots[i].kind);
+        let dx:int=game.robots[i].x-x;
+        let dz:int=game.robots[i].z-z;
+        return dx*dx+dz*dz<limit*limit;
+    }
+    function free(game:Frame,skip:int,x:int,y:int,z:int,r:int,h:int):bool {
+        let i:int=0;
+        while(i<game.robots.length){
+            if(game.robots[i].kind!=0 && i!=skip && this.touches(game,i,x,z,r)){
+                let d:int=this.half(game.robots[i].kind);
+                if(y<game.robots[i].y+d && y+h>game.robots[i].y-d){return false;}
+            }
+            i=i+1;
+        }
+        return true;
+    }
+    function canMove(game:Frame,i:int,x:int,y:int,z:int):bool {
+        let r:int=this.radius(game.robots[i].kind);
+        let d:int=this.half(game.robots[i].kind);
+        if(y-d<game.player.y+178 && y+d>game.player.y && Fixed.near(x-game.player.x,0,z-game.player.z,r+30)){
+            return false;
+        }
+        return this.free(game,i,x,y-d,z,r,d*2);
+    }
+}
+export {Bodies}

@@ -1,0 +1,8 @@
+// These native declarations use the versioned math ABI of the Pengu host.
+component NativeMath {
+    wasm function gcd(a:int,b:int):int;
+    wasm function ceilDiv(a:int,b:int):int;
+    wasm function sqrt(x:decimal):decimal;
+    wasm function hypot(x:decimal,y:decimal):decimal;
+}
+export { NativeMath };

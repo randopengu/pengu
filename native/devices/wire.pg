@@ -1,0 +1,39 @@
+import {Port} from "../vm/ports.pg";
+import {Arena,Memory,Allocator} from "../sys/memory.pg";
+
+struct Message {data:long,used:int}
+
+// Store diagnostics outside each temporary arena checkpoint. A guest first
+// asks for the length and then sends a frame with that many payload cells.
+component Wire {
+    function message():Message {return {data:Arena.alloc(2048),used:0};}
+    function remember(m:Message,s:string):void {
+        m.used=0;
+        for(ch of s){
+            if(m.used==256){break;}
+            Memory.put64(m.data+8*m.used,ch);m.used++;
+        }
+    }
+    function copy(m:Message,req:Port,header:int):int {
+        if(req.n!=header){
+            if(req.n-header!=m.used){throw "Error size mismatch";}
+            Allocator.memcpy(req.x+header*8,m.data,m.used*8);
+        }
+        return m.used;
+    }
+    function bytes(req:Port,header:int):long {
+        let n=req.n-header;
+        let p=Arena.alloc(n+1);
+        for(i in 0..n){
+            let b=Memory.get64(req.x+8*(header+i));
+            if(b<0 || b>255){throw "Invalid byte";}
+            Memory.put8(p+i,bridgeNarrow(b));
+        }
+        return p;
+    }
+    function write(p:long,dst:long,n:int):int {
+        for(i in 0..n){Memory.put64(dst+8*i,Memory.get8(p+i));}
+        return n;
+    }
+}
+export {Message,Wire}

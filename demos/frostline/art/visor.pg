@@ -1,0 +1,87 @@
+import {Atlas,theme} from "./atlas.pg";
+import {Ink,rgba} from "packages/p3d/text/ink.pg";
+import {Raster} from "packages/p3d/text/raster.pg";
+
+component Visor {
+    function sights():void {
+        let c=theme();
+        Atlas.tile(197,82,82);
+        for(let i= -1;i<=1;i=i+2){
+            Ink.rect(41+27*i-10,39,21,5,c.white);
+            Ink.rect(39,41+27*i-10,5,21,c.white);
+        }
+        Ink.disc(41,41,3,c.white);
+        Ink.outline(2,c.dark);
+        Atlas.tile(198,82,82);
+        for(let i= -1;i<=1;i=i+2){
+            for(let j= -1;j<=1;j=j+2){
+                Ink.line(41+14*i,41+14*j,41+28*i,41+28*j,c.orange,5);
+            }
+        }
+    }
+    function icons():void {
+        let c=theme();
+        Atlas.tile(195,64,64);
+        Ink.rect(22,4,21,57,c.orange);
+        Ink.rect(4,22,57,21,c.orange);
+        Atlas.tile(196,64,64);
+        Raster.polygon([32,3,58,12,55,41,32,61,9,41,6,12],c.ice);
+        Raster.polygon([32,13,49,19,46,36,32,48,18,36,15,19],c.dark);
+        this.sights();
+        Atlas.tile(199,64,64);
+        for(let x=11;x<=49;x=x+19){
+            Raster.polygon([x-6,58,x-6,17,x,5,x+6,17,x+6,58],c.orange);
+        }
+        Atlas.tile(200,55,52);
+        Ink.line(5,33,21,47,c.ice,6);
+        Ink.line(21,47,50,5,c.ice,6);
+        Atlas.tile(201,86,67);
+        Ink.rect(11,5,18,57,c.white);Ink.rect(52,5,18,57,c.white);
+    }
+    function objectives():void {
+        let c=theme();
+        let labels:string[]=["POWER CORES","ENTER LOCK 03","KILL THE WARDEN","REACH THE RELAY"];
+        for(let i=0;i<labels.length;i=i+1){Atlas.label(185+i,420,46,labels[i],26,c.white,0,-1,2);}
+        Atlas.label(189,50,50,"A",31,c.white,0,0,2);
+        Atlas.label(190,50,50,"B",31,c.white,0,0,2);
+        Atlas.label(191,250,47,"WARDEN",28,c.white,0,0,2);
+        Atlas.label(192,194,43,"MUTED",22,c.pale,0,0,2);
+        Atlas.label(193,193,44,"HOSTILES",22,c.pale,0,1,2);
+        Atlas.label(194,42,48,"/",37,c.orange);
+    }
+    function build():void {
+        let c=theme();
+        for(let i=0;i<10;i=i+1){
+            let s=StringUtils.intToString(i);
+            Atlas.label(160+i,57,86,s,73,c.white,2,0,2);
+            Atlas.label(170+i,37,56,s,47,c.pale,0,0,1);
+        }
+        this.icons();
+        let weapons:string[]=["RIFLE","PLASMA LAUNCHER","RELOADING","OUT OF AMMO"];
+        for(let i=0;i<weapons.length;i=i+1){
+            Atlas.label(181+i,316,47,weapons[i],28,i==3?c.orange:c.white,0,1,2);
+        }
+        this.objectives();
+        Atlas.label(230,420,46,"ELIMINATE THE RIVALS",26,c.white,0,-1,2);
+        Atlas.label(231,420,46,"REACH THE ROOFTOP",26,c.white,0,-1,2);
+        Atlas.label(232,172,34,"ROOK   /   CPU",20,c.white,0,0,1);
+        Atlas.label(233,172,34,"KITE   /   CPU",20,c.white,0,0,1);
+        Atlas.label(234,172,34,"VEX   /   CPU",20,c.white,0,0,1);
+        Atlas.label(235,220,38,"AIRBORNE",24,c.ice,2,0,2);
+        Atlas.label(236,326,42,"T    Ray tracing    ON",20,c.ice,0,-1,1);
+        Atlas.label(237,326,42,"T    Ray tracing    OFF",20,c.pale,0,-1,1);
+        Atlas.label(238,326,42,"V    Visual effects    ON",20,c.ice,0,-1,1);
+        Atlas.label(239,326,42,"V    Visual effects    OFF",20,c.pale,0,-1,1);
+        Atlas.label(240,326,42,"V    Visual effects    MIX",20,c.orange,0,-1,1);
+        let messages:string[]=["Power core A secured","Power core B secured","Lock 03 open",
+            "Warden online","Find cores A and B on the catwalks","Warden down. Enter the relay.",
+            "Medkit","Armor","Ammo resupplied","Find ammo",
+            "Use the blue launch pads to climb","Rivals down. Reach the roof.",
+            "Rook eliminated","Kite eliminated","Vex eliminated",
+            "Ray tracing enabled","Ray tracing disabled","Visual effects enabled","Visual effects disabled"];
+        for(let i=0;i<messages.length;i=i+1){
+            Atlas.label(211+i,626,62,messages[i],31,c.white,0,0,2);
+        }
+    }
+}
+export {Visor}

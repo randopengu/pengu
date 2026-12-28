@@ -1,0 +1,28 @@
+import {JsonExample} from "./json.pg";
+import {CsvExample} from "./csv.pg";
+import {SettingsExample} from "./settings.pg";
+import {JsonRpcExample} from "./jsonrpc.pg";
+import {OrderedExample} from "./ordered.pg";
+import {FuzzyExample} from "./fuzzy.pg";
+import {DiffExample} from "./diff.pg";
+import {SemVerExample} from "./semver.pg";
+import {MessagePackExample} from "./msgpack.pg";
+import {TarExample} from "./tar.pg";
+import {MetricsExample} from "./metrics.pg";
+import {LinAlgExample} from "./linalg.pg";
+
+component PackageChecks {
+    function main():int {
+        let results=[
+            JsonExample.main(), CsvExample.main(), SettingsExample.main(),
+            JsonRpcExample.main(), OrderedExample.main(), FuzzyExample.main(),
+            DiffExample.main(), SemVerExample.main(), MessagePackExample.main(),
+            TarExample.main(), MetricsExample.main(), LinAlgExample.main()
+        ];
+        for(let i=0;i<results.length;i++){
+            if(results[i]!=42){return -(i+1);}
+        }
+        return results.length;
+    }
+}
+export {PackageChecks}

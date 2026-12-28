@@ -1,0 +1,27 @@
+// Layer indices in the shared mipmapped texture array.
+struct Shades {
+    DECK:int, WALL:int, PLATE:int, DARK:int, GRATE:int,
+    TREAD:int, COPPER:int, TRIM:int, PAINT:int, STRIPE:int,
+    CRATE:int, WHITE:int, RED:int, GUN:int, RUBBER:int,
+    SNOW:int, ICE:int, FIRE:int, HOT:int, LAMP:int,
+    LIME:int, VOID:int, MOUNTAIN:int, GLASS:int, NUM:int,
+    A:int, B:int, EXIT:int, WARN:int, VAULT:int,
+    VENT:int, DOOR:int, LAVENDER:int, SKIN:int, BRASS:int,
+    CLOTH:int, FROST:int, MARK:int, NINES:int, WIRES:int
+}
+component Materials {
+    state {
+        colors:Shades={
+            DECK:0, WALL:1, PLATE:2, DARK:3, GRATE:4,
+            TREAD:5, COPPER:6, TRIM:7, PAINT:8, STRIPE:9,
+            CRATE:10, WHITE:11, RED:12, GUN:13, RUBBER:14,
+            SNOW:15, ICE:16, FIRE:17, HOT:18, LAMP:19,
+            LIME:20, VOID:21, MOUNTAIN:22, GLASS:23, NUM:24,
+            A:25, B:26, EXIT:27, WARN:28, VAULT:29,
+            VENT:30, DOOR:31, LAVENDER:32, SKIN:33, BRASS:34,
+            CLOTH:35, FROST:36, MARK:37, NINES:38, WIRES:39
+        };
+    }
+    function table():Shades {return this.colors;}
+}
+export {Shades, Materials}

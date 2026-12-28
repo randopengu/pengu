@@ -1,0 +1,18 @@
+import {Shaders} from "./shaders.pg";
+import {IO,Project} from "packages/node";
+
+component Build {
+    function main():void {
+        Shaders.build();
+        IO.writeText("NOTICE.txt",IO.text("art/font/LICENSE")+"\n"+IO.text("art/hero/README.md"));
+        let entry="session.pg";
+        IO.save("client.pgi",Project.compile("src",entry,true));
+        let moduleBytes=Project.compile("src",entry,false);
+        IO.save("client.wasm",moduleBytes);
+        IO.save("inspect.pgi",Project.compile(".","tools/inspect.pg",true));
+        IO.save("inspect.wasm",Project.compile(".","tools/inspect.pg",false));
+        IO.words("frame.schema",Project.schema("src/frame.pgl"));
+        IO.print("Built one VM / LLVM image and a shared WebAssembly module.");
+    }
+}
+export {Build}

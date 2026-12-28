@@ -1,0 +1,52 @@
+document Training {
+style {
+* { boxSizing: border-box }
+body {
+  margin: 0;
+  color: #e7f5ff;
+  background: radial-gradient(ellipse at 48% 40%,#163041,#08131e 65%);
+  font: 16px system-ui, sans-serif;
+}
+pengu-root {
+  minHeight: 100dvh;
+  display: grid;
+  placeItems: center;
+  backgroundImage: linear-gradient(#77d4ff09 1px,transparent 1px),
+    linear-gradient(90deg,#77d4ff09 1px,transparent 1px);
+  backgroundSize: 48px 48px;
+}
+main {
+  position: relative;
+  isolation: isolate;
+  width: min(90vw,490px);
+  padding: clamp(24px,6vw,48px);
+  background: #0c1f2cd9;
+  boxShadow: 0 32px 88px #0004;
+  border: 1px solid #6ea5be50;
+  borderTop: 4px solid #9ee8ff;
+  overflow: hidden;
+}
+main::after {
+  content: "";
+  position: absolute;
+  zIndex: -1;
+  top: -32px;
+  right: -120px;
+  width: 350px;
+  aspectRatio: 1;
+  background: repeating-radial-gradient(circle,#7bdaff33 0 1px,transparent 2px 30px);
+  maskImage: linear-gradient(90deg,transparent,#000);
+}
+header { color: #a0d9ee; font: 700 12px ui-monospace,monospace; letterSpacing: .19em }
+h1 { font: 720 clamp(64px,18vw,117px)/1 system-ui; margin: .35em 0 .05em; letterSpacing: -.06em; fontVariantNumeric: tabular-nums }
+p { color: #c2d5df; margin: 12px 0 34px; fontWeight: 500 }
+button { cursor: pointer; font: 650 1rem system-ui; border: 0; borderRadius: 4px; padding: .93em 1.3em; background: #ff975b; color: #101820 }
+button + button { background: transparent; color: #c8dfec; marginLeft: .32em }
+button:hover { filter: brightness(1.14); boxShadow: 0 0 0 1px #f0f9ff90 inset }
+button:focus-visible { outline: 3px solid white; outlineOffset: 4px }
+button:active { transform: translateY(1px) }
+}
+render {
+<pengu-root></pengu-root>
+}
+}

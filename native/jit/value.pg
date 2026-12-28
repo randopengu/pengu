@@ -1,0 +1,136 @@
+import {IndexIR} from "./index.pg";
+import {IR,Sink} from "../llvm/ir.pg";
+import {Numbers} from "../llvm/numbers.pg";
+import {IntrinsicsIR} from "../llvm/intrinsics.pg";
+import {VectorIR} from "./vector.pg";
+import {Frame,Context} from "./frame.pg";
+import {Op} from "../image/model.pg";
+
+component Value {
+    function object(c:Context,q:Op):void {
+        let o=c.o;
+        let p=IR.expr(o,"ptrtoint ptr %s$ to i64",c.slot);
+        Frame.push(c,IR.expr(o,"call i64 @pg_copy(i64 %run, i64 %v$, i32 #)",p,q.arity));
+    }
+    function fieldPtr(c:Context,h:int,index:int):int {
+        let i=IR.expr(c.o,"add i64 %v$, #",h,index+1);
+        return IR.expr(c.o,"getelementptr i64, ptr %data, i64 %v$",i);
+    }
+    function indexPtr(c:Context,h:int,v:int):int {
+        let addr=IndexIR.address(c,h,v);
+        return IR.expr(c.o,"inttoptr i64 %v$ to ptr",addr);
+    }
+    function access(c:Context,q:Op):void {
+        let k=q.tag;let index=k==8 || k==9 || (k==46 && q.y<0);
+        let first=0;
+        if(k==46){first=index?-2:-1;}
+        let h=Frame.arg(c,first);
+        let p=0;
+        if(index){p=this.indexPtr(c,h,Frame.arg(c,first+1));}
+        else{p=this.fieldPtr(c,h,q.y);}
+        if(k==9 || k==14){
+            let v=Frame.arg(c,q.arity-1);
+            IR.fmt(c.o,"  store i64 %v$, ptr %v#\n",v,p);
+        }else{Frame.put(c,IR.expr(c.o,"load i64, ptr %v$",p));}
+    }
+    function method(c:Context,q:Op):void {
+        let o=c.o;
+        let a=Frame.arg(c,0);
+        let b=q.arity>1?Frame.arg(c,1):Frame.zero(c);
+        let d=q.arity>2?Frame.arg(c,2):Frame.zero(c);
+        let v=IR.assign(o);
+        if(q.tag==6){IR.fmt(o,"call i64 @pg_array(i64 %run, i32 $, ",q.y);}
+        else{IR.fmt(o,"call i64 @pg_text(i64 %run, i32 $, ",q.x);}
+        IR.fmt(o,"i64 %v$, i64 %v#, i64 %v~)\n",a,b,d);
+        Frame.push(c,v);
+    }
+    function aggregate(c:Context,q:Op):void {
+        let k=q.tag;
+        if(k==5 || k==12){this.object(c,q);return;}
+        if(k==6 || k==11){this.method(c,q);return;}
+        if(k==7){Frame.put(c,IR.expr(c.o,"call i64 @pg_length(i64 %run, i64 %v$)",Frame.arg(c,0)));return;}
+        if(k==10){Frame.push(c,IR.expr(c.o,"call i64 @pg_literal(i64 %run, i32 $, i32 #)",c.id,c.pc));return;}
+        this.access(c,q);
+    }
+    function variant(c:Context,q:Op):void {
+        let o=c.o;let a=Frame.arg(c,0);
+        if(q.tag==37){Frame.push(c,IR.expr(o,"call i64 @pg_pack(i64 %run, i32 $, i64 %v#)",q.y,a));return;}
+        let tag=IR.expr(o,"load i64, ptr %v$",this.fieldPtr(c,a,0));
+        if(q.tag==38){
+            let yes=IR.expr(o,"icmp eq i64 %v$, #",tag,q.y);
+            Frame.put(c,IR.expr(o,"zext i1 %v$ to i64",yes));
+        }else{
+            Frame.guard(c,IR.expr(o,"icmp ne i64 %v$, #",tag,q.y),12);
+            Frame.put(c,IR.expr(o,"load i64, ptr %v$",this.fieldPtr(c,a,1)));
+        }
+    }
+    function zero(c:Context,y:int,status:int):void {
+        Frame.guard(c,IR.expr(c.o,"icmp eq i64 %v$, 0",y),status);
+    }
+    function signedDiv(c:Context,k:int,t:int,a:int,b:int):int {
+        this.zero(c,b,k==37?4:2);
+        let neg=t==1?IR.expr(c.o,"icmp eq i64 %v$, 4294967295",b):IR.expr(c.o,"icmp eq i64 %v$, -1",b);
+        if(k==37){return IR.expr(c.o,"select i1 %v$, i64 1, i64 %v#",neg,b);}
+        let min=t==1?IR.expr(c.o,"icmp eq i64 %v$, 2147483648",a):IR.expr(c.o,"icmp eq i64 %v$, -9223372036854775808",a);
+        Frame.guard(c,IR.expr(c.o,"and i1 %v$, %v#",neg,min),3);
+        return b;
+    }
+    function calculate(c:Context,q:Op):void {
+        let o=c.o;let a=Frame.arg(c,0);
+        if(q.tag==16){Frame.put(c,Numbers.unary(o,q.x,q.y,a));return;}
+        let b=Frame.arg(c,1);
+        if(q.x==65536){this.zero(c,b,2);Frame.put(c,IntrinsicsIR.emit(o,17,a,b));return;}
+        if((q.x==47 || q.x==37) && (q.y==1 || q.y==5)){
+            b=this.signedDiv(c,q.x,q.y,a,b);
+        }
+        Frame.put(c,Numbers.binary(o,q.x,q.y,a,b));
+    }
+    function ports(c:Context,q:Op):void {
+        let k=q.tag==33?0:q.x;
+        if(k==24 || k==35){VectorIR.dot(c,k==35);return;}
+        let at=Frame.address(c);
+        Frame.push(c,IR.expr(c.o,"call i64 @pg_port(i64 %run, i32 $, i32 %v#, i32 ~)",k,at,q.arity));
+    }
+    function intrinsic(c:Context,q:Op):void {
+        if(q.tag==33 || q.x>=24){this.ports(c,q);return;}
+        let x=Frame.arg(c,0);
+        let y=q.arity==2?Frame.arg(c,1):0;
+        if(q.tag==34){
+            Frame.guard(c,IR.expr(c.o,"icmp uge i64 %v$, %v#",x,y),5);
+            Frame.guard(c,IR.expr(c.o,"icmp ugt i64 %v$, 2147483647",y),5);
+            return;
+        }
+        if(q.x==17 || q.x==18){this.zero(c,y,q.x==17?2:4);}
+        Frame.put(c,IntrinsicsIR.emit(c.o,q.x,x,y));
+    }
+    function local(c:Context,q:Op):void {
+        if(q.tag<=2){Frame.constant(c,q.bits);return;}
+        if(q.tag==3){Frame.put(c,IR.expr(c.o,"load i64, ptr %l$",q.x));}
+        else{IR.fmt(c.o,"  store i64 %v$, ptr %l#\n",Frame.arg(c,0),q.x);}
+    }
+    function more(c:Context,q:Op):void {
+        if(q.tag==40){
+            let at=Frame.address(c);
+            Frame.push(c,IR.expr(c.o,"call i64 @pg_closure(i64 %run, i32 $, i32 %v#, i32 ~)",q.x,at,q.arity));
+            return;
+        }
+        if(q.tag==46){this.access(c,q);return;}
+        if(q.tag==45){Frame.put(c,Numbers.cast(c.o,q.x,q.y,Frame.arg(c,0)));return;}
+        if(q.tag==25){Frame.put(c,Numbers.cast(c.o,1,q.x,Frame.arg(c,0)));return;}
+        if(q.tag==31){
+            let p=IR.expr(c.o,"getelementptr i64, ptr %globals, i32 $",q.x);
+            Frame.put(c,IR.expr(c.o,"load i64, ptr %v$",p));return;
+        }
+        Frame.constant(c,q.bits);
+    }
+    function emit(c:Context,q:Op):void {
+        let k=q.tag;
+        if(k<=4){this.local(c,q);return;}
+        if(k<=14){this.aggregate(c,q);return;}
+        if(k<=16){this.calculate(c,q);return;}
+        if(k>=33 && k<=35){this.intrinsic(c,q);return;}
+        if(k>=37 && k<=39){this.variant(c,q);return;}
+        this.more(c,q);
+    }
+}
+export {Value}

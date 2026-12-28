@@ -1,0 +1,67 @@
+import {Process,Path,System,Fs,Project} from "packages/node";
+import {Build} from "packages/build";
+import {Llvm} from "./llvm.pg";
+
+component NativeBuild {
+    function cc():string {return Build.env("PENGU_CC","clang");}
+    function none():string[] {let empty:string[]=[];return empty;}
+    function mode():string {
+        let mode=Build.env("MODE","release");
+        System.require(mode=="debug" || mode=="release","MODE must be debug or release");
+        return mode=="debug"?"-O0":"-O2";
+    }
+    function driver(force:bool=false):string {
+        let override=System.env("PENGU_AOT");
+        if(override!=""){
+            System.require(Fs.executable(override),"missing system compiler: "+override);
+            return override;
+        }
+        let out=".scratch/pengu-aot";
+        let inputs=["compiler","native/aot","native/sys","native/llvm","platform/web/compiler.mjs","platform/abi.mjs","bin/pengu-compiler.wasm"];
+        if(!force && Fs.executable(out) && !Build.changed(out,inputs)){return out;}
+        let stage=Build.stage(".scratch");
+        let seed=stage+"/seed.ll";let exe=stage+"/driver";let fresh=stage+"/self.ll";
+        let backend=stage+"/backend.wasm";
+        Fs.binary(backend,Project.system("","native/aot/main.pg",false));
+        Fs.binary(seed,Project.system(backend,"native/aot/driver.pg",true));
+        Build.run(this.cc(),["-Wno-override-module","-O2",seed,"-lm","-o",exe]);
+        Build.to(exe,["native/aot/driver.pg"],fresh);
+        System.require(Fs.same(seed,fresh),"System compiler bootstrap mismatch");
+        Build.publish(exe,out);
+        return out;
+    }
+    function compile(entry:string,out:string,llvm:bool,flags:string[],libs:string[],assets:string[],host:string=""):void {
+        let target=Build.stage(Path.parent(out));
+        let ir=target+"/program.ll";
+        let argv=[entry].concat(assets);
+        if(host!=""){argv=["--host-root",host].concat(argv);}
+        Build.to(this.driver(),argv,ir);
+        let link=["-pthread","-lm"];
+        if(llvm){link=link.concat(Llvm.link());}
+        let options=["-Wno-override-module",this.mode()].concat(flags);
+        options.push(ir);
+        let artifact=target+"/artifact";
+        Build.run(this.cc(),options.concat(link).concat(libs).concat(["-o",artifact]));
+        Build.publish(artifact,out);
+    }
+    function program(name:string):void {
+        let file="main";let out="native";let libs=this.none();
+        if(name=="runner"){libs.push("-lsqlite3");libs.push("-lz");}
+        else if(name=="stream"){file="stream";out="stream";}
+        else if(name=="protocol"){file="protocol";out="runtime";}
+        else{System.fail("unknown native host: "+name);}
+        this.compile("native/app/"+file+".pg","bin/pengu-"+out,true,this.none(),libs,this.none());
+    }
+    function wasm(which:string):void {
+        let entry="platform/wasm/main.pg";let out="bin/pengu-wasm";
+        if(which=="--test"){entry="platform/wasm/tests/main.pg";out=".scratch/pengu-wasm-test";}
+        else if(which=="--legacy"){
+            System.require(System.os()=="darwin","Legacy UI requires macOS");
+            entry="platform/wasm/legacy/main.pg";out="bin/pengu-macos-native-host";
+        }else{System.require(which=="","expected --test or --legacy");}
+        let lib=Build.read(Process.node(),["platform/node/task.mjs","tools/install-wamr.pg"]);
+        System.require(Fs.file(lib) && Fs.size(lib)>0,"missing Wasm interpreter library at "+lib);
+        this.compile(entry,out,false,this.none(),[lib,"-ldl"],this.none());
+    }
+}
+export {NativeBuild}

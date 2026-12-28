@@ -1,0 +1,11 @@
+component Counter {
+    state { n:int=0; count:int=0; audit:int=0; }
+    effects {
+        on n change => {this.count=this.n+1;}
+        on count change => {this.audit=this.count*2;}
+    }
+    function run():int{
+        this.n=2;
+        return this.count*10+this.audit;
+    }
+}

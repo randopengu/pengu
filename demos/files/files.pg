@@ -1,0 +1,17 @@
+import {IO,Process,Digest} from "packages/node";
+
+component Example {
+    function main():void {
+        let version=Process.run(Process.node(),["--version"]);
+        IO.check(version.status==0,version.stderr);
+        let args=Process.args();
+        let title=args.length==0?"Hello from Pengu":args[0];
+        IO.writeText("message.txt",title);
+        let saved=IO.builtText("message.txt");
+        IO.check(saved==title,"Text did not round trip");
+        IO.print("Node "+version.stdout);
+        IO.print(saved);
+        IO.print(Digest.sha256(IO.utf8(saved)));
+    }
+}
+export {Example}

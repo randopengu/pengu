@@ -1,0 +1,81 @@
+import {ByteText} from "packages/binary";
+import {TarEntry} from "./entry.pg";
+
+component TarWriter {
+    @instance state {remaining:int=0; padding:int=0; done:bool=false;}
+
+    private function copy(header:int[],offset:int,bytes:int[]):void {
+        for(i in 0..bytes.length){header[offset+i]=bytes[i];}
+    }
+    private function path(header:int[],name:string):void {
+        let bytes=ByteText.encode(name);
+        if(bytes.length==0 || bytes.includes(0)){throw "USTAR invalid path";}
+        if(bytes.length<=100){this.copy(header,0,bytes);return;}
+        // Split by encoded byte count at a slash, never inside a UTF-8 sequence.
+        for(let i=bytes.length-2;i>0;i--){
+            if(bytes[i]==47 && i<=155 && bytes.length-i-1<=100){
+                this.copy(header,345,bytes.slice(0,i));
+                this.copy(header,0,bytes.slice(i+1));return;
+            }
+        }
+        throw "USTAR path does not fit name and prefix";
+    }
+    private function octal(header:int[],offset:int,digits:int,value:long):void {
+        if(value<0){throw "USTAR negative numeric field at "+offset;}
+        let v=value;
+        for(let i=offset+digits-1;i>=offset;i--){
+            header[i]=48+(bridgeNarrow(v)&7);v=v>>3;
+        }
+        if(v!=0){throw "USTAR octal overflow at "+offset;}
+        header[offset+digits]=0;
+    }
+    private function typeInfo(header:int[],item:TarEntry):void {
+        if(item.kind.length!=1 || !"012567".includes(item.kind)){throw "USTAR unsupported writer type";}
+        if(item.kind!="0" && item.kind!="7" && item.size!=0){throw "USTAR unexpected non-file payload";}
+        let link=item.kind=="1" || item.kind=="2";
+        if(link!=(item.link!="")){throw "USTAR missing or unexpected link";}
+        let target=ByteText.encode(item.link);
+        if(target.length>100 || target.includes(0)){throw "USTAR invalid link";}
+        header[156]=item.kind[0];this.copy(header,157,target);
+    }
+    private function checksum(header:int[]):void {
+        for(i in 148..156){header[i]=32;}
+        let sum=0;
+        for(n of header){sum+=n;}
+        this.octal(header,148,6,sum);
+    }
+    private function ready():void {
+        if(this.done){throw "USTAR writer finished";}
+        if(this.remaining!=0){throw "USTAR incomplete payload";}
+    }
+    // Return the header immediately. Only size and padding counters survive this call.
+    function begin(item:TarEntry):int[] {
+        this.ready();
+        let header=arrayFill(512,0);
+        this.path(header,item.path);this.typeInfo(header,item);
+        this.octal(header,100,7,item.mode);
+        this.octal(header,108,7,item.uid);
+        this.octal(header,116,7,item.gid);
+        this.octal(header,124,11,item.size);
+        this.octal(header,136,11,item.mtime);
+        this.copy(header,257,[117,115,116,97,114,0,48,48]);
+        this.octal(header,329,7,0);this.octal(header,337,7,0);
+        this.checksum(header);
+        this.remaining=item.size;
+        this.padding=(512-(item.size%512))%512;
+        return header;
+    }
+    function chunk(data:int[]):int[] {
+        if(this.done){throw "USTAR writer finished";}
+        if(this.remaining==0){throw "USTAR no pending payload";}
+        if(data.length>this.remaining){throw "USTAR excess payload";}
+        ByteText.check(data);
+        this.remaining-=data.length;
+        if(this.remaining==0 && this.padding>0){return data.concat(arrayFill(this.padding,0));}
+        return data;
+    }
+    function finish():int[] {
+        this.ready();this.done=true;return arrayFill(1024,0);
+    }
+}
+export {TarWriter}

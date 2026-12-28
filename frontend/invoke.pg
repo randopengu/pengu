@@ -1,0 +1,43 @@
+import {System,Process,Result,Json,Fs} from "packages/node";
+import {Tools} from "../integration/common.pg";
+
+struct Response {words:int[],stats:int}
+
+component Invoke {
+    // The whole source graph can exceed a megabyte. Give a blocking child a
+    // finite stdin file for large requests instead of filling a pipe at spawn.
+    function request(exe:string,args:string[],input:string):Result {
+        if(input.length<65536){return Process.run(exe,args,input,120000);}
+        let file=Fs.temp("")+"/request.json";
+        Fs.create(file,input);
+        try {return Process.fromFile(exe,args,file,120000);}
+        finally {Fs.remove(file);}
+    }
+    function call(image:string,method:string,input:int,tier:string="vm",metrics:bool=false):Response {
+        let args=[image,"Compiler."+method,"--"+tier,"--args-stdin","--compiler-input","--fuel","1000000000"];
+        if(tier=="jit"){args.push("--jit-ir-mib");args.push("32");}
+        args.push("--arena-mib");args.push("32");args.push("--failure-site");
+        if(metrics){args.push("--stats");}
+        let p=this.request(Tools.native(),args,Json.dump(input));
+        if(p.status!=0){System.fail("Pengu compiler failed: "+Tools.trim(p.stderr));}
+        let result:Response={words:Json.ints(Json.parse(p.stdout)),stats:metrics?Json.parse(p.stderr):0};
+        return result;
+    }
+    function unary(image:string,method:string,src:int[]):int[] {
+        let args=Json.array();Json.push(args,Json.words(src));
+        return this.call(image,method,args).words;
+    }
+    function verify(path:string,owned:bool):int {
+        let p=Process.run(Tools.native(),[path,"--describe-image"],"",25000);
+        if(p.stderr!=""){System.error(p.stderr);}
+        if(p.status!=0){System.exit(p.status);}
+        let image=Json.parse(p.stdout);
+        if(owned && !Json.yes(image,"ownership")){System.fail("missing ownership check in emitted program");}
+        return image;
+    }
+    function emit(path:string,words:int,owned:bool):int {
+        Fs.createLines(path,[Json.dump(words)]);
+        return this.verify(path,owned);
+    }
+}
+export {Invoke,Response}

@@ -1,0 +1,29 @@
+import {Assert,TestRunner} from "packages/test";
+import {RegexExample} from "./programs/services/regex.pg";
+import {Regex} from "packages/regex";
+
+component RegexTests {
+    function main():void {
+        let suite=TestRunner.suite("Regex");
+        TestRunner.test(suite,"example",()=>{Assert.equal(RegexExample.main(),42);});
+        TestRunner.test(suite,"leftmost longest and empty matches",()=>{
+            Assert.equal(Regex.find(Regex.compile("a|abc|ab"),"🐧abc").text,"abc");
+            Assert.equal(Regex.find(Regex.compile("a+"),"a ab aaa",3).start,5);
+            Assert.equal(Regex.find(Regex.compile("a*"),"bbb").end,0);
+            Assert.isTrue(Regex.test(Regex.compile("^(ab){2,}$"),"ababab"));
+            Assert.isFalse(Regex.test(Regex.compile("^(ab){2,}$"),"ab"));
+            Assert.isTrue(Regex.test(Regex.compile("^x{0,2}y?z$"),"z"));
+            Assert.isTrue(Regex.test(Regex.compile("^\\w+\\s+[^0-9]\\d$"),"ab_3\tb7"));
+        });
+        TestRunner.test(suite,"explicit syntax and work bounds",()=>{
+            for(pattern of ["[z-a]","a**","(abc","abc)","a{3,1}","a{129}","\\1","(?=b)"]){
+                Assert.throws(()=>{Regex.compile(pattern);},"Regex");
+            }
+            let nested=Regex.compile("((a*)*)*b");
+            Assert.isFalse(Regex.test(nested,StringUtils.fromUnits(arrayFill(500,97))));
+            Assert.throws(()=>{Regex.find(nested,"aaaaaaaaa",0,10);},"work limit");
+        });
+        TestRunner.finish(suite);
+    }
+}
+export {RegexTests}

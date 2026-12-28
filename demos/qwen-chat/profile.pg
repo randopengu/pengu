@@ -1,0 +1,54 @@
+import {IO} from "./io.pg";
+
+// Per layer: shared input norm, branch-specific tensors, then the FFN at 10.
+// The embedding and the final norm precede all layers.
+struct Profile {
+    width:int,ffn:int,layers:int,heads:int,kv:int,groups:int,keys:int,
+    legacy:bool,base:decimal,weights:decimal[],vocab:int,merges:int
+}
+component ProfileIO {
+    function make(d:int):Profile {
+        IO.check(d==1024 || d==2048 || d==2560,"Expected Qwen3.5 0.8B, 2B or 4B");
+        let big=d==2560;
+        let p:Profile={
+            width:d,ffn:big?9216:(d==2048?6144:3584),layers:big?32:24,
+            heads:big?16:8,kv:big?1024:512,groups:big?32:16,keys:16,
+            legacy:false,base:0.0,weights:arrayFill(2+14*32,-1.0),vocab:0,merges:0
+        };
+        return p;
+    }
+    function qbytes(rows:int,cols:int):int {return rows*(cols/32)*34;}
+    function attention(l:int):bool {return (l+1)%4==0;}
+    function validSpan(at:decimal,size:int):void {
+        IO.check(at>=0 && at<=IO.size()-size,"Weight outside file");
+    }
+    function checkSpan(p:Profile,i:int,size:int):void {
+        let at=p.weights[i];
+        IO.check(at>=p.base,"Tensor missing or inside header");
+        this.validSpan(at,size);
+    }
+    function widths(p:Profile,attention:bool):int[] {
+        let d=p.width;
+        let a=p.heads*256;
+        if(attention){return [d,d,256,d,256,d,a,0,0,0,d,d,d,p.ffn];}
+        return [d,d,d,4,p.groups,p.groups,d,d,128,a,d,d,d,p.ffn];
+    }
+    // A zero row count denotes a vector of float32, -1 a missing slot.
+    function heights(p:Profile,attention:bool):int[] {
+        let h=p.heads*256;
+        if(attention){return [0,h*2,0,p.kv,0,p.kv,p.width,-1,-1,-1,0,p.ffn,p.ffn,p.width];}
+        let qkv=(p.keys*2+p.groups)*128;
+        return [0,qkv,h,qkv,0,0,p.groups,p.groups,0,p.width,0,p.ffn,p.ffn,p.width];
+    }
+    function q8(slot:int,attention:bool):bool {
+        if(slot==0 || slot==10){return false;}
+        if(attention){return slot!=2 && slot!=4;}
+        return slot!=3 && slot!=4 && slot!=5 && slot!=8;
+    }
+    function bytes(width:int,height:int,q:bool):int {
+        if(q){return this.qbytes(height,width);}
+        if(height>0){return 4*width*height;}
+        return 4*width;
+    }
+}
+export {Profile,ProfileIO}

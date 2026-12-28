@@ -1,0 +1,79 @@
+import {Arena,Memory} from "../../native/sys/memory.pg";
+import {IO} from "../../native/sys/io.pg";
+import {Utf} from "../../native/sys/utf8.pg";
+
+// OpenGL 3.3 core. The platform GL loader selects the current SDL context.
+component GL {
+    host function glGetError():int;
+    host function glGetString(key:int):long;
+    host function glGenVertexArrays(n:int,out:long):void;
+    host function glDeleteVertexArrays(n:int,ids:long):void;
+    host function glBindVertexArray(id:int):void;
+    host function glGenBuffers(n:int,out:long):void;
+    host function glDeleteBuffers(n:int,ids:long):void;
+    host function glBindBuffer(kind:int,id:int):void;
+    host function glBufferData(kind:int,size:long,data:long,usage:int):void;
+    host function glEnableVertexAttribArray(slot:int):void;
+    host function glVertexAttribPointer(slot:int,n:int,kind:int,normalized:int,stride:int,offset:long):void;
+    host function glGenTextures(n:int,out:long):void;
+    host function glDeleteTextures(n:int,ids:long):void;
+    host function glActiveTexture(unit:int):void;
+    host function glBindTexture(kind:int,id:int):void;
+    host function glTexParameteri(kind:int,key:int,value:int):void;
+    host function glTexImage2D(kind:int,level:int,format:int,w:int,h:int,border:int,layout:int,ty:int,data:long):void;
+    host function glTexImage3D(kind:int,level:int,format:int,w:int,h:int,n:int,border:int,layout:int,ty:int,data:long):void;
+    host function glGenerateMipmap(kind:int):void;
+    host function glGenFramebuffers(n:int,out:long):void;
+    host function glDeleteFramebuffers(n:int,ids:long):void;
+    host function glGenRenderbuffers(n:int,out:long):void;
+    host function glDeleteRenderbuffers(n:int,ids:long):void;
+    host function glBindFramebuffer(kind:int,id:int):void;
+    host function glBindRenderbuffer(kind:int,id:int):void;
+    host function glFramebufferTexture2D(kind:int,slot:int,texture:int,id:int,level:int):void;
+    host function glRenderbufferStorage(kind:int,format:int,w:int,h:int):void;
+    host function glFramebufferRenderbuffer(kind:int,slot:int,buffer:int,id:int):void;
+    host function glCheckFramebufferStatus(kind:int):int;
+    host function glCreateProgram():int;
+    host function glDeleteProgram(id:int):void;
+    host function glCreateShader(kind:int):int;
+    host function glDeleteShader(id:int):void;
+    host function glShaderSource(id:int,count:int,strings:long,lengths:long):void;
+    host function glCompileShader(id:int):void;
+    host function glGetShaderiv(id:int,key:int,value:long):void;
+    host function glGetShaderInfoLog(id:int,max:int,size:long,message:long):void;
+    host function glAttachShader(program:int,id:int):void;
+    host function glLinkProgram(id:int):void;
+    host function glGetProgramiv(id:int,key:int,value:long):void;
+    host function glGetProgramInfoLog(id:int,max:int,size:long,message:long):void;
+    host function glUseProgram(id:int):void;
+    host function glGetUniformLocation(program:int,name:long):int;
+    host function glUniform1i(loc:int,x:int):void;
+    host function glUniform4f(loc:int,x:f32,y:f32,z:f32,w:f32):void;
+    host function glViewport(x:int,y:int,w:int,h:int):void;
+    host function glClearColor(r:f32,g:f32,b:f32,a:f32):void;
+    host function glClear(mask:int):void;
+    host function glEnable(flag:int):void;
+    host function glDisable(flag:int):void;
+    host function glDepthMask(enabled:int):void;
+    host function glBlendFunc(src:int,dst:int):void;
+    host function glDrawArrays(kind:int,first:int,count:int):void;
+    host function glPixelStorei(key:int,value:int):void;
+    host function glReadPixels(x:int,y:int,w:int,h:int,format:int,ty:int,data:long):void;
+
+    function check(site:string):void {
+        let code=this.glGetError();
+        if(code!=0){throw site+": OpenGL error "+code;}
+    }
+    function get(key:int):string {
+        let p=this.glGetString(key);
+        if(p==0){throw "null GL version";}
+        return Utf.stringOf(p);
+    }
+    function version():void {IO.err("GL "+this.get(7938)+" on "+this.get(7937));}
+    function slot(value:int=0):long {
+        let ptr=Arena.alloc(8);
+        Memory.put32(ptr,value);
+        return ptr;
+    }
+}
+export {GL}

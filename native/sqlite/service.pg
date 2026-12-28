@@ -1,0 +1,51 @@
+import {Handle,Handles,Database} from "./table.pg";
+import {SqlWire,Payload} from "./wire.pg";
+import {Statement} from "./statement.pg";
+import {Port} from "../vm/ports.pg";
+import {Arena,Memory} from "../sys/memory.pg";
+import {Utf} from "../sys/utf8.pg";
+
+component Pointer {
+    host function context(db:Database):long;
+    host function database(p:long):Database;
+}
+component Address {host function pg_sqlite():long;}
+component SQLite {
+    function open():long {return Pointer.context(Handles.create());}
+    function service():long {return Address.pg_sqlite();}
+    function close(p:long):void {if(p!=0){Handles.shutdown(Pointer.database(p));}}
+    function dispatch(db:Database,req:Port):int {
+        if(req.n<3){throw "Invalid SQLite request";}
+        let op=Memory.get32(req.x);
+        let id=Memory.get32(req.x+8);
+        let i=Memory.get32(req.x+16);
+        let data:Payload={p:req.x+24,n:req.n-3};
+        if(op==0){return SqlWire.words(data,db.error,db.size);}
+        if(op==1){return Handles.open(db,SqlWire.stringOf(data));}
+        if(op==2){return Handles.close(db,Handles.get(db,id,false));}
+        if(op==3){return Handles.prepare(db,Handles.get(db,id,false),SqlWire.stringOf(data));}
+        let h=Handles.get(db,id,true);
+        if(op==4){return Handles.close(db,h);}
+        return Statement.request(h,op,i,data);
+    }
+    function remember(db:Database,s:string):void {
+        db.size=0;
+        let count=0;
+        for(ch of s){
+            if(count>=2048){break;}
+            Memory.put64(db.error+8*db.size++,ch);
+            if(!Utf.high(ch)){count++;}
+        }
+    }
+}
+component Export {
+    function pg_sqlite(req:Port):long {
+        if(req.id!=500 || req.kind!=28){req.error="Unbound device slot "+req.id;return 0;}
+        let db=Pointer.database(req.context);
+        let mark=Arena.mark();
+        try{return bridgeZeroExtend(SQLite.dispatch(db,req));}
+        catch(e){SQLite.remember(db,e);return bridgeZeroExtend(-1);}
+        finally{Arena.release(mark);}
+    }
+}
+export {SQLite}

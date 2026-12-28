@@ -1,0 +1,90 @@
+import {OwnedUtf8} from "./owned.pg";
+import {Run,State} from "./state.pg";
+import {Arrays} from "./arrays.pg";
+import {Text} from "./text.pg";
+import {Numeric} from "./numbers.pg";
+import {Device} from "./device.pg";
+import {Op} from "../image/model.pg";
+import {Allocator,Pointer} from "../sys/memory.pg";
+
+component Operations {
+    function aggregate(r:Run,q:Op,at:int):void {
+        let k=q.tag;
+        let a=r.cells[at];let b=r.cells[at+1];let c=r.cells[at+2];
+        if(k==5 || k==12){r.cells[at]=Arrays.copy(r,r.framePtr+8*at,q.arity);return;}
+        if(k==7){r.cells[at]=Arrays.size(r,a);return;}
+        if(k==8){r.cells[at]=Arrays.get(r,a,b);return;}
+        if(k==9){Arrays.set(r,a,b,c);return;}
+        if(k==13){r.cells[at]=Arrays.get(r,a,q.y);return;}
+        if(k==14){Arrays.set(r,a,q.y,b);return;}
+        this.methods(r,q,at,a,b,c);
+    }
+    function methods(r:Run,q:Op,at:int,a:long,b:long,c:long):void {
+        if(q.tag==6){r.cells[at]=Arrays.method(r,q.y,a,b,c);}
+        if(q.tag==10){r.cells[at]=Text.store(r,q.text);}
+        if(q.tag==11){r.cells[at]=Text.method(r,q.x,a,b,c);}
+    }
+    function update(r:Run,q:Op,at:int):void {
+        if(q.y<0){r.cells[at]=Arrays.get(r,r.cells[at-2],r.cells[at-1]);}
+        else{r.cells[at]=Arrays.get(r,r.cells[at-1],q.y);}
+    }
+    function variant(r:Run,q:Op,at:int):void {
+        let a=r.cells[at];
+        if(q.tag==37){r.cells[at]=Arrays.pack(r,q.y,a);return;}
+        let slot=bridgeNarrow(a)+1;
+        let match=r.data[slot]==q.y;
+        if(q.tag==38){r.cells[at]=Pointer.boolean(match);return;}
+        if(!match){r.status=12;return;}
+        r.cells[at]=r.data[slot+1];
+    }
+    function closure(r:Run,q:Op,at:int):void {
+        let h=Arrays.newObject(r,q.arity+1);
+        if(r.status!=0){return;}
+        r.data[h+1]=q.x;
+        Allocator.memcpy(r.dataPtr+8*(h+2),r.framePtr+at*8,8*q.arity);
+        r.cells[at]=h;
+    }
+    function intrinsic(r:Run,q:Op,at:int):long {
+        let k=q.x;
+        let x=r.cells[at];let y=r.cells[at+1];
+        if(k<17){return Numeric.bridge(k,x,y);}
+        if(k<24){return Numeric.unsignedOp(r,k,bridgeNarrow(x),bridgeNarrow(y));}
+        if(k==24 || k==35){return Device.vector(r,at,k==35?2:1);}
+        return Device.request(r,k,at,q.arity);
+    }
+    function extended(r:Run,q:Op,at:int):void {
+        let k=q.tag;
+        if(k==33){r.cells[at]=Device.request(r,0,at,6);return;}
+        if(k==34){
+            if(r.cells[at]>=r.cells[at+1] || r.cells[at+1]>2147483647){r.status=5;}
+            return;
+        }
+        if(k==35){r.cells[at]=this.intrinsic(r,q,at);return;}
+        if(k<=39){this.variant(r,q,at);return;}
+        if(k==40){this.closure(r,q,at);return;}
+        if(k==45){r.cells[at]=Numeric.cast(q.x,q.y,r.cells[at]);return;}
+        if(k==46){this.update(r,q,at);return;}
+        r.status=9;
+    }
+    function value(r:Run,q:Op,base:int,at:int):void {
+        let k=q.tag;
+        if(k<=2){r.cells[at]=q.bits;return;}
+        if(k==3){r.cells[at]=r.cells[base+q.x];return;}
+        if(k==4){r.cells[base+q.x]=r.cells[at];return;}
+        if(k<=14){this.aggregate(r,q,at);return;}
+        if(k==15){r.cells[at]=Numeric.binary(r,q.x,q.y,r.cells[at],r.cells[at+1]);return;}
+        r.cells[at]=Numeric.unary(q.x,q.y,r.cells[at]);
+    }
+    function other(r:Run,q:Op,at:int):void {
+        let k=q.tag;
+        if(k==22){r.status=9;return;}
+        if(k==23){if(r.cells[at]==0){r.status=7;}return;}
+        if(k==24){Text.emit(r,q.x,r.cells[at]);return;}
+        if(k==25){r.cells[at]=Numeric.cast(1,q.x,r.cells[at]);return;}
+        if(k==31){r.cells[at]=r.vars[q.x];return;}
+        if(k<=30 || k==36){r.cells[at]=q.bits;return;}
+        if(k==47){r.cells[at]=OwnedUtf8.execute(r,q.x,at);return;}
+        this.extended(r,q,at);
+    }
+}
+export {Operations}

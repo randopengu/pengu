@@ -1,0 +1,72 @@
+import {TomlLex,TomlCursor} from "./lex.pg";
+
+struct TomlNode {kind:string, text:string, origin:string, keys:string[], children:int[], depth:int}
+struct TomlDocument {nodes:TomlNode[]}
+
+component TomlTree {
+    function add(doc:TomlDocument,kind:string,text:string,origin:string,depth:int):int {
+        if(depth>16){throw "TOML depth exceeds 16";}
+        doc.nodes.push({kind:kind,text:text,origin:origin,depth:depth,keys:[],children:[]});
+        return doc.nodes.length-1;
+    }
+    function child(doc:TomlDocument,parent:int,key:string):int {
+        let node=doc.nodes[parent];
+        let i=node.keys.indexOf(key);
+        if(i<0){return -1;}
+        return node.children[i];
+    }
+    function put(doc:TomlDocument,parent:int,key:string,value:int,replace:bool):void {
+        let node=doc.nodes[parent];
+        let i=node.keys.indexOf(key);
+        if(i<0){node.keys.push(key);node.children.push(value);}
+        else if(replace){node.children[i]=value;}
+        else{throw "TOML duplicate key "+key;}
+    }
+    private function descend(doc:TomlDocument,parent:int,key:string,origin:string):int {
+        let id=this.child(doc,parent,key);
+        if(id<0){
+            let entry=this.add(doc,"table","",origin,doc.nodes[parent].depth+1);
+            this.put(doc,parent,key,entry,false);
+            return entry;
+        }
+        let node=doc.nodes[id];
+        if(node.origin=="sections" && origin=="implicit"){return node.children[node.children.length-1];}
+        if(node.kind!="table" || (node.origin=="inline" && origin!="edit")){throw "TOML invalid table "+key;}
+        if(origin=="dotted"){
+            if(node.origin=="explicit"){throw "TOML table redefinition "+key;}
+            node.origin="dotted";
+        }
+        return id;
+    }
+    function parent(doc:TomlDocument,base:int,keys:string[],origin:string):int {
+        let id=base;
+        for(let i=0;i+1<keys.length;i++){id=this.descend(doc,id,keys[i],origin);}
+        return id;
+    }
+    function section(c:TomlCursor,doc:TomlDocument):int {
+        let repeated=TomlLex.eat(c,91);
+        let keys=TomlLex.path(c);
+        TomlLex.require(c,93);
+        if(repeated){TomlLex.require(c,93);}
+        let parent=this.parent(doc,0,keys,"implicit");
+        let key=keys[keys.length-1];
+        let depth=doc.nodes[parent].depth+1;
+        let id=this.child(doc,parent,key);
+        if(repeated){
+            if(id<0){
+                id=this.add(doc,"array","","sections",depth);
+                this.put(doc,parent,key,id,false);
+            }
+            if(doc.nodes[id].origin!="sections"){throw "TOML conflicting array of tables";}
+            let item=this.add(doc,"table","","explicit",depth+1);
+            doc.nodes[id].children.push(item);return item;
+        }
+        if(id<0){
+            id=this.add(doc,"table","","implicit",depth);
+            this.put(doc,parent,key,id,false);
+        }
+        if(doc.nodes[id].origin!="implicit"){throw "TOML duplicate table "+key;}
+        doc.nodes[id].origin="explicit";return id;
+    }
+}
+export {TomlTree,TomlDocument,TomlNode}

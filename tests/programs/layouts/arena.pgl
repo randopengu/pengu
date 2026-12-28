@@ -1,0 +1,4 @@
+layout Player { health, armor:int; }
+layout Team { members:Player[3]; }
+layout Arena { player:Player; teams:Team[2]; }
+layout SessionData extends Arena { round:int; }

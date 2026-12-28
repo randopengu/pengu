@@ -1,0 +1,72 @@
+import {Json} from "packages/node";
+import {PortableJson,JsonDocument} from "packages/json";
+import {ByteText} from "packages/binary";
+import {StringUtils} from "packages/stdlib";
+import {ServicePort} from "packages/services/port.pg";
+
+struct HttpServer {id:int, port:int}
+struct HttpRequest {id:int, method:string, path:string, fields:string[], body:int[]}
+struct HttpResponse {status:int, fields:string[], body:int[]}
+
+component Http {
+    @instance state {io:ServicePort[]=[];}
+    constructor(){this.io.push(ServicePort("http"));}
+    private function handle(id:int):int {
+        let args=Json.object();Json.setInt(args,"id",id);return args;
+    }
+    private function limit(args:int,n:int):void {
+        if(n<0 || n>8388608){throw "HTTP body limit must be 0..8388608";}
+        Json.setInt(args,"limit",n);
+    }
+    private function payload(args:int,fields:string[],body:int[]):void {
+        if(fields.length%2!=0){throw "HTTP expected alternating header names and values";}
+        if(body.length>8388608){throw "HTTP body too large";}
+        ByteText.check(body);
+        Json.put(args,"fields",Json.list(fields));Json.put(args,"bytes",Json.words(body));
+    }
+    function header(fields:string[],name:string):string {
+        let key=StringUtils.toLowerCase(name);
+        for(let i=0;i+1<fields.length;i+=2){
+            if(StringUtils.toLowerCase(fields[i])==key){return fields[i+1];}
+        }
+        return "";
+    }
+    function json(body:int[]):JsonDocument {return PortableJson.parse(ByteText.decode(body));}
+    function listen(host:string="127.0.0.1",port:int=0,timeout:int=30000,limit:int=1048576):HttpServer {
+        if(host=="" || port<0 || port>65535){throw "HTTP invalid address";}
+        if(timeout<=0){throw "HTTP invalid timeout";}
+        let args=Json.object();this.limit(args,limit);
+        Json.set(args,"host",host);Json.setInt(args,"port",port);Json.setInt(args,"ttl",timeout);
+        let server=this.io[0].call("listen",args);
+        return {id:Json.num(server,"id"),port:Json.num(server,"port")};
+    }
+    function accept(server:HttpServer,ms:int=5000):HttpRequest {
+        let req=this.io[0].call("accept",this.handle(server.id),ms);
+        return {id:Json.num(req,"id"),method:Json.str(req,"method"),path:Json.str(req,"path"),
+            fields:Json.strings(Json.get(req,"fields")),body:Json.ints(Json.get(req,"body"))};
+    }
+    function respond(req:HttpRequest,status:int,fields:string[],body:int[],ms:int=5000):void {
+        if(status<200 || status>599){throw "HTTP invalid final status";}
+        let args=this.handle(req.id);this.payload(args,fields,body);
+        Json.setInt(args,"status",status);this.io[0].call("respond",args,ms);
+    }
+    function start(method:string,url:string,fields:string[],body:int[],ms:int=5000,limit:int=1048576):int {
+        if(!url.startsWith("http://") && !url.startsWith("https://")){throw "HTTP expected http or https URL";}
+        let args=Json.object();this.limit(args,limit);this.payload(args,fields,body);
+        Json.set(args,"method",method);Json.set(args,"url",url);
+        return Json.number(this.io[0].call("start",args,ms));
+    }
+    function receive(id:int,ms:int=5000):HttpResponse {
+        let res=this.io[0].call("receive",this.handle(id),ms);
+        return {status:Json.num(res,"status"),fields:Json.strings(Json.get(res,"fields")),
+            body:Json.ints(Json.get(res,"body"))};
+    }
+    function request(method:string,url:string,fields:string[],body:int[],ms:int=5000,limit:int=1048576):HttpResponse {
+        let id=this.start(method,url,fields,body,ms,limit);
+        return this.receive(id,ms);
+    }
+    function cancel(id:int):void {this.io[0].call("cancel",this.handle(id));}
+    function stop(server:HttpServer):void {this.io[0].call("stop",this.handle(server.id));}
+    function dispose():void {this.io[0].close();}
+}
+export {Http,HttpServer,HttpRequest,HttpResponse}

@@ -1,0 +1,91 @@
+import {Run} from "../vm/state.pg";
+import {Session} from "../vm/runtime.pg";
+import {OSR} from "../vm/osr.pg";
+import {Operation} from "../image/operation.pg";
+import {Describe} from "../image/describe.pg";
+import {Program,Func} from "../image/model.pg";
+import {Out,Writer} from "../sys/writer.pg";
+import {Convert} from "../sys/memory.pg";
+
+component Report {
+    function number(w:Writer,k:string,v:long):void {
+        Out.byte(w,44);Out.key(w,k);Out.number(w,v);
+    }
+    function check(w:Writer,p:Program,ns:long):void {
+        Out.raw(w,"{\"entries\":");Out.strings(w,p.entries);
+        Out.raw(w,",\"frontend\":\"image\",\"frontend_ns\":");Out.number(w,ns);
+        Out.raw(w,",\"ok\":true,\"ownership\":");Out.boolValue(w,p.strict);Out.byte(w,125);
+    }
+    function inspect(p:Program,mode:string,ns:long):void {
+        let w=Out.make(4194304);
+        if(mode=="--describe-image"){Describe.image(w,p);Out.send(w,1);return;}
+        if(mode=="--emit-ir"){Describe.program(w,p);}
+        else if(mode=="--list"){Out.strings(w,p.entries);}
+        else{this.check(w,p,ns);}
+        Out.line(w,1);
+    }
+    function condition(w:Writer,f:Func,n:int):void {
+        if(n<f.pre){Out.raw(w,",\"condition\":\"input\"");this.number(w,"number",n+1);return;}
+        Out.raw(w,",\"condition\":\"output\"");
+        this.number(w,"number",1+(n-f.pre)%(f.post==0?1:f.post));
+    }
+    function operation(w:Writer,f:Func,pc:int):void {
+        let q=f.code[pc];let n=0;
+        for(i in 0..pc){if(Operation.same(q,f.code[i])){n++;}}
+        if(q.tag==23){this.condition(w,f,n);return;}
+        let names=Operation.names();
+        Out.raw(w,",\"op\":");Out.text(w,names.ops[q.tag]);
+        let kind=Operation.kind(names,q);
+        if(kind!=""){Out.raw(w,",\"kind\":");Out.text(w,kind);}
+        this.number(w,"number",n+1);
+    }
+    function site(w:Writer,r:Run):void {
+        if(!bridgeU32Lt(r.faultId,r.p.methods.length)){Out.raw(w,"null");return;}
+        let f=r.p.methods[r.faultId];
+        if(!bridgeU32Lt(r.faultPc,f.code.length)){Out.raw(w,"null");return;}
+        Out.raw(w,"{\"function\":");Out.text(w,f.name);
+        this.number(w,"pc",r.faultPc);this.operation(w,f,r.faultPc);Out.byte(w,125);
+    }
+    function failure(r:Run,reason:string):void {
+        let w=Out.make(524288);
+        Out.raw(w,"{\"failure\":");Out.text(w,reason);
+        Out.raw(w,",\"site\":");this.site(w,r);Out.byte(w,125);
+        Out.line(w,2);
+    }
+    function status(w:Writer,rt:Session,id:int):void {
+        let e=rt.engines[id];
+        Out.raw(w,"{\"name\":");Out.text(w,rt.r.p.methods[id].name);
+        this.number(w,"calls",rt.hits[id]);
+        Out.raw(w,",\"tier\":");Out.text(w,e.code==0?"vm":"llvm");
+        this.number(w,"native_functions",e.functions);
+        this.number(w,"osr_kernels",OSR.count(rt.loops,id));
+        this.number(w,"persistent_cells",rt.committed.used);
+        Out.byte(w,125);
+    }
+    function runtime(w:Writer,rt:Session):void {
+        let c=rt.counters;
+        Out.raw(w,"{\"last_llvm_ir_bytes\":");Out.number(w,c.bytes);
+        this.number(w,"vm_calls",c.vmCalls);this.number(w,"jit_calls",c.jitCalls);
+        this.number(w,"compilations",c.compilations);this.number(w,"compiled_functions",c.functions);
+        Out.raw(w,",\"compile_ms\":");Out.real(w,Convert.fromLong(c.compileNs)/1000000.0);
+        this.number(w,"reloads",c.reloads);this.number(w,"reused_kernels",c.reused);
+        this.number(w,"invalidated_kernels",c.invalidated);
+        this.number(w,"osr_compilations",rt.loops.compilations);this.number(w,"osr_entries",rt.loops.entries);
+        Out.raw(w,",\"osr_compile_ms\":");Out.real(w,Convert.fromLong(rt.loops.ns)/1000000.0);
+        this.number(w,"osr_reused",rt.loops.reused);this.number(w,"osr_invalidated",rt.loops.invalidated);
+        let keys=["workerBatches","threadsStarted","joinedWorkerThreads","peakActiveThreads","vmItems","nativeItems",
+            "kernelCompilations","asyncSubmitted","asyncJoined","asyncThreadCount","peakPendingFutures","drainedFutures"];
+        for(i in 0..keys.length){this.number(w,keys[i],c.workers[i]);}
+        Out.byte(w,125);
+    }
+    function stats(rt:Session,id:int,ns:long):void {
+        let w=Out.make(524288);
+        Out.raw(w,"{\"frontend\":\"image\",\"frontend_ns\":");Out.number(w,ns);
+        Out.raw(w,",\"last_execution_tier\":");Out.text(w,rt.tier);
+        this.number(w,"fuel_left",rt.r.fuel);this.number(w,"exec_ns",rt.execNs);
+        Out.raw(w,",\"status\":");this.status(w,rt,id);
+        Out.raw(w,",\"runtime\":");this.runtime(w,rt);Out.byte(w,125);
+        Out.line(w,2);
+    }
+}
+export {Report}

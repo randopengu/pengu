@@ -1,0 +1,60 @@
+import {IR,Sink} from "./ir.pg";
+import {Numbers} from "./numbers.pg";
+
+component IntrinsicsIR {
+    function arity(id:int):int {
+        if(id==1 || id==2 || id>=13){return 2;}
+        return 1;
+    }
+    function extend(o:Sink,v:int):int {
+        return Numbers.pack(o,6,IR.expr(o,"fpext float %v$ to double",v));
+    }
+    function round(o:Sink,a:int):int {
+        return IR.expr(o,"fptrunc double %v$ to float",Numbers.unpack(o,6,a));
+    }
+    function floatOp(o:Sink,id:int,a:int,b:int):int {
+        let x=this.round(o,a);
+        if(id==6){return this.extend(o,x);}
+        if(id==7){return this.extend(o,IR.expr(o,"call float @llvm.sqrt.f32(float %v$)",x));}
+        if(id==10){return Numbers.pack(o,8,x);}
+        let k=id==13?43:id==14?45:id==15?42:47;
+        let y=this.round(o,b);
+        return this.extend(o,Numbers.operation(o,Numbers.arithmetic(k,true),"float",x,y));
+    }
+    function wide(o:Sink,id:int,a:int):int {
+        let x=Numbers.unpack(o,6,a);
+        if(id==8){return Numbers.pack(o,6,IR.expr(o,"call double @llvm.sqrt.f64(double %v$)",x));}
+        return Numbers.pack(o,6,IR.expr(o,"call double @llvm.fabs.f64(double %v$)",x));
+    }
+    function unsignedOp(o:Sink,id:int,a:int,b:int):int {
+        let x=Numbers.unpack(o,1,a);
+        let y=Numbers.unpack(o,1,b);
+        if(id==17){return Numbers.pack(o,1,IR.expr(o,"udiv i32 %v$, %v#",x,y));}
+        if(id==18){return Numbers.pack(o,1,IR.expr(o,"urem i32 %v$, %v#",x,y));}
+        if(id==19){
+            let n=IR.expr(o,"and i32 %v$, 31",y);
+            return Numbers.pack(o,1,IR.expr(o,"lshr i32 %v$, %v#",x,n));
+        }
+        let k=id==20?"icmp ult":id==21?"icmp ule":id==22?"icmp ugt":"icmp uge";
+        return IR.expr(o,"zext i1 %v$ to i64",Numbers.operation(o,k,"i32",x,y));
+    }
+    function bits(o:Sink,id:int,a:int,b:int):int {
+        if(id==0){return this.extend(o,Numbers.unpack(o,8,a));}
+        if(id<=2){return IR.expr(o,"or i64 %v$, %v#",IR.expr(o,"shl i64 %v$, 32",a),b);}
+        if(id==3){return Numbers.cast(o,1,5,a);}
+        if(id==4){return a;}
+        if(id==11){return IR.expr(o,"lshr i64 %v$, 32",a);}
+        return IR.expr(o,"and i64 %v$, 4294967295",a);
+    }
+    function emit(o:Sink,id:int,a:int,b:int):int {
+        if(id>=17){return this.unsignedOp(o,id,a,b);}
+        if(id==8 || id==9){return this.wide(o,id,a);}
+        if(id<=5 || id==11 || id==12){return this.bits(o,id,a,b);}
+        return this.floatOp(o,id,a,b);
+    }
+    function declarations(o:Sink):void {
+        IR.text(o,"declare float @llvm.sqrt.f32(float)\ndeclare double @llvm.sqrt.f64(double)\n");
+        IR.text(o,"declare double @llvm.fabs.f64(double)\n");
+    }
+}
+export {IntrinsicsIR}

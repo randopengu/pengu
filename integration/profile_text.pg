@@ -1,0 +1,96 @@
+import {Json,System,MathLib} from "packages/node";
+import {ProfileData} from "./profile_data.pg";
+
+component ProfileText {
+    function pad(s:string,n:int):string {
+        let text=s;
+        while(text.length<n){text=" "+text;}
+        return text;
+    }
+    function key(group:string,sort:string):string {
+        if(sort=="calls"){return group=="lines"?"visits":"calls";}
+        if(sort=="bytes" && group!="stacks"){return "arena_bytes";}
+        if(sort=="total" && group=="functions"){return "inclusive_ns";}
+        return "self_ns";
+    }
+    function score(row:int,key:string,group:string):decimal {
+        let v=ProfileData.value(row,key);
+        if(group=="changes" && v<0.0){return -v;}
+        return v;
+    }
+    function ranked(rows:int,group:string,key:string,limit:int):int[] {
+        let best:int[]=[];
+        for(row of Json.values(rows)){
+            if(group=="lines" && Json.num(row,"line")==0){continue;}
+            let v=this.score(row,key,group);
+            let i=best.length;
+            while(i>0 && this.score(best[i-1],key,group)<v){i--;}
+            if(i<limit){
+                best.insert(i,row);
+                if(best.length>limit){best.pop();}
+            }
+        }
+        return best;
+    }
+    function path(stacks:int,byId:int,row:int):string {
+        let node=row;let names:string[]=[];
+        while(true){
+            names.insert(0,ProfileData.short(ProfileData.method(byId,node)));
+            let parent=Json.num(node,"parent");
+            if(parent<0){break;}
+            node=Json.item(stacks,parent);
+        }
+        return names.join(" > ");
+    }
+    function label(group:string,rows:int,byId:int,row:int):string {
+        if(group=="stacks"){return this.path(rows,byId,row);}
+        if(group=="changes"){return Json.str(row,"name");}
+        let file=Json.str(row,"file");
+        if(group=="files"){return file;}
+        let f=group=="lines"?ProfileData.method(byId,row):row;
+        return file+":"+Json.num(row,"line")+"  "+ProfileData.short(f);
+    }
+    function number(row:int,name:string,width:int):string {
+        let field=Json.get(row,name);
+        return this.pad(field==0?"-":Json.dump(field),width);
+    }
+    function group(report:int,byId:int,group:string,limit:int,sort:string):void {
+        let rows=Json.get(report,group);
+        if(rows==0){return;}
+        let key=this.key(group,sort);
+        let top=this.ranked(rows,group,key,limit);
+        if(top.length==0){return;}
+        let calls=group=="lines"?"visits":"calls";
+        let total=ProfileData.value(report,"duration_ns");
+        System.error("\n"+group+" by "+key+"\n");
+        System.error("  self %       self ns  inclusive ns   "+this.pad(calls,7)+"  arena bytes  location\n");
+        for(row of top){
+            let v=ProfileData.value(row,"self_ns");
+            let ratio=total==0.0?0:MathLib.round(v*1000.0/total);
+            let percent=group=="changes"?"-":Json.dump(Json.real(ratio/10.0))+"%";
+            let fields=this.pad(percent,8)+this.number(row,"self_ns",14)+this.number(row,"inclusive_ns",14);
+            fields+=this.number(row,calls,10)+this.number(row,"arena_bytes",13);
+            System.error(fields+"  "+this.label(group,rows,byId,row)+"\n");
+        }
+    }
+    function notes(report:int):void {
+        if(Json.get(report,"error")!=0){
+            let site=Json.get(report,"site");let location="";
+            if(Json.kind(site)=="object"){location=Json.str(site,"function")+":"+Json.num(report,"error_line")+" ";}
+            System.error("Error: "+location+Json.str(report,"error")+"\n");
+        }
+        if(ProfileData.value(report,"worker_items")>0.0){System.error("Worker bodies excluded. Coordinator waits are timed.\n");}
+        if(ProfileData.value(report,"omitted_calls")>0.0){System.error("Stack limit reached. Some paths were omitted.\n");}
+        if(Json.get(report,"delta_ns")!=0){System.error("Change from baseline: "+Json.dump(Json.get(report,"delta_ns"))+" ns\n");}
+    }
+    function show(report:int,n:int,order:string):void {
+        let summary="Pengu "+Json.str(report,"tier")+" profile | "+Json.str(report,"entry");
+        summary+=" | "+Json.num(report,"runs")+" runs | "+Json.dump(Json.get(report,"duration_ns"))+" ns";
+        summary+=" | "+Json.dump(Json.get(report,"arena_bytes"))+" arena bytes | depth "+Json.num(report,"max_depth");
+        System.error(summary+"\n");
+        this.notes(report);
+        let byId=ProfileData.index(report);
+        for(group of ["functions","lines","files","stacks","changes"]){this.group(report,byId,group,n,order);}
+    }
+}
+export {ProfileText}

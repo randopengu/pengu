@@ -1,0 +1,146 @@
+shader fragment Scene {
+input vPos:vec3,vNorm:vec3,vUV:vec3,vLight:vec3;
+input vScreen:vec2;
+uniform uTrace:vec4,uBoss:vec4,uRook:vec4,uKite:vec4,uVex:vec4,uTargetA:vec4,uTargetB:vec4,uEnv:vec4;
+uniform uEye:vec4,uView:vec4,uA:vec4,uB:vec4,uLight:vec4,uFx:vec4;
+uniform uMode:int;
+uniform tiles:highp textureArray;
+uniform interfaceMap:texture2D;
+output color:vec4;
+
+function hash(p:vec2):f32 {
+    let x:vec3=fract(vec3(p.xyx)*vec3(.1031,.1030,.0973));
+    x+=dot(x,x.yzx+33.33);
+    return fract((x.x+x.y)*x.z);
+}
+function noise(v:vec2):f32{
+    let f:vec2=fract(v);
+    f=f*f*(3.-2.*f);
+    let i:vec2=floor(v);
+    return mix(mix(hash(i),hash(i+vec2(1.,0.)),f.x),
+               mix(hash(i+vec2(0.,1.)),hash(i+1.),f.x),f.y);
+}
+const sun:vec3=vec3(-.476,.731,.488);
+function sky(r:vec3):vec3 {
+    let a:f32=max(r.y,.01);
+    let direct:f32=max(0.,dot(r,sun));
+    let k:vec3=mix(vec3(.96,.66,.45),vec3(.19,.43,.62),smoothstep(.03,.56,a));
+    k=mix(k,vec3(.06,.17,.38),smoothstep(.43,1.1,a));
+    let p:vec2=r.xz/max(.11,a)*2.9+uEye.w*vec2(.008,-.003);
+    p.x+=.4*p.y;
+    p.y+=.31*noise(p*2.4);
+    let f:f32=noise(p)*.47+noise(p*2.1)*.27+noise(p*4.7)*.15+noise(p*9.4)*.07+noise(p*24.)*.04;
+    k=mix(k,vec3(.96,.89,.81),smoothstep(.47,.76,f)*.78*smoothstep(.06,.28,a));
+    k+=vec3(1.,.72,.41)*(.55*pow(direct,18.)+1.2*pow(direct,320.));
+    return k;
+}
+function lightAt(delta:vec3,n:vec3,reach:f32,c:vec3):vec3{
+    let l:f32=max(length(delta),1.);
+    let fall:f32=max(0.,1.-l/reach);
+    return c*fall*fall*(.35+max(dot(delta/l,n),0.));
+}
+import "packages/p3d/shaders/tree.pg";
+import "packages/p3d/shaders/air.pg";
+import "packages/p3d/shaders/metal.pg";
+import "./reflections.pg";import "./atmosphere.pg";
+
+function lit():vec4 {
+    let mat:vec4=texture(tiles,vUV);
+    let n:vec3=normalize(vNorm);
+    let toEye:vec3=uEye.xyz-vPos;
+    let view:vec3=normalize(toEye);
+    let l:vec3=vLight;
+    let dist:f32=length(toEye);
+    let flatNormal:vec3=n;
+    let rough:f32=.7;
+    let detail:bool=uEnv.x>0. && vUV.z>=0. && vUV.z<15.5;
+    if(uMode==2)view=normalize(-vPos);
+    if(detail){
+        let basis:mat3=p3Basis(vPos,n,vUV.xy);
+        let terrain:vec3=p3Relief(tiles,vec3(vUV.xy,vUV.z+47.),view,basis,.012,n,rough);
+        mat=textureGrad(tiles,vec3(terrain.xy,vUV.z),dFdx(vUV.xy),dFdy(vUV.xy));
+        l*=.85+.20*terrain.z;
+    }
+    if(uMode==1) {
+        l*=vec3(.66,.75,.84)+vec3(.73,.58,.42)*max(0.,dot(n,sun))+.21*n.y;
+        l+=max(dot(n,view),0.)*.11;
+    }
+    if(uMode==2){
+        view=normalize(-vPos);
+        let key:vec3=normalize(vec3(-.48,.72,-.54));
+        l*=vec3(.55,.61,.68)+max(dot(n,key),0.)*vec3(1.,.93,.79);
+        l+=vec3(.17,.43,.54)*max(dot(n,normalize(vec3(.65,.31,.76))),0.);
+        l+=vec3(1.33,.72,.24)*uFx.x*max(.0,n.z+.48);
+        dist=0.;
+    }else{
+        l+=lightAt(toEye,n,430.,vec3(.24,.33,.4));
+        l+=lightAt(toEye,n,622.,vec3(1.22,.71,.29)*uFx.x);
+        if(abs(uLight.w)>.01) {
+            let hue:vec3=uLight.w>0.?vec3(2.,.45,.095):vec3(.13,1.12,1.74);
+            let delta:vec3=uLight.xyz-vPos;
+            l+=lightAt(delta,n,407.,hue*abs(uLight.w))*transmission(vPos+flatNormal*4.,delta);
+        }
+    }
+    let floorTile:bool=uMode==0 && flatNormal.y>.99 && (abs(vPos.y)<5.0 || abs(vPos.y-336.)<6. ||
+                    abs(vPos.y-400.)<6. || abs(vPos.y-810.)<6.);
+    if(floorTile) {
+        let uv:vec2=(vPos.xz+vec2(2048.))/4096.;
+        let ix:f32=40.;
+        if(vPos.y>790.){ix=45.;uv.y=(vPos.z-6400.)/4096.;}
+        else if(vPos.y>380.){ix=44.;uv.y=(vPos.z-6400.)/4096.;}
+        else if(vPos.y>180.) ix=42.;
+        else if(uv.y>=2.){ix=43.;uv.y-=2.;}
+        else if(uv.y>=1.) { ix=41.; uv.y-=1.; }
+        let occ:vec2=textureLod(tiles,vec3(clamp(uv,.003,.997),ix),0.).rg;
+        l*=mix(vec3(.44,.51,.60),vec3(.94,.89,.82),occ.g)*(.13+.87*occ.r);
+    }
+    if(uMode==0 && abs(n.y)<.65 && vPos.y<110.)
+        l*=mix(.51,1.,smoothstep(0.,110.,vPos.y));
+    let c:vec3=mat.rgb*l;
+    let spec:f32=pow(max(0.,dot(normalize(view+sun),n)),18.);
+    let rim:f32=pow(clamp(1.-abs(dot(n,view)),0.,1.),3.);
+    c+=vec3(.97,.85,.66)*spec*.135+vec3(.07,.14,.20)*rim*.47;
+    if(detail){
+        let f0:vec3=mix(vec3(.06),mat.rgb,.22);
+        let key:vec3=normalize(uMode==2?vec3(-.5,.68,-.33):sun);
+        c+=min(vec3(.59),vec3(.95,.76,.53)*p3Specular(n,view,key,f0,rough))*.66;
+        if(uMode==2){
+            c+=.46*min(vec3(.83),p3Specular(n,view,normalize(vec3(.72,.33,-.37)),f0,rough))*vec3(.32,.84,1.);
+        }
+    }
+    if(uTrace.x>0. && floorTile && (vUV.z<.5 || abs(vUV.z-4.)<.5)){
+        c=reflectFloor(c,vPos,n,view,rough);
+    }
+    c=mix(c,mat.rgb*1.18+vec3(.065),mat.a);
+    if(uMode==1)c+=vec3(1.,.54,.34)*uB.w*.006;
+    let fog:f32=1.-exp(-dist*.000142);
+    c=mix(c,vec3(.49,.63,.73),fog);
+    if(uEnv.y>0. && uMode!=2)c+=mist(uEye.xyz,-view,dist);
+    return vec4(c,1.);
+}
+function main():void{
+    if(uMode>=7){
+        let d:f32=max(0.,1.-dot(vUV.xy,vUV.xy));
+        color=vec4(vLight,d);
+        return;
+    }
+    if(uMode==3){
+        color=texture(interfaceMap,vUV.xy)*vec4(vLight,uA.z/255.);
+        return;
+    }
+    if(uMode==6){
+        let d:f32=length(vUV.xy*2.-1.);
+        color=vec4(.018,.025,.036,smoothstep(0.,.82,1.-d)*uB.w/255.);
+        return;
+    }
+    if(uMode==5){
+        let d:f32=length(vUV.xy*2.-1.);
+        let alpha:f32=pow(max(0.,1.-d),2.);
+        color=vec4(vLight,alpha*uB.w/255.);
+        return;
+    }
+    color=(uMode==4)?vec4(sky(normalize(vPos)),1.):lit();
+    if(uMode==4 && uEnv.y>.0)color.rgb+=mist(uEye.xyz,normalize(vPos),9500.);
+    color.rgb=clamp((color.rgb-.28)*1.08+.26,0.,1.);
+}
+}

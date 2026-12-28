@@ -1,0 +1,108 @@
+// Validation package - data validation utilities
+// Written in Pengu for native WASM performance
+
+component Validator {
+    state {
+        errors: string[] = [];
+    }
+    
+    function validateRequired(value: string?): bool {
+        if (value == null || value == "") {
+            this.errors[this.errors.length] = "Field is required";
+            return false;
+        }
+        return true;
+    }
+    
+    function validateMinLength(value: string, min: int): bool {
+        if (value == null || value == "") {
+            if (min > 0) {
+                this.errors[this.errors.length] = "Minimum length is " + String(min);
+                return false;
+            }
+            return true;
+        }
+        const length = value.length;
+        if (length < min) {
+            this.errors[this.errors.length] = "Minimum length is " + String(min);
+            return false;
+        }
+        return true;
+    }
+    
+    function validateMaxLength(value: string, max: int): bool {
+        if (value == null || value == "") {
+            return true;
+        }
+        const length = value.length;
+        if (length > max) {
+            this.errors[this.errors.length] = "Maximum length is " + String(max);
+            return false;
+        }
+        return true;
+    }
+    
+    function validateRange(value: int, min: int, max: int): bool {
+        if (value < min || value > max) {
+            this.errors[this.errors.length] = "Value must be between " + String(min) + " and " + String(max);
+            return false;
+        }
+        return true;
+    }
+    
+    function validateEmail(value: string): bool {
+        if (value == null || value == "") {
+            this.errors[this.errors.length] = "Invalid email format";
+            return false;
+        }
+        
+        // Simple email validation - check for @ and .
+        let hasAt = false;
+        let hasDot = false;
+        let i = 0;
+        while (i < value.length) {
+            if (value[i] == 64) { // '@' character code
+                hasAt = true;
+            }
+            if (value[i] == 46) { // '.' character code
+                hasDot = true;
+            }
+            i = i + 1;
+        }
+        
+        if (!hasAt || !hasDot) {
+            this.errors[this.errors.length] = "Invalid email format";
+            return false;
+        }
+        return true;
+    }
+    
+    function validatePositive(value: int): bool {
+        if (value <= 0) {
+            this.errors[this.errors.length] = "Value must be positive";
+            return false;
+        }
+        return true;
+    }
+    
+    function validateNonNegative(value: int): bool {
+        if (value < 0) {
+            this.errors[this.errors.length] = "Value must be non-negative";
+            return false;
+        }
+        return true;
+    }
+    
+    function getErrors(): string[] {
+        return this.errors;
+    }
+    
+    function hasErrors(): bool {
+        return this.errors.length > 0;
+    }
+    
+    function clearErrors(): void {
+        this.errors = [];
+    }
+}
+

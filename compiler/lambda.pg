@@ -1,0 +1,141 @@
+import {C, Context, Method} from "./context.pg";
+import {Copies} from "./copies.pg";
+import {Functions} from "./functions.pg";
+import {Locals} from "./locals.pg";
+import {Write} from "./write.pg";
+import {ModelTable} from "./model.pg";
+import {Callable} from "./callable.pg";
+import {Types} from "./types.pg";
+import {Symbols} from "./symbols.pg";
+import {Storage} from "./storage.pg";
+import {Unions} from "./unions.pg";
+
+component Lambda {
+    function starts(c:C):bool {
+        if(Context.identifier(Context.peek(c))){return c.tok[c.pos+1]==61 && c.tok[c.pos+2]==62;}
+        if(Context.peek(c)!=40){return false;}
+        if(c.tok[c.pos+1]!=41 && !Context.identifier(c.tok[c.pos+1])){return false;}
+        let i=Copies.close(c,c.pos,40,41);
+        return c.tok[i+1]==61 && c.tok[i+2]==62;
+    }
+    function parameters(c:C,f:Method,ty:int):void {
+        if(!ModelTable.callable(ty)){Functions.params(c,f);return;}
+        let spec=c.ext.signatures[ty-40000];
+        if(Context.peek(c)!=40){
+            if(spec.params.length!=1){Context.fail(c,371);}
+            Functions.addParam(f,Context.name(c),spec.params[0]);
+            f.res=spec.res;
+            return;
+        }
+        Context.need(c,40);
+        let i=0;
+        while(i<spec.params.length){
+            if(i!=0){Context.need(c,44);}
+            let key=Context.name(c);
+            if(Context.eat(c,58)){Types.need(c,spec.params[i],Types.read(c,false));}
+            if(Unions.member(f.params,key)>=0){Context.fail(c,143);}
+            Functions.addParam(f,key,spec.params[i]);
+            i=i+1;
+        }
+        Context.need(c,41);
+        f.res=spec.res;
+    }
+    function header(c:C,want:int):Method {
+        let f=Functions.fresh(c,c.owner);
+        f.res=0;
+        let ty=want;
+        if(ModelTable.unionType(ty)){ty=Unions.nonNull(c,ty);}
+        this.parameters(c,f,ty);
+        Context.need(c,61);
+        Context.need(c,62);
+        f.start=c.pos;
+        f.vars=c.vars;
+        f.actuals=c.actuals;
+        if(Context.peek(c)!=123){f.flavor=7;}
+        return f;
+    }
+    function delimiter(k:int):bool {return k==59 || k==44 || k==41 || k==93 || k==125;}
+    function end(c:C,f:Method):int {
+        if(f.flavor!=7){return Copies.close(c,f.start,123,125)+1;}
+        let i=f.start;
+        while(true){
+            let k=c.tok[i];
+            if(k==0){Context.fail(c,101);}
+            if(this.delimiter(k)){return i;}
+            if(k==40){i=Copies.close(c,i,40,41);}
+            if(k==91){i=Copies.close(c,i,91,93);}
+            if(k==123){i=Copies.close(c,i,123,125);}
+            i=i+1;
+        }
+        return i;
+    }
+    function bind(c:C,f:Method):void {
+        c.base=c.live;
+        let i=0;
+        while(i<f.params.length){
+            Locals.bind(c,f.params[i],f.types[i],false);
+            i=i+1;
+        }
+    }
+    function capture(c:C,target:Method,f:Method,last:int):int {
+        let i=f.start;
+        let locals:int[]=[];
+        let depth:int[]=[];
+        while(i<last){
+            let key=c.tok[i];
+            if(key==123){depth.push(locals.length);}
+            if(key==125){locals.resize(depth.pop(),0);}
+            if(key==202 || key==203){locals.push(c.tok[i+1]);}
+            if(c.tok[i-1]!=46 && Unions.member(locals,key)<0){this.reference(c,target,f,key);}
+            i=i+1;
+        }
+        let n=target.params.length;
+        i=0;
+        while(i<f.params.length){
+            Functions.addParam(target,f.params[i],f.types[i]);
+            i=i+1;
+        }
+        if(target.params.length>16){Context.fail(c,370);}
+        return n;
+    }
+    function reference(c:C,target:Method,f:Method,key:int):void {
+        if(Unions.member(f.params,key)>=0 || Unions.member(target.params,key)>=0){return;}
+        let slot=Locals.find(c,key);
+        if(slot<0){return;}
+        let ty=c.types[slot];
+        if(c.ext.narrowed[slot]!=0 && !c.writable[slot]){ty=Unions.read(c,slot);}
+        else{Write.one(c,3,slot);}
+        Functions.addParam(target,key,ty);
+    }
+    function finish(c:C,f:Method):int {
+        let last=this.end(c,f);
+        let target=Functions.fresh(c,c.owner);
+        target.start=f.start;
+        target.flavor=f.flavor;
+        target.res=f.res;
+        target.vars=f.vars;
+        target.actuals=f.actuals;
+        let n=this.capture(c,target,f,last);
+        c.pos=last;
+        c.methods.push(target);
+        return Callable.make(c,c.methods.length-1,n);
+    }
+    // References resolve top-level functions in the same lexical unit as
+    // direct calls, including imports. Component bindings keep precedence.
+    function globalFunction(c:C,key:int):int {
+        let u=Types.source(c,key);
+        if(!Context.boundFree(c) && Storage.find(c,c.owner,key)>=0){return -1;}
+        if(Symbols.lexical(c,u,key)<0){return -1;}
+        let s=c.symbols[Symbols.resolve(c,u,key)];
+        if(s.category!=3){return -1;}
+        return Types.method(c,s.unit,0,key);
+    }
+    function plain(c:C,owner:int,key:int):int {
+        let id= -1;
+        if(owner==0 || owner==214){id=Types.local(c,owner,key);}
+        if(id<0 && owner==0){id=this.globalFunction(c,key);}
+        if(id>=0 && id<1000000 && c.methods[id].flavor==0){return id;}
+        return -1;
+    }
+}
+export {Lambda}

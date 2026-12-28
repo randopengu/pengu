@@ -1,0 +1,90 @@
+import layout "./frame.pgl";
+import {Events} from "./events.pg";
+import { Damage } from "./damage.pg";
+import {Fixed} from "packages/p3d/math/fixed.pg";
+import { Shots } from "./shots.pg";
+import { Trace } from "./trace.pg";
+component Guns {
+    function hit(game:Frame,i:int,dist:int):int {
+        if(game.robots[i].kind==1){return Trace.enemy(game,i,59,45,dist);}
+        if(game.robots[i].kind==2){return Trace.enemy(game,i,58,106,dist);}
+        if(game.robots[i].kind==4){return Trace.enemy(game,i,42,94,dist);}
+        return Trace.enemy(game,i,171,172,dist);
+    }
+    function trace(game:Frame):void {
+        let d:int=Trace.wall(game,game.player.x,game.camera.eyeY,game.player.z,game.aim.x,game.aim.y,game.aim.z,9200);
+        let id:int=-1;
+        let i:int=0;
+        while(i<game.robots.length){
+            if(game.robots[i].kind!=0){
+                let t:int=this.hit(game,i,d);
+                if(t<d){d=t;id=i;}
+            }
+            i=i+1;
+        }
+        let f:int=Fixed.max(4,d-4);
+        game.hitDistance=d;
+        game.impact.x=game.player.x+f*game.aim.x/1024;
+        game.impact.y=game.camera.eyeY+f*game.aim.y/1024;
+        game.impact.z=game.player.z+f*game.aim.z/1024;
+        if(id>=0){Damage.target(game,id,26);}
+        if(d<9199){Damage.spark(game,1,game.impact.x,game.impact.y,game.impact.z);}
+    }
+    function reload(game:Frame):void {
+        if(game.gun.selected!=1 || game.gun.reload>0 || game.gun.magazine>=30 || game.gun.reserve==0){return;}
+        game.gun.reload=63;
+        Events.sound(game,128);
+    }
+    function load(game:Frame):void {
+        game.gun.reload=game.gun.reload-1;
+        if(game.gun.reload!=0){return;}
+        let n:int=Fixed.min(30-game.gun.magazine,game.gun.reserve);
+        game.gun.magazine=game.gun.magazine+n;
+        game.gun.reserve=game.gun.reserve-n;
+        Events.sound(game,128);
+    }
+    function select(game:Frame,b:int):void {
+        let gun:int=game.gun.selected;
+        if(Events.pressed(game,b,128)){gun=3-gun;}
+        if((b&4096)!=0){gun=1;}
+        if((b&8192)!=0){gun=2;}
+        if(gun!=game.gun.selected){
+            game.gun.selected=gun;game.gun.reload=0;game.switchDelay=14;
+            game.gun.cooldown=Fixed.max(14,game.gun.cooldown);
+            Events.sound(game,128);
+        }
+    }
+    function empty(game:Frame):void {
+        game.gun.cooldown=17;
+        if(game.gun.magazine+game.gun.reserve+game.gun.rockets==0){Events.note(game,10);}
+        Events.sound(game,2048);
+    }
+    function rifle(game:Frame):void {
+        if(game.gun.magazine==0){
+            if(game.gun.reserve==0){this.empty(game);}else{this.reload(game);}
+            return;
+        }
+        game.gun.magazine=game.gun.magazine-1;
+        game.gun.cooldown=6;game.gun.recoil=9;game.camera.muzzle=3;
+        this.trace(game);
+        Events.sound(game,1);
+    }
+    function launcher(game:Frame):void {
+        if(game.gun.rockets==0){this.empty(game);return;}
+        game.gun.rockets=game.gun.rockets-1;
+        game.gun.cooldown=33;game.gun.recoil=18;game.camera.muzzle=5;
+        Shots.launch(game,3,game.player.x,game.camera.eyeY-10,game.player.z,game.aim.x,game.aim.y,game.aim.z);
+        Events.sound(game,2);
+    }
+    function tick(game:Frame,b:int):void {
+        game.gun.cooldown=Fixed.max(0,game.gun.cooldown-1);
+        game.gun.recoil=game.gun.recoil*2/3;
+        game.switchDelay=Fixed.max(0,game.switchDelay-1);
+        this.select(game,b);
+        if(game.gun.reload>0){this.load(game);return;}
+        if((b&1024)!=0){this.reload(game);return;}
+        if(game.gun.cooldown>0 || (b&16)==0){return;}
+        if(game.gun.selected==1){this.rifle(game);}else{this.launcher(game);}
+    }
+}
+export {Guns}

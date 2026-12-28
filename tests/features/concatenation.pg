@@ -1,0 +1,21 @@
+struct Item {value:int}
+
+component Concatenation {
+    function extend(items:int[]):int[] {items.push(3);return [4,5];}
+    function main():int {
+        let items=[1,2];
+        let all=items.concat(this.extend(items),6,[],[7]);
+        if(all.join("")!="1234567" || items.join("")!="123"){return 0;}
+        let copy=all.concat();
+        copy[0]=9;
+        if(all[0]!=1 || copy[0]!=9){return 1;}
+        let args=["run","--jit"];
+        let options=args.concat(["--stats"],"--trace");
+        if(args.length!=2 || options.join(" ")!="run --jit --stats --trace"){return 2;}
+        let entries:Item[]=[{value:1}];
+        let both=entries.concat({value:2},entries);
+        both[2].value=40;
+        return entries[0].value+both[1].value;
+    }
+}
+export {Concatenation}

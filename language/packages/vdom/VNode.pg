@@ -1,0 +1,13 @@
+import { HashMap } from 'packages/stdlib/hashmap.cg';
+
+// VDOM node shape (pure data)
+component VNode {
+    @instance
+    state {
+        type: string;
+        props: HashMap<string, any>;
+        children: VNode[];
+        key: string?;
+        text: string?;
+    }
+}

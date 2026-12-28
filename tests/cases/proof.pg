@@ -1,0 +1,33 @@
+component Edges {
+    function clamp(x:int):int where output:result>=0 && result<=8 {
+        if (x>8) {return 8;}
+        if (x<0) {return 0;}
+        return x;
+    }
+    function zero(n:int):int where output:result==0 {return 0/n;}
+    function badQuotient(n:int):int where output:result==result {return n/(-1);}
+    function impossible(n:int):int where input:n>0,input:n<0,output:result==1 {return 0;}
+    function unchecked(n:int):int {return n;}
+    function remainder(n:int):int where output:result==0 {return n%(-1);}
+    function pick(a:int[], n:int):int where output:result==0 {return a[n];}
+    function magnitude(n:long):long where output:result>=0 {
+        if(n<0){return -n;}
+        return n;
+    }
+    function sign(n:int):long where output:result>=n {return n;}
+    function bits(n:int):int where output:result==n {return n<<32;}
+    function need(n:int):int where input:n>10, output:result>10 {return n;}
+    function caller(n:int):int where output:result>10 {return this.need(n);}
+    function invert(b:bool):bool where output:result!=b {return !b;}
+    function identity(x:decimal):decimal where output:result==x {return x;}
+    function bounded(n:int):int where input:n>=0, input:n<4, output:result==n {
+        let i:int=0;
+        while(i<n){i=i+1;}
+        return i;
+    }
+    function live(n:int):int where output:result==1 {
+        let i:int=0;
+        while(i<n){i=i+1;}
+        return 1;
+    }
+}

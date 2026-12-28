@@ -1,0 +1,93 @@
+document ProfileTable {
+    style {
+        .workspace {marginTop:18px;position:relative;--side:39%;--gap:18px}
+        .ranked {width:calc(100% - var(--side) - var(--gap))}
+        .list-title {display:flex;justifyContent:space-between;alignItems:baseline;gap:9px;padding:17px 18px 14px}
+        .cols {display:grid;gridTemplateColumns:minmax(0,1fr) 17% 17% 12% 15%;alignItems:center;textAlign:right;padding:0 17px}
+        .cols>* {whiteSpace:nowrap;overflow:hidden;textOverflow:ellipsis}
+        .cols>*:first-child {textAlign:left}
+        .cols label {display:block;padding:10px 0;fontWeight:600}
+        .cols label:has(:checked) {color:var(--accent)}
+        .cols label:has(:checked)::after {content:" ↓";fontSize:14px;lineHeight:0}
+        .cols label:hover {color:var(--ink)}
+        .col-head,.stat-head {color:#536371;fontSize:12px;background:#f5f7f8;borderBlock:1px solid #e1e7e9}
+        .list {display:flex;flexDirection:column;overflow:auto;maxHeight:462px;minHeight:312px;borderRadius:0 0 11px 11px}
+        .workspace:has(#by-count:checked) .method {order:var(--calls)}
+        .workspace:has(#by-total:checked) .method {order:var(--total)}
+        .workspace:has(#by-memory:checked) .method {order:var(--arena)}
+        .function-row {font:12px var(--mono);borderBottom:1px solid var(--rule);color:#364659;minHeight:41px}
+        .function-row:hover {background:#f6f8f9}
+        .function-row .fname {fontSize:12.5px;fontWeight:560;color:#192c3e}
+        .fname i {display:inline-block;background:var(--tone);verticalAlign:0;width:9px;height:9px;marginRight:9px;borderRadius:2px}
+        .pick {appearance:none;position:absolute;width:0;height:0;margin:0}
+        .pick:focus-visible+.function-row {outline:2px solid var(--accent);outlineOffset:-2px}
+        .pick:checked+.function-row {background:var(--active);boxShadow:inset 3px 0 var(--accent)}
+        .pick:checked+.function-row .fname {color:#035740}
+        .self {color:#142534;fontWeight:600;padding:5px 0;background:linear-gradient(to left,var(--tone) 0 var(--w),transparent var(--w)) right bottom/100% 3px no-repeat}
+        .pick:not(:checked)~.detail {display:none}
+        .detail {position:absolute;inset:0 0 0 auto;width:var(--side);overflow:auto}
+        .focus {padding:18px 18px 15px}
+        .section-label {color:#647382;fontWeight:650;fontSize:11px;letterSpacing:.085em;textTransform:uppercase;marginBottom:5px}
+        .focus h3 {fontSize:21px;overflowWrap:anywhere}
+        .focus code {fontSize:12px;color:#5e7080;overflowWrap:anywhere}
+        .figures {display:grid;gridTemplateColumns:repeat(4,1fr);gap:6px;margin:17px 0;color:#627080;fontSize:12px}
+        .figures strong {display:block;fontSize:14px;color:var(--ink);marginTop:4px;fontWeight:630}
+        .fraction {display:flex;flexWrap:wrap;gap:4px;fontSize:12px;color:var(--muted);marginTop:8px}
+        .fraction b {color:var(--ink)}
+        .fraction span {marginLeft:auto;color:var(--ink)}
+        .stat-head,.stat {display:grid;gridTemplateColumns:38px minmax(0,1fr) 60px 84px;alignItems:center;padding:0 16px;textAlign:right}
+        .stat-head {paddingBlock:9px}
+        .stat-head b {fontWeight:570}
+        .stat-head b:nth-child(-n+2),.stat>*:nth-child(-n+2) {textAlign:left}
+        .stat {font:12px var(--mono);minHeight:38px;borderBottom:1px solid var(--rule);paddingBlock:8px}
+        .stat code {whiteSpace:pre-wrap;overflowWrap:anywhere;lineHeight:1.5}
+        .stat span {color:#5e7080}
+        .stat b {fontWeight:570;whiteSpace:nowrap}
+        .stat .loc {color:var(--line)}
+        .stat:hover {background:var(--paper)}
+        .no-lines {padding:24px;fontSize:13px;color:var(--muted);textAlign:center}
+        @media(max-width:1180px) {
+            .workspace {--gap:12px;--side:40%}
+            .cols {padding:0 11px;gridTemplateColumns:minmax(0,1fr) 16% 16% 12% 14%}
+            .function-row,.function-row .fname {fontSize:11.5px}
+            .stat-head,.stat {gridTemplateColumns:32px minmax(0,1fr) 46px 76px;paddingInline:12px}
+            .figures strong {fontSize:12px}
+        }
+        @media(max-width:970px) {
+            .workspace {--side:100%;--extra:370px;paddingBottom:calc(var(--extra) + var(--gap))}
+            .ranked {width:100%}
+            .detail {top:auto;bottom:0;height:var(--extra)}
+            .list {maxHeight:300px;minHeight:0}
+            .cols {padding:0 14px}
+        }
+        @media(max-width:600px) {
+            .list-title {padding:13px}
+            .list-title .subtle {fontSize:11px}
+            .cols {padding:0 9px;gridTemplateColumns:minmax(0,1fr) 22% 22% 14%}
+            .cols .alloc {display:none}
+            .cols,.function-row,.function-row .fname {fontSize:10.5px}
+            .fname i {width:6px;height:6px;marginRight:5px}
+            .focus {padding:14px}
+            .figures {fontSize:11px}
+            .figures strong {fontSize:11px}
+            .stat code {fontSize:11px}
+            .stat {fontSize:11px}
+            .stat-head,.stat {gridTemplateColumns:28px minmax(0,1fr) 44px 69px}
+        }
+    }
+    render {
+        <section class="workspace" aria-label="Function inspector">
+            <div class="ranked card">
+                <header class="list-title"><h2>Functions <span class="subtle">· {count}</span></h2><span class="subtle">Sort by column</span></header>
+                <div class="col-head cols" role="group" aria-label="Sort descending">
+                    <span>Function</span>
+                    <label><input type="radio" class="sr" id="by-self" name="sort" checked={true}/>Self</label>
+                    <label><input type="radio" class="sr" id="by-total" name="sort"/>Total</label>
+                    <label><input type="radio" class="sr" id="by-count" name="sort"/>Calls</label>
+                    <label class="alloc"><input type="radio" class="sr" id="by-memory" name="sort"/>Arena</label>
+                </div>
+                <div class="list">{methods}</div>
+            </div>
+        </section>
+    }
+}

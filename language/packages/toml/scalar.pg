@@ -1,0 +1,63 @@
+import {PortableJson} from "packages/json";
+
+component TomlScalar {
+    private function digit(n:int):int {
+        if(n>=48 && n<=57){return n-48;}
+        if(n>=65 && n<=70){return n-55;}
+        if(n>=97 && n<=102){return n-87;}
+        return -1;
+    }
+    private function base(s:string):int {
+        if(s.startsWith("0b")){return 2;}
+        if(s.startsWith("0o")){return 8;}
+        if(s.startsWith("0x")){return 16;}
+        return 10;
+    }
+    private function clean(s:string,base:int):string {
+        for(i in 0..s.length){
+            if(s[i]==95){
+                if(i==0 || i+1==s.length){throw "TOML misplaced underscore";}
+                let before=this.digit(s[i-1]);let after=this.digit(s[i+1]);
+                if(before<0 || before>=base || after<0 || after>=base){throw "TOML misplaced underscore";}
+            }
+        }
+        return s.replaceAll("_","");
+    }
+    private function exceeds(n:long,d:int,base:int):bool {
+        let limit=9223372036854775807;
+        return n>limit/base || (n==limit/base && d>limit%base);
+    }
+    private function integer(s:string,base:int):void {
+        let neg=s.startsWith("-");
+        let digits=neg?s.slice(1):s;
+        if(digits.length==0){throw "TOML missing digits";}
+        // The pre-multiply bound handles signed minimum without negating it.
+        let n:long=0;
+        for(i in 0..digits.length){
+            let d=this.digit(digits[i]);
+            if(d<0 || d>=base){throw "TOML invalid integer digit";}
+            if(this.exceeds(n,d,base)){
+                if(s=="-9223372036854775808"){return;}
+                throw "TOML integer overflow";
+            }
+            n=n*base+d;
+        }
+    }
+    function kind(text:string):string {
+        if(text=="true" || text=="false"){return "bool";}
+        let special=["inf","+inf","-inf","nan","+nan","-nan"];
+        if(special.includes(text)){return "float";}
+        let base=this.base(text);
+        if(base!=10){this.integer(this.clean(text.slice(2),base),base);return "integer";}
+        return this.decimalKind(text);
+    }
+    private function decimalKind(text:string):string {
+        let num=this.clean(text.startsWith("+")?text.slice(1):text,10);
+        if(text.startsWith("+-")){throw "TOML invalid sign";}
+        let doc=PortableJson.parse(num);
+        if(doc.nodes[doc.root].kind!="number"){throw "TOML invalid scalar";}
+        if(num.includes(".") || num.includes("e") || num.includes("E")){return "float";}
+        this.integer(num,10);return "integer";
+    }
+}
+export {TomlScalar}

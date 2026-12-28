@@ -1,0 +1,148 @@
+import {JSON,Json} from "../../native/sys/json.pg";
+import {Read} from "../../native/sys/read.pg";
+import {Bytes,Utf} from "../../native/sys/utf8.pg";
+import {Image} from "./binary.pg";
+
+struct Literal { ptr:int,data:long,n:int }
+struct Manifest {
+    componentName:string,init:string[],entry:string,hasEntry:bool,base:int,
+    literals:Literal[],order:int[],pages:int,mappers:string[],
+    ui:bool,events:string[],roots:string[]
+}
+
+component Fields {
+    function only(j:Json,allowed:string[]):void {
+        JSON.check(j,8);
+        for(name of j.keys){if(!this.has(allowed,name)){throw "unknown field "+name;}}
+    }
+    function has(list:string[],value:string):bool {
+        for(x of list){if(x==value){return true;}}
+        return false;
+    }
+    function optional(j:Json,name:string):Json {
+        let i=JSON.index(j,name);return i<0?JSON.make(0):j.items[i];
+    }
+    function list(j:Json,key:string):Json[] {return JSON.check(JSON.at(j,key),7).items;}
+    function names(j:Json,key:string):string[] {
+        let values:string[]=[];
+        for(v of this.list(j,key)){values.push(JSON.check(v,4).text);}
+        return values;
+    }
+    function byteCount(text:string):int {return bridgeNarrow(Bytes.strlen(Utf.cstr(text)));}
+}
+
+component Metadata {
+    function empty():Manifest {
+        let m:Manifest={componentName:"",init:[],entry:"",hasEntry:false,base:1048576,
+            literals:[],order:[],pages:1,mappers:[],ui:false,events:[],roots:[]};
+        return m;
+    }
+    function read(image:Image):Manifest {
+        if(image.meta.data==0){throw "missing pengu.host.v1; compile with --target=wasm-host";}
+        let doc=JSON.parse(Read.fromBuffer(image.meta));
+        Fields.only(doc,["abi","component","init","entry","heapBase","strings","parallelMappers","ui"]);
+        let abi=JSON.intKey(doc,"abi");
+        if(abi!=1){throw "unsupported Pengu host ABI "+abi;}
+        let m=this.empty();
+        this.lifecycle(m,doc);
+        this.strings(m,Fields.list(doc,"strings"));
+        let ui=Fields.optional(doc,"ui");
+        if(ui.kind!=0){this.interfaceV2(m,ui);}
+        if(JSON.index(doc,"parallelMappers")>=0){this.mappers(m,Fields.names(doc,"parallelMappers"));}
+        return m;
+    }
+    function lifecycle(m:Manifest,doc:Json):void {
+        m.base=JSON.intKey(doc,"heapBase");
+        if(m.base<1048576 || m.base>=67108864){throw "invalid native heap base";}
+        if(m.base%8!=0){throw "unaligned heap base";}
+        m.componentName=JSON.key(doc,"component");m.init=Fields.names(doc,"init");
+        if(m.componentName.length==0 || m.init.length>3){throw "invalid lifecycle";}
+        let entry=Fields.optional(doc,"entry");m.hasEntry=entry.kind!=0;
+        if(m.hasEntry){m.entry=JSON.check(entry,4).text;}
+    }
+    function literal(m:Manifest,ptr:int,data:long,n:int):void {
+        let value:Literal={ptr:ptr,data:data,n:n};
+        m.literals.push(value);m.order.push(m.order.length);
+        let pages=(ptr+n+65535)/65536;
+        if(pages>m.pages){m.pages=pages;}
+    }
+    function strings(m:Manifest,items:Json[]):void {
+        for(v of items){
+            Fields.only(v,["offset","value"]);
+            let ptr=JSON.intKey(v,"offset");let data=Utf.cstr(JSON.key(v,"value"));
+            let n=bridgeNarrow(Bytes.strlen(data))+1;
+            if(n>1048576){throw "invalid static string";}
+            if(ptr<4096 || ptr>m.base-n){throw "invalid string range";}
+            this.literal(m,ptr,data,n);
+        }
+        this.order(m,0,m.order.length,arrayFill(m.order.length,0));
+        let end=0;
+        for(i of m.order){
+            let s=m.literals[i];
+            if(s.ptr<end){throw "overlapping static strings";}
+            end=s.ptr+s.n;
+        }
+    }
+    function order(m:Manifest,lo:int,hi:int,temp:int[]):void {
+        if(hi-lo<2){return;}
+        let mid=(hi+lo)/2;
+        this.order(m,lo,mid,temp);this.order(m,mid,hi,temp);
+        let a=lo;let b=mid;
+        let indices=m.order;
+        for(i in lo..hi){
+            if(b==hi || (a<mid && m.literals[indices[a]].ptr<m.literals[indices[b]].ptr)){
+                temp[i]=indices[a++];
+            }else{temp[i]=indices[b++];}
+        }
+        for(i in lo..hi){indices[i]=temp[i];}
+    }
+    function literalSize(m:Manifest,ptr:int):int {
+        let lo=0;let hi=m.order.length;
+        while(lo<hi){
+            let mid=(lo+hi)/2;let s=m.literals[m.order[mid]];
+            if(s.ptr==ptr){return s.n;}
+            if(s.ptr<ptr){lo=mid+1;}else{hi=mid;}
+        }
+        return 0;
+    }
+    function mappers(m:Manifest,names:string[]):void {
+        if(names.length>4096){throw "too many parallel mappers";}
+        if(names.length>0 && m.ui){throw "parallel mappers are not supported in UI modules";}
+        for(name of names){
+            if(name.length==0 || Fields.byteCount(name)>1024 || Fields.has(m.mappers,name)){
+                throw "invalid or duplicate parallel mapper name";
+            }
+            if(Fields.has(m.init,name)){throw "lifecycle export cannot be a parallel mapper";}
+            m.mappers.push(name);
+        }
+    }
+    function interfaceV2(m:Manifest,doc:Json):void {
+        Fields.only(doc,["version","render","allocateInput","events","stringRoots"]);
+        if(JSON.intKey(doc,"version")!=2 || JSON.key(doc,"render")!="__pengu_ui_render" ||
+            JSON.key(doc,"allocateInput")!="__pengu_ui_allocate_input"){
+            throw "unsupported native UI ABI; recompile for scalar-state UI v2";
+        }
+        m.ui=true;
+        this.roots(m,Fields.names(doc,"stringRoots"));
+        let items=Fields.list(doc,"events");
+        if(items.length>256){throw "too many native UI events";}
+        for(i in 0..items.length){this.event(m,items[i],i+1);}
+    }
+    function roots(m:Manifest,items:string[]):void {
+        if(items.length>256){throw "too many persistent string roots";}
+        for(name of items){
+            if(!StringUtils.startsWith(name,"get_") || Fields.byteCount(name)>512 || Fields.has(m.roots,name)){
+                throw "invalid or duplicate persistent string root";
+            }
+            m.roots.push(name);
+        }
+    }
+    function event(m:Manifest,v:Json,id:int):void {
+        Fields.only(v,["id","kind","export"]);
+        let kind=JSON.key(v,"kind");
+        if(JSON.intKey(v,"id")!=id || JSON.key(v,"export")!="__pengu_ui_event_"+id ||
+            (kind!="click" && kind!="input")){throw "invalid native UI event declaration";}
+        m.events.push(kind);
+    }
+}
+export {Metadata,Manifest,Literal,Fields}

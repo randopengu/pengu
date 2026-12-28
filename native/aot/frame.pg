@@ -1,0 +1,95 @@
+import {C,Context,Method} from "../../compiler/context.pg";
+import {Instructions} from "../../compiler/instructions.pg";
+import {Chars} from "../../compiler/chars.pg";
+import {IR,Sink} from "../llvm/ir.pg";
+
+struct Frame {
+    c:C,o:Sink,f:Method,labels:int[],stack:int[],top:int,live:bool,
+    pc:int,at:int,spill:int,names:string[],owners:string[]
+}
+component Slots {
+    function ident(c:C,key:int):string {
+        if(key==0){return "";}
+        if(key>=1000000){return "special"+key;}
+        if(key<100000){return c.keys[key-200];}
+        let at=c.at[key-100000];
+        let end=Chars.word(c.src,at,c.src.length);
+        return StringUtils.fromUnits(c.src.slice(at,end));
+    }
+    function create(c:C,o:Sink):Frame {
+        let s:Frame={c:c,o:o,f:c.methods[0],labels:[],stack:arrayFill(8193,0),top:0,
+            live:true,pc:0,at:0,spill:0,names:[],owners:[]};
+        for(f of c.methods){
+            let owner=this.ident(c,f.owner);
+            let name=this.ident(c,f.name);
+            if(f.host== -3 && owner=="CName"){
+                if(!StringUtils.startsWith(name,"c_") || name.length<3){Context.fail(c,515);}
+                name=StringUtils.substring(name,2,name.length);
+            }
+            s.names.push(name);
+            s.owners.push(owner);
+        }
+        return s;
+    }
+    function begin(s:Frame,id:int):void {
+        let f=s.c.methods[id];
+        s.c.unit=f.unit;
+        s.c.pos=f.start;
+        s.c.current=id;
+        s.f=f;s.top=0;s.live=true;s.pc=0;s.at=f.ops;s.spill=0;
+        s.labels=arrayFill(f.size+1,0);
+        let at=f.ops;
+        let code=s.c.code;
+        for(pc in 0..f.size){
+            let tag=code[at];
+            if(tag==18 || tag==19){s.labels[code[at+1]]= -1;}
+            if(tag==28){s.labels[code[at+2]]= -1;}
+            if(tag==29 && code[at+1]>=0){s.labels[code[at+1]]= -1;}
+            at=Instructions.next(s.c,at);
+        }
+    }
+    function push(s:Frame,v:int):void {s.stack[s.top++]=v;}
+    function pop(s:Frame):int {
+        if(s.top<=0){Context.fail(s.c,510);}
+        s.top--;
+        return s.stack[s.top];
+    }
+    function ptr(s:Frame,i:int):int {
+        return IR.expr(s.o,"getelementptr i64, ptr %spill, i64 $",i);
+    }
+    function save(s:Frame,to:int):void {
+        if(s.labels[to]>0 && s.labels[to]!=s.top+1){Context.fail(s.c,511);}
+        s.labels[to]=s.top+1;
+        if(s.top>s.spill){s.spill=s.top;}
+        for(i in 0..s.top){
+            IR.fmt(s.o,"  store i64 %v$, ptr %v#\n",s.stack[i],this.ptr(s,i));
+        }
+    }
+    function jump(s:Frame,to:int):void {
+        this.save(s,to);
+        IR.fmt(s.o,"  br label %pc$\n",to);
+        s.live=false;
+    }
+    function branch(s:Frame,to:int):void {
+        let test=IR.expr(s.o,"icmp ne i64 %v$, 0",this.pop(s));
+        this.save(s,to);
+        IR.fmt(s.o,"  br i1 %v$, label %next#, label %pc~\nnext#:\n",test,s.pc,to);
+    }
+    function label(s:Frame):void {
+        let pc=s.pc;
+        if(s.labels[pc]==0){return;}
+        if(s.live){this.jump(s,pc);}
+        if(s.labels[pc]<1){return;}
+        IR.fmt(s.o,"pc$:\n",pc);
+        s.top=s.labels[pc]-1;
+        s.live=true;
+        for(i in 0..s.top){s.stack[i]=IR.expr(s.o,"load i64, ptr %v$",this.ptr(s,i));}
+    }
+    function methodName(s:Frame,id:int):void {
+        if(s.owners[id]=="Heap"){
+            IR.text(s.o,"@pg_heap_");
+            IR.text(s.o,s.names[id]);
+        }else{IR.fmt(s.o,"@pg_m$",id);}
+    }
+}
+export {Frame,Slots}

@@ -1,0 +1,82 @@
+import {Token,Lex} from "./lex.pg";
+import {ShaderState,Read,Value} from "./state.pg";
+import {Symbols} from "./symbols.pg";
+import {Types} from "./types.pg";
+import {Ops} from "./operators.pg";
+import {Calls} from "./calls.pg";
+
+// Pratt parser. Emit tokens as they are consumed, carrying the expression's
+// type and assignment eligibility back to the caller.
+component Expr {
+    function call(c:ShaderState,t:Token):Value {
+        c.out.push(t.gap+Types.lower(t.key));Read.emit(c,"(");
+        let args:Value[]=[];
+        if(Read.key(c)!=")"){
+            while(true){
+                args.push(this.parse(c,1));
+                if(!Read.accept(c,",")){break;}
+            }
+        }
+        Read.emit(c,")");
+        return Read.value(Calls.resolve(c,t,args));
+    }
+    function primary(c:ShaderState):Value {
+        let t=Read.here(c);
+        if(Read.accept(c,"(")){
+            let v=this.parse(c,1);Read.emit(c,")");return v;
+        }
+        if(t.kind==2 || t.kind==3){
+            Read.take(c);return Read.value(t.kind==2?"int":"f32");
+        }
+        if(t.key=="true" || t.key=="false"){Read.take(c);return Read.value("bool");}
+        if(t.kind!=1){Lex.fail(t,"Expected a shader expression");}
+        Read.name(c);
+        if(t.key=="gpu"){return Symbols.builtIn(c,t);}
+        if(Read.key(c)=="("){return this.call(c,t);}
+        c.out.push(t.gap+t.key);
+        return Symbols.lookup(c,t);
+    }
+    function unary(c:ShaderState):Value {
+        let t=Read.here(c);
+        if(["-","+","!","++","--"].includes(t.key)){
+            Read.nested(c);Read.take(c);
+            let x=Ops.unary(t,this.unary(c));
+            c.level--;return x;
+        }
+        let v=this.primary(c);
+        while(true){
+            let op=Read.here(c);
+            if(Read.accept(c,".")){
+                let prop=Read.name(c);c.out.push(prop.gap+prop.key);
+                v=Types.field(c,v,prop);
+            }else if(Read.accept(c,"[")){
+                Types.require(op,"int",this.parse(c,1).kind);
+                Read.emit(c,"]");
+                v=Read.value(Types.element(op,v.kind),v.write);
+            }else if(Read.accept(c,"++") || Read.accept(c,"--")){v=Ops.unary(op,v);}
+            else{break;}
+        }
+        return v;
+    }
+    function parse(c:ShaderState,min:int):Value {
+        Read.nested(c);
+        let a=this.unary(c);
+        while(true){
+            let t=Read.here(c);let prec=Ops.rank(t.key);
+            if(prec<min){break;}
+            Read.take(c);
+            if(prec==2){
+                Types.require(t,"bool",a.kind);
+                let yes=this.parse(c,1);Read.emit(c,":");
+                let no=this.parse(c,2);Types.require(t,yes.kind,no.kind);
+                a=Read.value(yes.kind);
+            }else{
+                let b=this.parse(c,prec==1?1:prec+1);
+                a=Read.value(Ops.apply(t,prec,a,b.kind));
+            }
+        }
+        c.level--;
+        return a;
+    }
+}
+export {Expr}

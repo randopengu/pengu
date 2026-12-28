@@ -1,0 +1,71 @@
+import {Context} from "../context.pg";
+import {W, Bytes} from "./bytes.pg";
+import {Numbers} from "./numbers.pg";
+
+component Flow {
+    function depth(w:W,role:int):int {
+        if(role<0){return -role-1;}
+        let i=w.roles.length-1;
+        while(i>=0){
+            if(w.roles[i]==role){return w.roles.length-i-1;}
+            i=i-1;
+        }
+        Context.mismatch(w.c,323,role,w.roles.length);
+        return 0;
+    }
+    function handle(w:W):void {
+        Bytes.arg(w,12,1);
+        w.out.push(11);
+        w.roles.pop();
+        Bytes.arg(w,35,1);
+        Bytes.val(w,0);
+        Bytes.arg(w,36,1);
+    }
+    function mark(w:W,k:int,arg:int):void {
+        if(k==2 || k==3){Bytes.arg(w,k,64);w.roles.push(arg);return;}
+        if(k==4){Bytes.arg(w,4,Bytes.kind(arg));w.roles.push(0);return;}
+        if(k==5){w.out.push(5);return;}
+        if(k==11){w.out.push(11);w.roles.pop();return;}
+        if(k==12){Bytes.arg(w,12,this.depth(w,arg));return;}
+        if(k==13){w.out.push(69);Bytes.arg(w,13,arg);return;}
+        if(k==14){this.handle(w);return;}
+        Context.fail(w.c,323);
+    }
+    function apply(w:W,pc:int):void {
+        let marks=w.c.marks;
+        let i=w.cursor;
+        while(i<marks.length && marks[i]==w.method && marks[i+1]==pc){
+            this.mark(w,marks[i+2],marks[i+3]);
+            i=i+4;
+        }
+        w.cursor=i;
+    }
+    function escape(w:W):void {
+        Numbers.zero(w,w.c.methods[w.method].res);
+        w.out.push(15);
+    }
+    function raise(w:W,handler:int):void {
+        Bytes.arg(w,36,1);
+        if(handler<0){this.escape(w);}
+        else{Bytes.arg(w,12,this.depth(w,3));}
+    }
+    function invoke(w:W,id:int,caught:bool):void {
+        Bytes.call(w,id);
+        this.check(w,caught);
+    }
+    function check(w:W,caught:bool):void {
+        if(!w.c.throwing){return;}
+        Bytes.arg(w,35,1);
+        if(caught){Bytes.arg(w,13,this.depth(w,3));return;}
+        Bytes.arg(w,4,64);
+        this.escape(w);
+        w.out.push(11);
+    }
+    function assertion(w:W):void {
+        w.out.push(69);
+        Bytes.arg(w,4,64);
+        w.out.push(0);
+        w.out.push(11);
+    }
+}
+export {Flow}

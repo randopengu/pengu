@@ -1,0 +1,41 @@
+// The scheduler always sends the same disjoint interval to this worker.
+// State stays local across positions. An explicit reset rewrites it before reuse.
+component Recurrence {
+    state { matrix:decimal[]=[]; }
+
+    function row(matrix:decimal[],offset:int,data:decimal[],q:int,k:int,decay:decimal,
+                 target:decimal,beta:decimal):decimal {
+        let prev=0.0;
+        for(let i=0;i<128;i=i+1){
+            let m=bridgeF32Mul(matrix[offset+i],decay);
+            matrix[offset+i]=m;
+            prev=bridgeF32Add(prev,bridgeF32Mul(m,data[k+i]));
+        }
+        let change=bridgeF32Mul(bridgeF32Sub(target,prev),beta);
+        let out=0.0;
+        for(let i=0;i<128;i=i+1){
+            let m=bridgeF32Add(matrix[offset+i],bridgeF32Mul(change,data[k+i]));
+            matrix[offset+i]=m;
+            out=bridgeF32Add(out,bridgeF32Mul(m,data[q+i]));
+        }
+        return out;
+    }
+
+    function update(slot:int,lo:int,to:int,rows:int,data:decimal[],out:decimal[]):void {
+        let n=to-lo;
+        let first=slot*n*128;
+        if(this.matrix.length==0){this.matrix=arrayFill(n*128*24,0.0);}
+        let factors=4096+rows;
+        if(data[factors+rows/64]!=0){
+            for(let j=first;j<first+n*128;j=j+1){this.matrix[j]=0.0;}
+        }
+        for(let j=lo;j<to;j=j+1){
+            let h=j/128;
+            let q=(h%16)*128;
+            let at=first+(j-lo)*128;
+            let c=factors+h*2;
+            out[j-lo]=this.row(this.matrix,at,data,q,2048+q,data[c],data[4096+j],data[c+1]);
+        }
+    }
+}
+export {Recurrence}

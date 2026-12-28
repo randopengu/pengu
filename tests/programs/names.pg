@@ -1,0 +1,14 @@
+component Names {
+    function format(names: string[]): string {
+        return names
+            .map(name => name.trim())
+            .filter(name => name.length > 0)
+            .join(", ");
+    }
+
+    function main(): string {
+        const guests = ["  Ada", "  ", "Kai ", "Lin"];
+        return `Welcome, ${this.format(guests)}!`;
+    }
+}
+export { Names }

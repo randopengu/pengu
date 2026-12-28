@@ -1,0 +1,21 @@
+import {Fs,Path,Process,System} from "packages/node";
+
+// Installation is explicit. Only checksum-pinned archives are unpacked.
+component Download {
+    function command(name:string,args:string[],timeout:int=30000):string {
+        let p=Process.run(name,args,"",timeout);
+        if(p.status!=0){System.fail(name+" failed: "+p.stderr+p.stdout);}
+        return p.stdout;
+    }
+    function verified(url:string,sha:string,stage:string,local:string):string {
+        let file=local;
+        if(local==""){
+            file=stage+"/download";
+            this.command("curl",["--proto","=https","--proto-redir","=https","-fsSL","--retry","2",
+                         "--connect-timeout","15","--max-time","300",url,"-o",file],950000);
+        }
+        System.require(Fs.hash(file)==sha,"Archive checksum mismatch for "+url);
+        return Path.real(file);
+    }
+}
+export {Download}

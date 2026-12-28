@@ -1,0 +1,69 @@
+import layout "../src/frame.pgl";
+import {IO} from "packages/node";
+import {Port,Replay} from "./port.pg";
+import {Inputs} from "./inputs.pg";
+
+component InputChecks {
+    function wall():void {
+        let keys=Inputs.start();
+        Inputs.hold(keys,175,65);Inputs.hold(keys,1,16);
+        let id=Replay.play("--vm",keys);
+        let g=Frame.create();
+        Port.copy(id,Port.size(id)-1,g);
+        IO.check(g.player.z>=475 && g.player.z<=490,"Collision at entrance");
+        IO.check(g.hitDistance>=30 && g.hitDistance<=45,"Occluded hit");
+        IO.check(g.gun.magazine==29,"Shot counter");
+        Port.close(id);
+    }
+    function jump():void {
+        let keys=Inputs.start();
+        Inputs.hold(keys,1,32);Inputs.hold(keys,40,0);
+        Inputs.hold(keys,1,16);Inputs.hold(keys,1,1024);Inputs.hold(keys,1,128);
+        let id=Replay.play("--vm",keys);
+        let g=Frame.create();
+        let high=0;
+        let last=Port.size(id)-1;
+        for(i in 0..last){
+            Port.copy(id,i,g);
+            if(g.player.y>high){high=g.player.y;}
+        }
+        IO.check(g.gun.reload>0,"Reload did not start");
+        Port.copy(id,last,g);
+        IO.check(high==136 && g.player.grounded==1,"Jump and landing");
+        IO.check(g.gun.selected==2 && g.gun.reload==0,"Reload cancellation");
+        Port.close(id);
+    }
+    function focus():void {
+        let keys=Inputs.start();
+        Inputs.hold(keys,1,32768);Inputs.hold(keys,48,1,42,12);
+        Inputs.hold(keys,1,512);Inputs.hold(keys,1,0);Inputs.hold(keys,1,2048);
+        let id=Replay.play("--vm",keys);
+        let a=Frame.create();let b=Frame.create();
+        Port.copy(id,1,a);
+        for(i in 2..51){
+            Port.copy(id,i,b);
+            IO.check(b.mode==3 && b.ticks==a.ticks,"Pause");
+            IO.check(b.player.z==a.player.z && b.player.yaw==a.player.yaw,"Frozen input");
+            IO.check(b.gun.magazine==a.gun.magazine && b.kills==a.kills,"Frozen combat");
+        }
+        Port.copy(id,51,b);IO.check(b.mode==2,"Resume");
+        Port.copy(id,53,b);IO.check(b.muted==1 && b.sounds==0,"Mute");
+        Port.close(id);
+    }
+    function retry():void {
+        let keys=Inputs.start();
+        Inputs.hold(keys,1350,0);Inputs.hold(keys,1,256);
+        let id=Replay.play("--node",keys);
+        let g=Frame.create();
+        Port.copy(id,Port.size(id)-2,g);
+        IO.check(g.mode==4 && g.player.health==0,"Mission failure");
+        Port.copy(id,Port.size(id)-1,g);
+        IO.check(g.mode==2 && g.player.health==100 && g.kills==0,"Retry");
+        Port.close(id);
+    }
+    function check():void {
+        this.wall();this.jump();this.focus();this.retry();
+        IO.print("Collision, occlusion, reload, focus, mute, death and restart passed.");
+    }
+}
+export {InputChecks}

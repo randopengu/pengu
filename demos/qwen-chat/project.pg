@@ -1,0 +1,49 @@
+import {Half} from "./half.pg";
+import {IO} from "./io.pg";
+import {Raw} from "./raw.pg";
+import {Scalar} from "./scalar.pg";
+import {Work} from "./workspace.pg";
+
+component Project {
+    function embed(w:Work,token:int):void {
+        IO.check(token>=0 && token<248320,"Invalid token id");
+        let n=w.p.width/32;
+        IO.read(w.p.weights[0]+token*n*34,n*34,w.packed);
+        for(let b=0;b<n;b=b+1){
+            let start=b*34;
+            let scale=Half.value(Raw.word(w.packed,start)&65535);
+            for(let j=0;j<32;j=j+1){
+                let signed=(Raw.byte(w.packed,start+2+j)<<24)>>24;
+                w.x[b*32+j]=bridgeF32Mul(signed,scale);
+            }
+        }
+    }
+    function mat(w:Work,tensor:int,input:decimal[],out:decimal[],count:int):void {
+        if(input.length%32!=0 || count>out.length){IO.check(false,"Projection dimensions");}
+        IO.map(w.p.weights[tensor],input.length/32*34,count,input,out);
+    }
+    function residual(w:Work,tensor:int,input:decimal[]):void {
+        this.mat(w,tensor,input,w.tmp,w.p.width);
+        for(let i=0;i<w.p.width;i=i+1){w.x[i]=bridgeF32Add(w.x[i],w.tmp[i]);}
+    }
+    function ffn(w:Work,base:int):void {
+        Scalar.normalize(w.norm,w.x,0,w.p.width,w.params[base+10],w.p.legacy);
+        this.mat(w,base+11,w.norm,w.ff1,w.p.ffn);
+        this.mat(w,base+12,w.norm,w.ff2,w.p.ffn);
+        for(let j=0;j<w.p.ffn;j=j+1){
+            w.ff1[j]=bridgeF32Mul(Scalar.silu(w.ff1[j],w.p.legacy),w.ff2[j]);
+        }
+        this.residual(w,base+13,w.ff1);
+    }
+    function predict(w:Work):int {
+        Scalar.normalize(w.norm,w.x,0,w.p.width,w.params[1],w.p.legacy);
+        this.mat(w,0,w.norm,w.logits,248320);
+        let best=0;
+        for(let j=1;j<248320;j=j+1){
+            if(w.logits[j]>w.logits[best]){best=j;}
+        }
+        w.valid=true;
+        return best;
+    }
+}
+export {Project}

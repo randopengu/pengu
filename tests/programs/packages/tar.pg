@@ -1,0 +1,50 @@
+import {Ustar} from "packages/tar";
+
+component TarExample {
+    function put(bytes:int[],start:int,text:string):void {
+        for(i in 0..text.length){bytes[start+i]=text[i];}
+    }
+    function checksum(bytes:int[]):void {
+        let sum=0;
+        this.put(bytes,148,"        ");
+        for(i in 0..512){sum+=bytes[i];}
+        bytes[154]=0;
+        for(let i=153;i>=148;i--){bytes[i]=48+(sum%8);sum=sum/8;}
+    }
+    function archive():int[] {
+        let bytes=arrayFill(2048,0);
+        this.put(bytes,0,"main.pg");
+        this.put(bytes,100,"0000644");this.put(bytes,108,"0000000");this.put(bytes,116,"0000000");
+        this.put(bytes,124,"00000000002");this.put(bytes,136,"00000000000");
+        bytes[156]=48;this.put(bytes,257,"ustar");this.put(bytes,263,"00");
+        this.put(bytes,345,"src");this.put(bytes,512,"42");
+        this.checksum(bytes);return bytes;
+    }
+    function stream():int[] {
+        let writer=Ustar.writer();
+        let item=Ustar.entry("src/🐧.pg",513);
+        item.mtime=1700000000;
+        let header=writer.begin(item);
+        let first=writer.chunk(arrayFill(511,65));
+        let tail=writer.chunk([0,255]);
+        let empty=writer.begin(Ustar.entry("empty.txt",0));
+        return header.concat(first,tail,empty,writer.finish());
+    }
+    function main():int {
+        let bytes=this.archive();
+        let r=Ustar.reader();
+        if(Ustar.feed(r,bytes.slice(0,511)).length!=0){return 1;}
+        let files=Ustar.feed(r,bytes.slice(511,1024));
+        Ustar.feed(r,bytes.slice(1024));Ustar.finish(r);
+        if(files[0].path!="src/main.pg" || files[0].data.join(",")!="52,50"){return 2;}
+        let listing=Ustar.reader(false);
+        let metadata=Ustar.feed(listing,bytes);Ustar.finish(listing);
+        if(metadata[0].size!=2 || metadata[0].data.length!=0){return 3;}
+        let entries=Ustar.read(this.stream());
+        if(entries.length!=2 || entries[0].data[512]!=255){return 4;}
+        let packed=Ustar.write([Ustar.file("sample.bin",[0,1,2])]);
+        if(Ustar.read(packed)[0].data[1]!=1){return 5;}
+        return 42;
+    }
+}
+export {TarExample}

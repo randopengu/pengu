@@ -1,0 +1,67 @@
+import {IO,Json,Process,System} from "packages/node";
+import {Example,Corpus} from "./corpus.pg";
+import {Weights} from "./weights.pg";
+import {Programs} from "./native/programs.pg";
+import {Rank} from "../../native/debug/rank.pg";
+import {TraceReader} from "./features.pg";
+
+struct Counts {n:int,found:int,latest:int,read:int,rule:int,one:int,three:int}
+component Measure {
+    function blank():Counts {
+        let c:Counts={n:0,found:0,latest:0,read:0,rule:0,one:0,three:0};return c;
+    }
+    function latest(e:Example):bool {
+        let latest=0;
+        for(row of Json.values(Json.get(e.report,"changes"))){
+            if(Json.str(row,"op")=="store" && Json.str(row,"type")=="int"){latest=row;}
+        }
+        return latest!=0 && Corpus.matches(latest,e.line);
+    }
+    // Prefer direct reads, then exact operand matches, then the more recent write.
+    function rule(e:Example):int {
+        let best=-1;let score=-1;
+        let bad=TraceReader.operand(e.report);
+        for(i in 0..e.rows.length){
+            let row=e.rows[i].row;
+            let s=(Json.yes(row,"read")?2:0)+(Json.str(row,"after")==bad?1:0);
+            if(s>score){score=s;best=i;}
+        }
+        return best;
+    }
+    function examine(e:Example,w:decimal[],c:Counts):void {
+        c.n++;
+        if(this.latest(e)){c.latest++;}
+        if(e.gold<0){return;}
+        c.found++;
+        if(e.gold==0){c.read++;}
+        if(Corpus.matches(e.rows[this.rule(e)].row,e.line)){c.rule++;}
+        let ids=Rank.unique(e.rows,Rank.scores(e.rows,w));
+        for(i in 0..ids.length){
+            if(!Corpus.matches(e.rows[ids[i]].row,e.line)){continue;}
+            if(i==0){c.one++;}
+            if(i<3){c.three++;}
+            return;
+        }
+    }
+    function show(name:string,c:Counts):void {
+        IO.print(name+"\t"+c.n+"\t"+c.found+"\t"+c.latest+"\t"+c.read+"\t"+c.rule+"\t"+c.one+"\t"+c.three);
+    }
+    function main():void {
+        let args=Process.args();
+        System.require(args.length>=3,"measure.pg <directory> <weights.bin> <train|test> [variants]");
+        let w=Weights.load(args[1]);let kind=args[2];
+        System.require(kind=="train" || kind=="test","choose train or test");
+        let count=args.length>3?Json.number(Json.parse(args[3])):18;
+        let total=this.blank();
+        IO.print("family\tpairs\tcovered\tlast_store\tlast_linked\tread_match\tnet_top1\tnet_top3");
+        for(group of (kind=="train"?Programs.train():Programs.test())){
+            let c=this.blank();
+            for(e of Corpus.read(args[0],[group],count)){
+                this.examine(e,w,c);this.examine(e,w,total);
+            }
+            this.show(group,c);
+        }
+        this.show(kind,total);
+    }
+}
+export {Measure}

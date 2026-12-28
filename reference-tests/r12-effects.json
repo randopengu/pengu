@@ -1,0 +1,29 @@
+[
+  [
+    "component Probe {state{n:int=0;count:int=0;}effects{on n change => {this.count=this.count+1;}}function run():int{this.n=1;this.n=1;this.n=0;return this.count;}}",
+    2,
+    {}
+  ],
+  [
+    "component Probe {state{n:int=7;count:int=0;}effects{on n change => {this.count=this.count+1;}}constructor(){this.n=9;}function run():int{return this.count;}}",
+    0,
+    {}
+  ],
+  [
+    "component Probe {state{n:int=0;count:int=0;audit:int=0;}effects{on n change => {this.count=this.n+1;} on count change => {this.audit=this.count*2;}}function run():int{this.n=2;return this.count*10+this.audit;}}",
+    36,
+    {}
+  ],
+  [
+    "component Probe {state{name:string=\"North\";count:int=0;}effects{on name change => {this.count=this.count+1;}}function run():int{this.name=\"North\";this.name=\"South\";this.name=\"So\"+\"uth\";this.name=\"\";return this.count;}}",
+    2,
+    {}
+  ],
+  [
+    "component Probe {state{n:int=0;count:int=0;}effects{on n change => {this.count=this.n;} on count change => {this.n=this.count;}}function run():int{this.n=1;return this.count;}}",
+    null,
+    {
+      "reject": "cyclic effect"
+    }
+  ]
+]

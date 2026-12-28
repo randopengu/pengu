@@ -1,0 +1,160 @@
+import {Program,Ty,Func,Op} from "../image/model.pg";
+import {Graph,Traversal} from "../image/graph.pg";
+import {Allocator,Arena,Memory} from "../sys/memory.pg";
+import {Text} from "./text.pg";
+import {Run,State} from "./state.pg";
+
+// Cache only handle-free, zero-argument, acyclic scalar relations. The
+// transitive depth and exact original cost guard every memoized return.
+struct Cache {
+    depth:int[],dependents:int[][],committed:long[],active:long[]
+}
+component Pointer {
+    host function address(c:Cache):long;
+    host function cache(p:long):Cache;
+    host function real(x:long):decimal;
+}
+component Dependencies {
+    function scalar(t:int):bool {return Ty.scalar(t) && t!=6 && t!=8;}
+    function value(q:Op):bool {
+        let k=q.tag;
+        if(k==15 || k==16){return this.scalar(q.y);}
+        if(k==25 || k==26 || k==30 || k==36){return this.scalar(q.x);}
+        if(k==45){return this.scalar(q.x) && this.scalar(q.y);}
+        return k<=4;
+    }
+    function permitted(p:Program,q:Op,pc:int):bool {
+        let k=q.tag;
+        if(k==31){return this.scalar(p.globals[q.x].ty);}
+        if(k==18 || k==19){return q.x>pc;}
+        if(k==35){return bridgeU32Lt(q.x-2,4) || bridgeU32Lt(q.x-17,7);}
+        if(k>=20 && k<=23){return true;}
+        return this.value(q);
+    }
+    function layout(f:Func):bool {
+        if(!this.scalar(f.result)){return false;}
+        for(t of f.locals){if(!this.scalar(t)){return false;}}
+        return true;
+    }
+    function inspect(p:Program,f:Func,depth:int[]):int {
+        if(!this.layout(f)){return 0;}
+        let max=1;
+        for(pc in 0..f.code.length){
+            let q=f.code[pc];
+            if(q.sp<0){continue;}
+            if(q.tag!=17){
+                if(!this.permitted(p,q,pc)){return 0;}
+                continue;
+            }
+            let d=depth[q.x];
+            if(!bridgeU32Lt(d-1,63)){return 0;}
+            if(max<=d){max=d+1;}
+        }
+        return max;
+    }
+    // Explicit post-order traversal. An edge into a visiting node observes
+    // depth zero and rejects memoization for every member of that cycle.
+    function depths(p:Program):int[] {
+        let n=p.methods.length;
+        let depth=arrayFill(n,0);let color=arrayFill(n,0);let pos=arrayFill(n,0);
+        let todo:int[]=[];
+        for(i in 0..n){
+            if(!p.methods[i].derived || color[i]!=0){continue;}
+            color[i]=1;todo.push(i);
+            while(todo.length!=0){
+                let id=todo[todo.length-1];let f=p.methods[id];
+                if(pos[id]<f.edges.length){
+                    this.child(f.edges[pos[id]++],todo,color);
+                }else{
+                    depth[id]=this.inspect(p,f,depth);
+                    color[id]=2;todo.pop();
+                }
+            }
+        }
+        for(i in 0..n){
+            if(!p.methods[i].derived || p.methods[i].params!=0){depth[i]=0;}
+        }
+        return depth;
+    }
+    function child(id:int,todo:int[],color:int[]):void {
+        if(color[id]==0){color[id]=1;todo.push(id);}
+    }
+    function slots(p:Program,id:int,seen:int[],entries:int[][],t:Traversal):void {
+        for(target of Graph.walk(p,id,t)){
+            for(q of p.methods[target].code){
+                if(q.sp<0 || q.tag!=31 || seen[q.x]==id){continue;}
+                seen[q.x]=id;
+                entries[q.x].push(id);
+            }
+        }
+    }
+    function build(p:Program,c:Cache):void {
+        c.depth=this.depths(p);
+        for(g of p.globals){c.dependents.push([]);}
+        let seen=arrayFill(p.globals.length,-1);let t=Graph.traversal(p);
+        for(i in 0..c.depth.length){
+            if(c.depth[i]>0){this.slots(p,i,seen,c.dependents,t);}
+        }
+        c.committed=arrayFill(c.depth.length*5,0);
+        c.active=arrayFill(c.depth.length*5,0);
+    }
+}
+component Derived {
+    function create(r:Run):Cache {
+        let c:Cache={depth:[],dependents:[],committed:[],active:[]};
+        for(f of r.p.methods){
+            if(f.derived){Dependencies.build(r.p,c);r.cache=Pointer.address(c);break;}
+        }
+        return c;
+    }
+    function begin(c:Cache):void {
+        if(c.active.length!=0){
+            Allocator.memcpy(State.address(c.active),State.address(c.committed),c.active.length*8);
+        }
+    }
+    function commit(c:Cache):void {
+        let tmp=c.active;c.active=c.committed;c.committed=tmp;
+    }
+    // Each entry stores validity, value, exact cost, hits and computations.
+    function lookup(r:Run,id:int,base:int):bool {
+        if(r.cache==0){return false;}
+        let c=Pointer.cache(r.cache);let row=id*5;
+        if(c.depth[id]==0 || c.active[row]==0){return false;}
+        let cost=c.active[row+2];
+        if(cost<=0 || r.fuel<cost || (base>>9)>r.maxDepth-c.depth[id]){return false;}
+        r.fuel-=cost;c.active[row+3]++;
+        r.cells[base+256]=c.active[row+1];
+        return true;
+    }
+    function save(r:Run,id:int,v:long,before:long):void {
+        if(r.cache==0 || r.status!=0){return;}
+        let c=Pointer.cache(r.cache);
+        if(c.depth[id]==0){return;}
+        let row=id*5;
+        c.active[row]=1;c.active[row+1]=v;c.active[row+2]=before-r.fuel;
+        c.active[row+4]++;
+    }
+    function same(r:Run,t:int,a:long,b:long):bool {
+        if(t==4){return Text.method(r,1,a,b,0)!=0;}
+        if(t==6){return Pointer.real(a)==Pointer.real(b);}
+        if(t==8){return bridgeF32Bits(bridgeNarrow(a))==bridgeF32Bits(bridgeNarrow(b));}
+        return a==b;
+    }
+    function watched(r:Run,slot:int):bool {
+        if(!r.effects){return false;}
+        for(e of r.p.effects){if(e.slot==slot){return true;}}
+        return false;
+    }
+    function assign(r:Run,slot:int,value:long):bool {
+        let before=r.vars[slot];
+        let changed=this.watched(r,slot) && !this.same(r,r.p.globals[slot].ty,before,value);
+        if(r.status!=0){return false;}
+        if(before!=value && r.cache!=0){
+            let c=Pointer.cache(r.cache);
+            for(id of c.dependents[slot]){c.active[id*5]=0;}
+        }
+        r.vars[slot]=value;
+        return changed;
+    }
+}
+export {Cache,Derived}

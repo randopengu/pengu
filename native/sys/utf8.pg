@@ -1,0 +1,96 @@
+import {Memory,Arena,Pointer} from "./memory.pg";
+import {Heap} from "./heap.pg";
+component Bytes {
+    host function strlen(s:long):long;
+}
+struct Encoded {data:long,n:int}
+component Utf {
+    function high(c:int):bool {return c>=55296 && c<=56319;}
+    function low(c:int):bool {return c>=56320 && c<=57343;}
+    function valid(s:string,allowZero:bool=false):bool {
+        let want=false;
+        for(c of s){
+            if(c<0 || (!allowZero && c==0) || c>65535 || this.low(c)!=want){return false;}
+            want=this.high(c);
+        }
+        return !want;
+    }
+    function scalar(s:string,i:int):int {
+        let c=s[i];
+        if(!this.high(c)){return this.low(c)?65533:c;}
+        if(i+1>=s.length || !this.low(s[i+1])){return 65533;}
+        return 65536+(c-55296)*1024+s[i+1]-56320;
+    }
+    function emit(p:long,c:int):int {
+        if(c<128){Memory.put8(p,c);return 1;}
+        if(c<2048){
+            Memory.put8(p,192|(c>>6));Memory.put8(p+1,128|(c&63));
+            return 2;
+        }
+        if(c<65536){
+            Memory.put8(p,224|(c>>12));Memory.put8(p+1,128|((c>>6)&63));
+            Memory.put8(p+2,128|(c&63));return 3;
+        }
+        Memory.put8(p,240|(c>>18));Memory.put8(p+1,128|((c>>12)&63));
+        Memory.put8(p+2,128|((c>>6)&63));Memory.put8(p+3,128|(c&63));
+        return 4;
+    }
+    // Only explicit-length buffers may carry embedded zero bytes across a host boundary.
+    function cstr(s:string):long {return this.encode(s,false).data;}
+    function encode(s:string,allowZero:bool=true):Encoded {
+        let p=Arena.alloc(s.length*3+1);
+        let n=0;
+        for(let i=0;i<s.length;i++){
+            let c=this.scalar(s,i);
+            if(!allowZero && c==0){throw "embedded NUL in C string";}
+            n+=this.emit(p+n,c);
+            if(c>65535){i++;}
+        }
+        Memory.put8(p+n,0);
+        return {data:p,n:n};
+    }
+    function length(c:int):int {
+        if(c<128){return 1;}
+        if(c<194 || c>244){throw "invalid UTF-8 byte";}
+        if(c<224){return 2;}
+        return c<240?3:4;
+    }
+    function code(p:long,left:int):int {
+        let c=Memory.get8(p);let n=this.length(c);
+        if(n==1){return c;}
+        if(n>left){throw "truncated UTF-8 sequence";}
+        let v=c&(127>>n);
+        for(i in 1..n){
+            let b=Memory.get8(p+i);
+            if((b&192)!=128){throw "invalid UTF-8 continuation";}
+            v=(v<<6)|(b&63);
+        }
+        this.check(v,n);
+        return v;
+    }
+    function check(c:int,n:int):void {
+        if((n==3 && c<2048) || (n==4 && c<65536)){throw "overlong UTF-8 sequence";}
+        if((c>=55296 && c<=57343) || c>1114111){throw "invalid Unicode scalar";}
+    }
+    function decode(p:long,n:int):string {
+        if(n<0 || n>33554432){throw "text byte limit";}
+        let handle=Heap.make(n);
+        let data=Heap.data(handle);let i=0;let j=0;
+        while(i<n){
+            let c=this.code(p+i,n-i);
+            i+=this.length(Memory.get8(p+i));
+            if(c>65535){
+                Memory.put64(data+8*j++,55296+((c-65536)>>10));
+                c=56320+((c-65536)&1023);
+            }
+            Memory.put64(data+8*j++,c);
+        }
+        Memory.put64(handle,j);
+        return Pointer.getString(handle);
+    }
+    function stringOf(p:long):string {
+        if(p==0){return "";}
+        return this.decode(p,bridgeNarrow(Bytes.strlen(p)));
+    }
+}
+export {Bytes,Utf,Encoded}

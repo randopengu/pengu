@@ -1,0 +1,58 @@
+import {Wamr} from "./api.pg";
+import {UIABI} from "./ui.pg";
+import {UI} from "./ui_session.pg";
+import {IO} from "../../native/sys/io.pg";
+import {Call,Imports} from "./call.pg";
+import {Engine,Binding} from "./engine.pg";
+import {MemoryABI} from "./memory.pg";
+import {TextABI} from "./strings.pg";
+import {ConsoleABI} from "./console.pg";
+import {NativeMath} from "./native_math.pg";
+import {Session,Program} from "./session.pg";
+import {Options} from "./options.pg";
+import {Tasks,Scheduler} from "./async_tasks.pg";
+import {Workers} from "./workers.pg";
+import {MapABI} from "./parallel.pg";
+import {Store} from "./store.pg";
+
+component Runtime {
+    function register():Imports {
+        Wamr.wasm_runtime_set_growth_limit_traps(1);
+        let names:Binding[]=[];
+        MemoryABI.bind(names);TextABI.bind(names);ConsoleABI.bind(names);MapABI.bind(names);UIABI.bind(names);
+        Engine.register("env",names);
+        let symbols:Imports={env:names,math:NativeMath.register()};
+        return symbols;
+    }
+    function execute(p:Program,o:Options,fuel:int):void {
+        if(o.workers!=0){
+            let results=Workers.invoke(p,o.name,o.values,o.workers,fuel);
+            for(value of results){IO.out(""+value);}
+            return;
+        }
+        let s=Session.open(p,fuel);
+        if(o.ui){
+            try{UI.run(s,o.uiStats,fuel);}finally{Engine.close(s.machine);}
+            return;
+        }
+        let t=Tasks.attach(s,p);
+        try{
+            Session.initialize(s);
+            this.run(s,t,o);
+        }finally{Tasks.close(t);Engine.close(s.machine);}
+    }
+    function run(s:Store,t:Scheduler,o:Options):void {
+        if(o.invoke){
+            let r=Call.invoke(s.machine,o.name,o.values);
+            if(t.pending!=0){throw "native export returned with unawaited tasks";}
+            if(o.stats){Tasks.report(t);}
+            Call.print(r);
+            return;
+        }
+        if(!s.meta.hasEntry){throw "no main/runTests export; use --invoke";}
+        Call.lifecycle(s.machine,s.meta.entry,true);
+        if(t.pending!=0){throw "native entry returned with unawaited tasks";}
+        if(o.stats){Tasks.report(t);}
+    }
+}
+export {Runtime}

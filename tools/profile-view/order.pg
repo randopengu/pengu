@@ -1,0 +1,34 @@
+import {Metric} from "./format.pg";
+
+// Stable descending order, including equal counters and recursive frames.
+component MeasureOrder {
+    function merge(values:decimal[],ids:int[],tmp:int[],lo:int,mid:int,end:int):void {
+        let a=lo;let b=mid;
+        for(k in lo..end){
+            if(b==end || (a<mid && values[ids[a]]>=values[ids[b]])){
+                tmp[k]=ids[a++];
+            }else{tmp[k]=ids[b++];}
+        }
+        for(k in lo..end){ids[k]=tmp[k];}
+    }
+    function sort(data:int[],key:string):int[] {
+        let n=data.length;
+        let ids=arrayFill(n,0);let tmp=arrayFill(n,0);let values=arrayFill(n,0.0);
+        for(i in 0..n){ids[i]=i;values[i]=Metric.number(data[i],key);}
+        let size=1;
+        while(size<n){
+            for(let k=0;k+size<n;k+=2*size){
+                let end=k+size*2;
+                this.merge(values,ids,tmp,k,k+size,end<n?end:n);
+            }
+            size+=size;
+        }
+        return ids;
+    }
+    function ranks(data:int[],key:string):int[] {
+        let order=this.sort(data,key);let rank=arrayFill(data.length,0);
+        for(i in 0..order.length){rank[order[i]]=i;}
+        return rank;
+    }
+}
+export {MeasureOrder}

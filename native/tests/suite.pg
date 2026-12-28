@@ -1,0 +1,40 @@
+import {ArrayTests} from "./arrays.pg";
+import {VerifyTests} from "./verify.pg";
+import {TypeTests} from "./types.pg";
+import {TaskTests} from "./tasks.pg";
+import {LimitsTests} from "./limits.pg";
+import {DerivedTests} from "./derived.pg";
+import {OwnedTests} from "./owned.pg";
+import {PortTests} from "./ports.pg";
+import {CountedTests} from "./counted.pg";
+import {FormatTests} from "./format.pg";
+import {Arena} from "../sys/memory.pg";
+import {IO} from "../sys/io.pg";
+import {Source} from "./source.pg";
+import {Check} from "./check.pg";
+
+component Suite {
+    function run():void {
+        let m=Arena.mark();
+        Source.run("function main():int{return 6*7;}","42");
+        Source.reject("function main():int{return false;}");
+        ArrayTests.run();Arena.release(m);
+        VerifyTests.run();Arena.release(m);
+        TypeTests.run();Arena.release(m);
+        TaskTests.run();Arena.release(m);
+        LimitsTests.run();Arena.release(m);
+        DerivedTests.run();Arena.release(m);
+        OwnedTests.run();Arena.release(m);
+        PortTests.run();Arena.release(m);
+        CountedTests.run();Arena.release(m);
+        FormatTests.run();Arena.release(m);
+        Check.done();
+    }
+}
+component Export {
+    function main(argc:int,argv:long):int {
+        try{Suite.run();return 0;}
+        catch(e){IO.err(e);return 1;}
+        finally{Arena.release(0);}
+    }
+}

@@ -1,0 +1,130 @@
+import {C, Context, Method} from "./context.pg";
+import {Values} from "./values.pg";
+import {Types} from "./types.pg";
+import {Functions} from "./functions.pg";
+import {Unions} from "./unions.pg";
+
+// The descriptor of a polymorphic function is kept out of the executable
+// method list. Only calls with fully resolved type arguments emit code.
+component Generics {
+    function begin(c:C,f:Method):void {
+        if(!Context.eat(c,60)){return;}
+        while(true){
+            let name=Context.name(c);
+            if(Unions.member(f.vars,name)>=0 || f.vars.length>=16){Context.fail(c,350);}
+            f.actuals.push(50000+f.vars.length);
+            f.vars.push(name);
+            if(Context.eat(c,62)){break;}
+            Context.need(c,44);
+        }
+        c.vars=f.vars;
+        c.actuals=f.actuals;
+    }
+    function finish(c:C,f:Method):void {
+        if(f.vars.length==0){c.methods.push(f);return;}
+        if(f.host!=0 || f.flavor!=0){Context.fail(c,350);}
+        c.vars=[];
+        c.actuals=[];
+        c.templates.push(f);
+    }
+    function arguments(c:C,id:int):int[] {
+        let args:int[]=[];
+        if(id<1000000){return args;}
+        let n=Types.descriptor(c,id).vars.length;
+        if(!Context.eat(c,60)){args.resize(n,0);return args;}
+        while(true){
+            args.push(Types.read(c,false));
+            if(Context.eat(c,62)){break;}
+            Context.need(c,44);
+        }
+        if(args.length!=n){Context.fail(c,351);}
+        return args;
+    }
+    function want(c:C,ty:int,args:int[]):int {
+        if(ty>=55000){
+            let items=c.ext.patterns[ty-55000];
+            let result:int[]=[];
+            let i=0;
+            while(i<items.length){
+                let t=this.want(c,items[i],args);
+                if(t==0){return 0;}
+                Unions.add(c,result,t);
+                i=i+1;
+            }
+            return Unions.intern(c,result);
+        }
+        if(ty<50000){return ty;}
+        let t=args[ty%1000];
+        if(t==0){return 0;}
+        return t+(ty-50000)/1000*1000;
+    }
+    function infer(c:C,formal:int,got:int,args:int[]):void {
+        if(formal<50000 || formal>=55000 || args[formal%1000]!=0){return;}
+        let rank=(formal-50000)/1000;
+        if(got==3 || got%10000/1000<rank){Context.fail(c,352);}
+        args[formal%1000]=got-rank*1000;
+    }
+    function defaults(c:C,id:int,args:int[],n:int):void {
+        if(id<1000000){return;}
+        let f=Types.descriptor(c,id);
+        let i=n;
+        while(i<f.defaults.length){
+            let at=f.defaults[i];
+            if(at>=0){this.infer(c,f.types[i],Values.kind(c,at),args);}
+            i=i+1;
+        }
+    }
+    function copy(c:C,f:Method,id:int,args:int[]):int {
+        let m=Functions.fresh(c,f.owner);
+        m.unit=f.unit;
+        Functions.signature(f,m);
+        m.params=f.params;
+        m.defaults=f.defaults;
+        m.modes=f.modes;
+        m.receiver=f.receiver;
+        m.start=f.start;
+        m.modelId=id;
+        m.vars=f.vars;
+        m.actuals=args;
+        m.res=this.want(c,f.res,args);
+        let i=0;
+        while(i<f.types.length){
+            let ty=this.want(c,f.types[i],args);
+            if(f.types[i]>=50000 && f.defaults[i]>=0){
+                Values.checkDefault(c,ty,Values.kind(c,f.defaults[i]));
+            }
+            m.types.push(ty);
+            i=i+1;
+        }
+        c.methods.push(m);
+        return c.methods.length-1;
+    }
+    function realize(c:C,id:int,args:int[]):int {
+        if(id<1000000){return id;}
+        if(Unions.member(args,0)>=0){Context.fail(c,352);}
+        let i=0;
+        let count=0;
+        while(i<c.methods.length){
+            let m=c.methods[i];
+            if(m.modelId==id){
+                if(Unions.same(m.actuals,args)){return i;}
+                count=count+1;
+            }
+            i=i+1;
+        }
+        if(count>=128){Context.fail(c,353);}
+        return this.copy(c,Types.descriptor(c,id),id,args);
+    }
+    function invocation(c:C):bool {
+        if(Context.peek(c)==40){return true;}
+        if(Context.peek(c)!=60){return false;}
+        let i=c.pos+1;
+        while(c.tok[i]!=62){
+            let k=c.tok[i];
+            if(k!=44 && k!=91 && k!=93 && k!=124 && k!=63 && k<200){return false;}
+            i=i+1;
+        }
+        return c.tok[i+1]==40;
+    }
+}
+export {Generics}

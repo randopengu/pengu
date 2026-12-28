@@ -1,0 +1,111 @@
+import {Context, C, Method} from "../context.pg";
+import {Types} from "../types.pg";
+import {W, Bytes} from "./bytes.pg";
+import {NamesWasm} from "./symbols.pg";
+import {StateWasm} from "./state.pg";
+import {Sections} from "./sections.pg";
+import {Simd} from "./simd.pg";
+import {Builtins} from "./builtins.pg";
+import {Ops} from "./ops.pg";
+
+import {ABI} from "./abi.pg";
+import {ValuesWasm} from "./values.pg";
+import {ModelTable} from "../model.pg";
+import {Dispatch} from "./dispatch.pg";
+import {Services} from "./services.pg";
+import {Parallel} from "./parallel.pg";
+component Wasm {
+    function locals(w:W,f:Method):void {
+        let i=f.params.length;
+        w.local=w.c.code[f.slots-1];
+        let pure=w.c.profile==2 && Parallel.kernel(w,w.method)>=0;
+        let extra=5;
+        if(pure){extra=0;}
+        else if(f.futureCount>0){extra=6;}
+        Bytes.u(w,w.local-i+extra);
+        while(i<w.local){
+            w.out.push(1);w.out.push(Bytes.kind(w.c.code[f.slots+i]));
+            i=i+1;
+        }
+        if(pure){return;}
+        ValuesWasm.temporaries(w);
+        if(f.futureCount>0){Bytes.u(w,f.futureCount);w.out.push(127);}
+    }
+    function body(w:W,i:int):void {
+        let f=w.c.methods[i];
+        w.method=i;
+        w.c.unit=f.unit;
+        w.c.pos=f.start;
+        let at=Bytes.begin(w);
+        if(f.host== -3){Simd.dot(w,f.aux==35);}
+        else if(f.host!=0){
+            w.out.push(0);
+            Builtins.primitive(w,w.builtin[i]);
+        }else{
+            this.locals(w,f);
+            Ops.method(w);
+        }
+        w.out.push(11);
+        Bytes.close(w,at);
+    }
+    function wrapper(w:W,i:int):void {
+        let f=w.c.methods[i];
+        let at=Bytes.begin(w);
+        w.out.push(0);
+        Bytes.val(w,0);Bytes.arg(w,36,2);
+        if(w.c.throwing){Bytes.val(w,0);Bytes.arg(w,36,1);}
+        let j=0;
+        while(j<f.params.length){Bytes.get(w,j);j=j+1;}
+        Bytes.call(w,i);
+        if(w.c.throwing){
+            Bytes.arg(w,35,1);Bytes.arg(w,4,64);w.out.push(0);w.out.push(11);
+        }
+        if(ModelTable.vector(f.res)){Bytes.sys(w,11);}
+        w.out.push(11);
+        Bytes.close(w,at);
+    }
+    function bodies(w:W):void {
+        let at=Bytes.section(w,10);
+        Bytes.u(w,w.wrappers+w.visible-w.imports);
+        let i=0;
+        while(i<w.c.methods.length){
+            if(!NamesWasm.foreign(w.c,i)){this.body(w,i);}
+            i=i+1;
+        }
+        if(w.cursor!=w.c.marks.length){Context.fail(w.c,323);}
+        StateWasm.start(w);
+        StateWasm.getters(w);
+        Dispatch.bodies(w);
+        i=0;
+        while(i<w.c.methods.length){
+            if(Types.visible(w.c,i)==1){this.wrapper(w,i);}
+            i=i+1;
+        }
+        Bytes.close(w,at);
+    }
+    function module(c:C):int[] {
+        Services.bind(c);
+        let w=Bytes.create(c);
+        NamesWasm.bind(w);
+        this.bodies(w);
+        let code=w.out;
+        w.out=[0,97,115,109,1,0,0,0];
+        Sections.types(w);
+        Sections.imports(w);
+        Sections.functions(w);
+        Sections.memory(w);
+        StateWasm.globals(w);
+        StateWasm.entries(w);
+        let i=0;
+        while(i<code.length){w.out.push(code[i]);i=i+1;}
+        Sections.data(w);
+        if(c.profile==1 || c.profile==11){
+            ABI.results(w,4,"pengu.strings.v1");
+            ABI.results(w,2,"pengu.booleans.v1");
+        }
+        if(c.profile==2){ABI.manifest(w);}
+        if(c.profile==3){ABI.header(w);}
+        return w.out;
+    }
+}
+export {Wasm}

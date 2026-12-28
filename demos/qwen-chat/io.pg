@@ -1,0 +1,15 @@
+// Imports are generic file access, disjoint row jobs and scalar math.
+// 64-bit file offsets use exact integers in the binary64 safe range.
+component IO {
+    host(256) function size():decimal;
+    host(257) function read(offset:decimal,count:int,words:int[]):void;
+    host(258) function dispatch(slot:int,count:int,input:decimal[],output:decimal[]):void;
+    host(259) function map(offset:decimal,stride:int,count:int,input:decimal[],output:decimal[]):void;
+    host(260) function check(ok:bool,reason:string):void;
+    host(261) function exp(x:decimal):decimal;
+    host(262) function ln(x:decimal):decimal;
+    host(263) function sin(x:decimal):decimal;
+    host(264) function cos(x:decimal):decimal;
+    host(265) function integer(x:decimal):int;
+}
+export {IO}

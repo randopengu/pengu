@@ -1,0 +1,40 @@
+// Read the compiler's reflection table once. Each field refers to an earlier type.
+struct Column {name:int[], pos:int, kind:int, stride:int, count:int}
+struct Shape {name:int[], size:int, fields:Column[]}
+
+component Reflection {
+    function name(data:int[],i:int):int[] {
+        let n=data[i];
+        let key=arrayFill(n,0);
+        for(let j=0;j<n;j=j+1){key[j]=data[i+j+1];}
+        return key;
+    }
+    function same(key:int[],s:string):bool {
+        if(key.length!=s.length){return false;}
+        for(let j=0;j<key.length;j=j+1){if(key[j]!=s[j]){return false;}}
+        return true;
+    }
+    function read(data:int[]):Shape[] {
+        let types:Shape[]=[];
+        let p=1;
+        for(let n=0;n<data[0];n=n+1){
+            let key=this.name(data,p);
+            p=p+1+key.length;
+            let shape:Shape={name:key,size:data[p],fields:[]};
+            let fields=data[p+1];
+            p=p+2;
+            for(let j=0;j<fields;j=j+1){
+                let field=this.name(data,p);
+                p=p+1+field.length;
+                let col:Column={name:field,pos:data[p],kind:data[p+1],stride:data[p+2],count:data[p+3]};
+                if(col.kind>=n || col.pos<0 || col.stride<1 || col.count<0){throw "Invalid column";}
+                shape.fields.push(col);
+                p=p+4;
+            }
+            types.push(shape);
+        }
+        if(p!=data.length){throw "Trailing data in schema";}
+        return types;
+    }
+}
+export {Reflection,Shape,Column}

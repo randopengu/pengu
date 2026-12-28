@@ -1,0 +1,79 @@
+import {Sys} from "./sys.pg";
+import {Capture} from "./capture.pg";
+import {IO,Posix} from "../../native/sys/io.pg";
+import {Line} from "../../native/sys/lines.pg";
+import {Utf} from "../../native/sys/utf8.pg";
+import {Parse} from "../../native/sys/parse.pg";
+
+struct Sample { key:int,x:int,y:int,tag:string }
+struct Trace {enabled:bool,dir:string,current:Sample,rows:Sample[],ticks:int,captures:int}
+component Replay {
+    function fields(row:string):string[] {
+        let result:string[]=[];let i=0;
+        while(i<row.length){
+            while(i<row.length && row[i]<=32){i++;}
+            let start=i;
+            while(i<row.length && row[i]>32){i++;}
+            if(start<i){result.push(StringUtils.substring(row,start,i));}
+            if(result.length>4){throw "extra sample data";}
+        }
+        return result;
+    }
+    function sample(row:string,tags:string[]):Sample {
+        let f=this.fields(row);
+        if(f.length<3){throw "incomplete sample";}
+        let v:Sample={key:Parse.i32(f[0]),x:Parse.i32(f[1]),y:Parse.i32(f[2]),tag:""};
+        if(f.length==4){
+            let name=f[3];
+            if(name.length>100 || !Sys.name(name)){throw "invalid capture name";}
+            for(tag of tags){if(tag==name){throw "duplicate capture name";}}
+            tags.push(name);v.tag=name;
+        }
+        return v;
+    }
+    function load(t:Trace,path:string):void {
+        let file=Posix.fopen(Utf.cstr(Sys.safe(path)),Utf.cstr("rb"));
+        if(file==0){throw "cannot open replay "+path;}
+        try{
+            let tags:string[]=[];
+            let lines=Line.open(Posix.fileno(file));
+            while(Line.next(lines)){t.rows.push(this.sample(lines.line,tags));}
+            if(tags.length==0){throw "trace has no captures";}
+        }finally{Posix.fclose(file);}
+    }
+    function parse(args:string[]):Trace {
+        let empty:Sample={key:0,x:0,y:0,tag:""};
+        let t:Trace={enabled:false,dir:"",current:empty,rows:[],ticks:0,captures:0};
+        if(args.length==0){return t;}
+        if(args.length!=4 || args[0]!="--replay" || args[2]!="--captures"){
+            throw "expected --replay FILE --captures DIR";
+        }
+        this.load(t,args[1]);
+        t.enabled=true;t.dir=args[3];
+        Sys.mkdirs(t.dir);
+        return t;
+    }
+    function require(t:Trace):void {if(!t.enabled){throw "no active replay";}}
+    function step(t:Trace):int {
+        this.require(t);
+        if(t.ticks==t.rows.length){return 0;}
+        t.current=t.rows[t.ticks++];
+        return 1;
+    }
+    function capture(t:Trace,p:int[]):void {
+        this.require(t);
+        if(t.current.tag==""){throw "missing capture tag";}
+        let path=Sys.join(t.dir,t.current.tag+".png");
+        Capture.frame(path,p[0],p[1],p[2],p[3]);
+        t.captures++;
+    }
+    function report(t:Trace,p:int[]):void {
+        IO.out(t.current.tag+" at "+t.ticks+" ["+p[0]+", "+p[1]+", "+p[2]+", "+p[3]+"]");
+    }
+    function finish(t:Trace):void {
+        if(!t.enabled){return;}
+        if(t.ticks!=t.rows.length || t.captures==0){throw "incomplete replay";}
+        IO.out("replayed "+t.ticks+" inputs, captured "+t.captures+" real GL frames");
+    }
+}
+export {Trace,Replay,Sample}

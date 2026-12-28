@@ -1,0 +1,101 @@
+// Number formatting utilities
+
+component NumberFormatter {
+    function formatDecimal(value: decimal, decimals: int): string {
+        // Proper decimal formatting with specified number of decimal places
+        // Handles rounding and padding
+        
+        // Handle negative numbers
+        let isNegative = false;
+        if (value < 0) {
+            isNegative = true;
+            value = -value;
+        }
+        
+        // Calculate integer and fractional parts
+        let integerPart = value; // Will be truncated
+        let fractionalPart = value - integerPart;
+        
+        // Round fractional part to specified decimals
+        // Multiply by 10^decimals, round, then divide
+        let multiplier = 1;
+        let i = 0;
+        while (i < decimals) {
+            multiplier = multiplier * 10;
+            i = i + 1;
+        }
+        
+        fractionalPart = fractionalPart * multiplier;
+        let roundedFractional = fractionalPart; // Simple rounding (truncate for now)
+        
+        // Handle rounding up
+        if (fractionalPart - roundedFractional >= 0.5) {
+            roundedFractional = roundedFractional + 1;
+        }
+        
+        // Handle overflow (e.g., 0.999 -> 1.000)
+        if (roundedFractional >= multiplier) {
+            integerPart = integerPart + 1;
+            roundedFractional = 0;
+        }
+        
+        // Build integer part string
+        let result = String(integerPart);
+        if (isNegative) {
+            result = "-" + result;
+        }
+        
+        // Add decimal point and fractional part
+        if (decimals > 0) {
+            result = result + ".";
+            
+            // Pad fractional part with zeros if needed
+            let fractionalStr = String(roundedFractional);
+            let padding = decimals - fractionalStr.length;
+            while (padding > 0) {
+                result = result + "0";
+                padding = padding - 1;
+            }
+            result = result + fractionalStr;
+        }
+        
+        return result;
+    }
+    
+    function formatCurrency(value: decimal, currency: string): string {
+        return currency + String(value);
+    }
+    
+    function formatPercent(value: decimal): string {
+        return String(value * 100) + "%";
+    }
+    
+    function padLeft(value: int, width: int, padChar: string): string {
+        const str = String(value);
+        if (str.length >= width) {
+            return str;
+        }
+        let result = str;
+        let i = str.length;
+        while (i < width) {
+            result = padChar + result;
+            i = i + 1;
+        }
+        return result;
+    }
+    
+    function padRight(value: int, width: int, padChar: string): string {
+        const str = String(value);
+        if (str.length >= width) {
+            return str;
+        }
+        let result = str;
+        let i = str.length;
+        while (i < width) {
+            result = result + padChar;
+            i = i + 1;
+        }
+        return result;
+    }
+}
+

@@ -1,0 +1,45 @@
+import layout "../src/frame.pgl";
+import {MathLib} from "packages/node";
+import {Trace} from "./trace.pg";
+import {rgba} from "packages/p3d/text/ink.pg";
+
+component Shadows {
+    function contact(game:Frame,x:int,y:int,z:int):decimal {
+        let d=2000000;
+        for(let i=0;i<game.solids.index(game.solidEnd);i=i+1){
+            if(game.solids[i].minY>y+36 || game.solids[i].maxY<=y || game.solids[i].material==10){continue;}
+            let dx=this.outside(x,game.solids[i].minX,game.solids[i].maxX);
+            let dz=this.outside(z,game.solids[i].minZ,game.solids[i].maxZ);
+            let r=dx*dx+dz*dz;
+            if(r<d){d=r;}
+        }
+        let r=bridgeF64Sqrt(d);
+        return 1.0-0.63*MathLib.exp(-r/39.0)-0.16*MathLib.exp(-r/141.0);
+    }
+    function outside(x:int,a:int,b:int):int {
+        if(x<a){return a-x;}
+        if(x>b){return x-b;}
+        return 0;
+    }
+    function layer(dest:int[],game:Frame,y:int,origin:int):void {
+        for(let i=0;i<65536;i=i+1){
+            let x=(i%256)*16-2040;
+            let z=(i/256)*16+origin+8;
+            let k=this.contact(game,x,y,z);
+            let sun=0;
+            for(let j=5;j<10;j=j+1){
+                if(Trace.distance(x,y+4,z,j)>3840){sun=sun+51;}
+            }
+            dest.push(rgba(MathLib.byte(k*255),sun,MathLib.byte(0.6*sun+102*k),0));
+        }
+    }
+    function append(dest:int[],game:Frame):void {
+        this.layer(dest,game,0,-2048);
+        this.layer(dest,game,0,2048);
+        this.layer(dest,game,336,-2048);
+        this.layer(dest,game,0,6144);
+        this.layer(dest,game,400,6400);
+        this.layer(dest,game,810,6400);
+    }
+}
+export {Shadows}

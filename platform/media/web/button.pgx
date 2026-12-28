@@ -1,0 +1,3 @@
+document TouchButton {
+render {<button type="button" data-key={key} aria-label={label}>{text}</button>}
+}

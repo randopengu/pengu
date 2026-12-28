@@ -1,0 +1,85 @@
+import {Pthread} from "../../native/sys/thread.pg";
+import {Allocator,Arena,Memory} from "../../native/sys/memory.pg";
+import {Utf} from "../../native/sys/utf8.pg";
+import {IO,Posix,Buffer} from "../../native/sys/io.pg";
+
+component FS {
+    host function realpath(path:long,output:long):long;
+    host function mkdir(path:long,mode:int):int;
+    host function opendir(path:long):long;
+    host function closedir(dir:long):int;
+}
+component Sys {
+    function darwin():bool {
+        let buf=Arena.alloc(2048);
+        return Pthread.uname(buf)==0 && Memory.get8(buf)==68;
+    }
+    function safe(text:string):string {
+        for(ch of text){if(ch==0){throw "unexpected NUL byte";}}
+        return text;
+    }
+    function canonical(path:string):string {
+        let ptr=FS.realpath(Utf.cstr(this.safe(path)),0);
+        if(ptr==0){throw "cannot load "+path;}
+        try{return Utf.stringOf(ptr);}
+        finally{Allocator.free(ptr);}
+    }
+    function join(dir:string,path:string):string {
+        if(StringUtils.startsWith(path,"/")){return path;}
+        return dir+"/"+path;
+    }
+    function directory(path:string):string {
+        let i=path.length-1;
+        while(i>0 && path[i]!=47){i--;}
+        return i==0?"/":StringUtils.substring(path,0,i);
+    }
+    function basename(path:string):string {
+        let i=path.length;
+        while(i>0 && path[i-1]!=47){i--;}
+        return StringUtils.substring(path,i,path.length);
+    }
+    function subdirectory(path:string):void {
+        let p=Utf.cstr(path);
+        if(FS.mkdir(p,493)!=0){
+            let d=FS.opendir(p);
+            if(d==0){throw "cannot create directory "+path;}
+            FS.closedir(d);
+        }
+    }
+    function mkdirs(path:string):void {
+        this.safe(path);
+        if(path.length>4096){throw "directory path too long";}
+        let prefix=StringUtils.startsWith(path,"/")?"/":"";
+        for(part of StringUtils.split(path,"/")){
+            if(part==""){continue;}
+            prefix+=part;
+            this.subdirectory(prefix);
+            prefix+="/";
+        }
+    }
+    function write(path:string,data:long,n:int):void {
+        let stream=Posix.fopen(Utf.cstr(this.safe(path)),Utf.cstr("wb"));
+        if(stream==0){throw "cannot create "+path;}
+        try{IO.write(Posix.fileno(stream),data,n);}
+        finally{if(Posix.fclose(stream)!=0){throw "cannot close "+path;}}
+    }
+    function load(path:string,limit:int):Buffer {
+        let data=IO.load(this.safe(path),limit);
+        if(data.n>limit){throw "file too large "+path;}
+        return data;
+    }
+    function text(path:string):string {
+        let b=this.load(path,1048576);
+        return Utf.decode(b.data,b.n);
+    }
+    function name(s:string):bool {
+        if(s.length==0){return false;}
+        for(c of s){
+            if(c==45 || c==95){continue;}
+            if(bridgeU32Lt(c-48,10) || bridgeU32Lt((c|32)-97,26)){continue;}
+            return false;
+        }
+        return true;
+    }
+}
+export {Sys}

@@ -1,0 +1,9 @@
+import { NativeMath } from "packages/math/native";
+component NativeProbe {
+    function main():int {
+        if(NativeMath.sqrt(144.0)!=12.0){return -1;}
+        if(NativeMath.hypot(3.0,4.0)!=5.0){return -2;}
+        if(NativeMath.ceilDiv(31,10)!=4){return -3;}
+        return NativeMath.gcd(84,126);
+    }
+}

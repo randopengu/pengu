@@ -1,0 +1,111 @@
+import {Utf} from "../sys/utf8.pg";
+import {IO} from "../sys/io.pg";
+import {Compiler} from "../../compiler/engine.pg";
+import {Runtime,Session} from "../vm/runtime.pg";
+import {Reload} from "../vm/reload.pg";
+import {Program} from "../image/model.pg";
+import {Decode} from "../image/decode.pg";
+import {Verify} from "../image/verify.pg";
+import {Check} from "./check.pg";
+import {Arena} from "../sys/memory.pg";
+
+component Source {
+    function example(path:string):string {
+        let b=IO.load("tests/programs/"+path,65536);
+        return Utf.decode(b.data,b.n);
+    }
+    function units(text:string):int[] {
+        let data=arrayFill(text.length,0);
+        for(i in 0..text.length){data[i]=text[i];}
+        return data;
+    }
+    function bundle(files:string[],paths:string[],links:int[][],strict:bool=false):int[] {
+        let src:int[]=[];let ends:int[]=[];let names:int[][]=[];
+        for(i in 0..files.length){
+            for(ch of files[i]){src.push(ch);}
+            src.push(10);
+            ends.push(src.length);names.push(this.units(paths[i]));
+        }
+        if(strict){return Compiler.compileOwned(src,ends,names,links);}
+        return Compiler.compile(src,ends,names,links);
+    }
+    function words(text:string,strict:bool=false):int[] {
+        let links:int[][]=[[]];
+        return this.bundle([text],["main.pg"],links,strict);
+    }
+    function image(words:int[]):Program {
+        if(words[0]== -1){throw "source diagnostic "+words[1]+" at "+words[3];}
+        let p=Decode.image(words);
+        Verify.program(p);
+        return p;
+    }
+    function compile(text:string,strict:bool=false):Program {
+        try{return this.image(this.words(text,strict));}
+        catch(e){throw e+": "+text;}
+    }
+    function expect(s:Session,name:string,input:string,want:string):void {
+        if(StringUtils.startsWith(want,"!")){
+            Check.text("!"+Check.call(s,name,input).error,want,name+" failure");
+        }else{Check.value(s,name,want,input);}
+    }
+    function sequence(p:Program,names:string[],expected:string[],args:string[]):void {
+        Check.number(names.length,expected.length,"test case count");
+        if(args.length>0){Check.number(names.length,args.length,"argument count");}
+        let m=Arena.mark();
+        for(tier in 0..2){
+            let s=Runtime.open(p,2,tier,0,2);
+            try{
+                for(i in 0..names.length){
+                    let name=names[i];let input=args.length>0?args[i]:"[]";
+                    this.expect(s,name,input,expected[i]);
+                }
+            }finally{Runtime.close(s);}
+            Arena.release(m);
+        }
+    }
+    function values(text:string,names:string[],expected:string[]):void {
+        let mark=Arena.mark();
+        this.sequence(this.compile(text),names,expected,[]);
+        Arena.release(mark);
+    }
+    function run(text:string,expected:string,name:string="main",args:string="[]"):void {
+        let mark=Arena.mark();
+        Check.tiers(this.compile(text),name,expected,args);
+        Arena.release(mark);
+    }
+    function rejected(words:int[],message:string):void {
+        if(words[0]== -1){Check.ok(words.length>1 && words[1]>0,"missing compiler diagnostic");return;}
+        try{this.image(words);}
+        catch(e){Check.ok(e!="","missing verifier diagnostic");return;}
+        throw "accepted source: "+message;
+    }
+    function invalid(text:string):void {
+        let mark=Arena.mark();this.rejected(this.words(text),text);Arena.release(mark);
+    }
+    function pair(main:string,lib:string,name:string="lib.pg"):Program {
+        let links:int[][]=[[1],[]];
+        try{return this.image(this.bundle([main,lib],["main.pg",name],links));}
+        catch(e){throw e+" in "+name+" for "+main;}
+    }
+    function selective(p:Program,changed:Program,other:string,before:string,after:string):void {
+        let s=Runtime.open(p,2,1,0,2);
+        try{
+            Check.value(s,"run",before);
+            Check.number(Check.call(s,other).status,0,"independent method");
+            let next=Reload.replace(s,changed);
+            try{
+                Check.number(next.counters.invalidated,1,"dependent kernel");
+                Check.number(next.counters.reused,1,"unaffected kernel");
+                Check.value(next,"run",after);
+            }finally{Runtime.close(next);}
+        }finally{Runtime.close(s);}
+    }
+    function reject(text:string,strict:bool=false,code:int=0):void {
+        let mark=Arena.mark();
+        let result=this.words(text,strict);
+        Check.number(result[0],-1,"invalid source "+text);
+        if(code!=0){Check.number(result[1],code,"unexpected source diagnostic "+text);}
+        Arena.release(mark);
+    }
+}
+export {Source}

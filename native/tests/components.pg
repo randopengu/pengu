@@ -1,0 +1,180 @@
+import {Arena} from "../sys/memory.pg";
+import {Check} from "./check.pg";
+import {Source} from "./source.pg";
+import {Runtime} from "../vm/runtime.pg";
+import {Reload} from "../vm/reload.pg";
+import {ReloadTests} from "./reload.pg";
+import {Program} from "../image/model.pg";
+
+component ComponentTests {
+    function layouts():void {
+        let main=Source.example("generic-components/main.pg");
+        let p=Source.pair(main,Source.example("generic-components/box.pg"),"box.pg");
+        Check.number(p.records.length,3,"specialized record count");
+        let found=0;
+        for(t of p.records){
+            Check.ok(t.opaque,"expected object identity");
+            let field=t.types[0];
+            if(field==1001){found+=1;}
+            if(field==1005){found+=2;}
+            if(field==1004){found+=4;}
+        }
+        Check.number(found,7,"missing specialization");
+        Source.sequence(p,["run","label","wide"],["42","\"North\"","\"3000000000\""],[]);
+        Source.run("component Box<T>{@instance state{v:T[]=[];}constructor(x:T){this.v=[x];}function get():T{"+
+            "return this.v[0];}function put(x:T):void{this.v[0]=x;}}\n component P{\n"+
+            " function make(x:int):Box<int>{return Box<int>(x);}\n function sum(a:Box<int>,b:Box<int>):int{"+
+            "a.put(a.get()+1);return a.get()+b.get();}\n function run():int{let a=this.make(20);"+
+            "let b:Box<int> = a;return this.sum(a,b);}\n }","42","run");
+        Source.run("component Pair<A,B>{@instance state{a:A[]=[];b:B[]=[];}constructor(x:A,y:B){this.a=[x];"+
+            "this.b=[y];}function first():A{return this.a[0];}function second():B{return this.b[0];}}\n"+
+            " component P{function run():int{\n let a=Pair<int,string>(42,\"x\");let b=Pair<string,int>(\"y\",42);"+
+            "\n if(a.second()==\"x\"&&b.first()==\"y\"){return a.first()+b.second()-42;}return 0;\n } }","42","run");
+    }
+    function stateful():void {
+        Check.boundaries(Source.compile("component Box<T>{@instance state{v:T[]=[];}constructor(x:T){this.v=[x];}function get():T{"+
+            "return this.v[0];}function put(x:T):void{this.v[0]=x;}}\n component P{\n state{"+
+            "boxes:Box<int>[]=[];}\n constructor(){this.boxes=[Box<int>(0)];}\n function run(n:int):int{"+
+            "let i:int=0;while(i<n){this.boxes[0].put(this.boxes[0].get()+2);i=i+1;}"+
+            "return this.boxes[0].get();}\n function now():int{return this.boxes[0].get();}\n }"),
+            "run","[5]",220,true,"now");
+    }
+    function reload():void {
+        let code="import { Box } from \"./box.pg\";\n component P{state{boxes:Box<int>[]=[];}constructor(){"+
+            "this.boxes=[Box<int>(40)];}function run():int{return this.boxes[0].get();}function other():int{"+
+            "return 7;}}";
+        let dep=Source.example("generic-components/box.pg");
+        let s=Runtime.open(Source.pair(code,dep,"box.pg"),2,1,0,2);
+        try{
+            Check.value(s,"run","40");Check.value(s,"other","7");
+            let updated=StringUtils.replace(dep,"return this.values[0];","return this.values[0]+2;");
+            let next=Reload.replace(s,Source.pair(code,updated,"box.pg"));
+            try{
+                Check.number(next.counters.invalidated,1,"changed generic kernel");
+                Check.number(next.counters.reused,1,"independent kernel");
+                Check.value(next,"run","42");
+                let changed=StringUtils.replace(updated,"values:T[]=[];","values:T[]=[];extra:int=0;");
+                ReloadTests.reject(next,Source.pair(code,changed,"box.pg"));
+                Check.value(next,"run","42");
+            }finally{Runtime.close(next);}
+        }finally{Runtime.close(s);}
+    }
+    function template():string {
+        return "export component Box<T>{\n @instance state{values:T[]=[];}\n constructor(x:T){this.values=[x];}\n"+
+            " function get():T{return this.values[0];}\n function put(x:T):void{this.values[0]=x;}\n"+
+            " function identity<U>(x:U):U{return x;}\n function echo():T{return this.identity<T>(this.get());}"+
+            "\n}";
+    }
+    function shapes(p:Program,records:int,objects:int):void {
+        let count=0;
+        for(r of p.records){
+            Check.ok(r.name.length<512,"unbounded specialized name");
+            if(r.opaque){count++;}
+        }
+        Check.number(count,objects,"nominal specializations");
+        Check.number(p.records.length-count,records,"nominal declarations");
+    }
+    function boundaries():void {
+        let p=Source.compile(this.template()+"\n struct Item{value:int,label:string} enum Route{North,South}\n component P{\n"+
+            "  function item(x:Item):Item{let b:Box<Item> = Box<Item>(x);return b.echo();}\n"+
+            "  function route(x:Route):Route{let b=Box<Route>(x);return b.echo();}\n"+
+            "  function matrix(x:Item[][]):Item[][]{let b=Box<Item[][]>(x);return b.get();}\n"+
+            "  function nested():int{\n   let item:Item={value:40,label:\"nested\"};\n"+
+            "   let inner=Box<Item>(item);let outer=Box<Box<Item>>(inner);\n"+
+            "   let same:Box<Item> = outer.get();same.put({value:42,label:\"changed\"});\n"+
+            "   return inner.get().value;\n  }\n  function nullable(x:Item?):Item?{let b=Box<Item?>(x);"+
+            "return b.get();}\n  function choice(x:Item|Route):Item|Route{let b=Box<Route|Item>(x);"+
+            "return b.get();}\n }");
+        let item="{\"value\":42,\"label\":\"Порт🐧\"}";
+        let matrix="[[{\"value\":42,\"label\":\"a\"}],[{\"value\":-1,\"label\":\"b\"},{\"value\":0,\"label\":\"c\"}]]";
+        Source.sequence(p,["item","route","matrix","nested","nullable","nullable","choice"],
+            [item,"\"South\"",matrix,"42","null",item,"\"North\""],
+            ["["+item+"]","[\"South\"]","["+matrix+"]","[]","[null]","["+item+"]","[\"North\"]"]);
+        this.shapes(p,1,6);
+    }
+    function declarations():string {
+        return "export struct Item{value:int} export enum Route{North,South}";
+    }
+    function home():void {
+        let main="import {Box} from \"./box.pg\";\n import {Item,Route} from \"./data.pg\";\n component P{\n"+
+            "  function run(x:Item):Item{let b=Box<Item>(x);let own:Item=b.get();"+
+            "own.value=own.value+b.home();return own;}\n  function route(x:Route):Route{let b=Box<Route>(x);"+
+            "return b.get();}\n }";
+        let dep="struct Item{value:int} "+StringUtils.replace(this.template(),"function put(x:T):void{this.values[0]=x;}",
+            "function put(x:T):void{this.values[0]=x;} function home():int{let x:Item={value:2};"+
+            "return x.value;}");
+        let links:int[][]=[[1,2],[],[]];
+        let p=Source.image(Source.bundle([main,dep,this.declarations()],["main.pg","box.pg","data.pg"],links));
+        Source.sequence(p,["run","route"],["{\"value\":42}","\"South\""],["[{\"value\":40}]","[\"South\"]"]);
+        this.shapes(p,2,2);
+    }
+    function bundle(main:string,shared:bool):int[] {
+        let data=shared?"import {Item,Route} from \"./data.pg\";":"struct Item{value:int} enum Route{North,South}";
+        let left="import {Box} from \"./box.pg\";{data}\n   export component Left{\n    function boxed():Box<Item>{"+
+            "let x:Item={value:20};return Box<Item>(x);}\n    function take(x:Box<Item>):int{"+
+            "return x.get().value;}\n    function routed():Box<Route>{return Box<Route>(Route.North);}\n"+
+            "    function route(x:Box<Route>):int{let v=x.get();if(v==Route.North){return 1;}return 2;}\n   }";let right="import {Box} from \"./box.pg\";{data}\n   export component Right{\n    function boxed():Box<Item>{"+
+            "let x:Item={value:22};return Box<Item>(x);}\n    function take(x:Box<Item>):int{"+
+            "return x.get().value;}\n    function routed():Box<Route>{return Box<Route>(Route.South);}\n"+
+            "    function route(x:Box<Route>):int{let v=x.get();if(v==Route.North){return 1;}return 2;}\n   }";
+        let files=[main,StringUtils.replace(left,"{data}",data),StringUtils.replace(right,"{data}",data),this.template()];
+        let paths=["main.pg","left.pg","right.pg","box.pg"];let links:int[][]=[[1,2],[3],[3],[]];
+        if(shared){
+            files.push(this.declarations());paths.push("data.pg");links.push([]);
+            links[1].push(4);links[2].push(4);
+        }
+        return Source.bundle(files,paths,links);
+    }
+    function modules():void {
+        let a=Source.image(this.bundle("import {Left} from \"./left.pg\";import {Right} from \"./right.pg\";\n component P{"+
+            "function run():int{return Left.take(Left.boxed())+Right.take(Right.boxed());}\n"+
+            " function routes():int{return Left.route(Left.routed())*10+Right.route(Right.routed());}}",false));
+        Source.sequence(a,["run","routes"],["42","12"],[]);this.shapes(a,2,4);
+        let src="import {Left} from \"./left.pg\";import {Right} from \"./right.pg\";component P{function run():int{{"+
+            "body}}}";
+        for(body of ["return Left.take(Right.boxed());","return Left.route(Right.routed());"]){
+            Source.rejected(this.bundle(StringUtils.replace(src,"{body}",body),false),body);
+        }
+        let b=Source.image(this.bundle("import {Left} from \"./left.pg\";import {Right} from \"./right.pg\";\n component P{"+
+            "function run():int{return Left.take(Right.boxed())+Right.take(Left.boxed());}\n"+
+            " function routes():int{return Left.route(Right.routed())*10+Right.route(Left.routed());}}",true));
+        Source.sequence(b,["run","routes"],["42","21"],[]);this.shapes(b,1,2);
+    }
+    function rejections():void {
+        let bad=["component Box<T>{@instance state{v:T[]=[];}constructor(x:T){this.v=[x];}function get():T{return this.v[0];}}component P{function run():int{let a:Box<int> = Box<string>(\"x\");return 0;}}",
+            "component Box<T>{@instance state{v:T[]=[];}constructor(x:T){this.v=[x];}function get():T{return this.v[0];}}component P{function run():int{let a=Box<int,long>(42);return 0;}}",
+            "component Box<T>{@instance state{v:T[]=[];}constructor(x:T){this.v=[x];}function get():T{return this.v[0];}}component P{function run():int{let a=Box(42);return 0;}}",
+            "component Box<T>{@instance state{v:T[]=[];}constructor(x:T){this.v=[x];}function get():T{return this.v[0];}}component P{function run():int{let a=Box<int>(\"x\");return 0;}}",
+            "component Box<T>{@instance state{v:T[]=[];}constructor(x:T){this.v=[x];}function get():T{return this.v[0];}}component P{function run():int{let a:Box = Box<int>(1);return 0;}}",
+            "component Box<T>{state{v:T[]=[];}} component P{function run():int{return 42;}}",
+            "component Tag<T>{@instance state{}}component P{function run():int{let x=Tag<Missing>();return 0;}}",
+            "component Tag<T>{@instance state{}}abstract component Abstract{@instance state{} abstract function get():int;}component P{function run():int{let x=Tag<Abstract>();return 0;}}",
+            "component Tag<T>{@instance state{}}interface Shape{function get():int;}component P{function run():int{let x=Tag<Shape>();return 0;}}",
+            "component Tag<T>{@instance state{}}component Shared{function get():int{return 1;}}component P{function run():int{let x=Tag<Shared>();return 0;}}",
+            "component Tag<T>{@instance state{}}component P{function run():int{let x=Tag<void>();return 0;}}",
+            "component Tag<T>{@instance state{}} component P{function bad<U>():int{let x=Tag<U>();return 0;}function run():int{return 0;}}",
+            "component Tag<T>{@instance state{}} component P{function run(x:__pg_type_0000000000000000):int{return 0;}}"];
+        for(text of bad){Source.reject(text);}
+        Source.invalid(this.template()+"struct Node{next:Node[]} component P{function run():int{let x:Node={next:[]};let b=Box<Node>(x);"+
+            "return 0;}}");
+        Source.invalid("component Chain<T>{@instance state{next:Chain<T>[]=[];}}struct Item{value:int} component P{"+
+            "function run():int{let x=Chain<Item>();return 0;}}");
+        Source.invalid("component Tag<T>{@instance state{}}struct Item{value:int}component P{function run():int{"+
+            "let x=Tag<(Item[][])[][][]>();return 0;}}");
+        Source.invalid("component Tag<T>{@instance state{}}struct Item0{value:int}struct Item1{value:int}struct Item2{"+
+            "value:int}struct Item3{value:int}struct Item4{value:int}struct Item5{value:int}struct Item6{"+
+            "value:int}struct Item7{value:int}struct Item8{value:int}component P{function run():int{"+
+            "let x=Tag<(Item0|Item1|Item2|Item3|Item4|Item5|Item6|Item7)|Item8>();return 0;}}");
+    }
+    function run():void {
+        let mark=Arena.mark();
+        this.layouts();Arena.release(mark);
+        this.stateful();Arena.release(mark);
+        this.reload();Arena.release(mark);
+        this.boundaries();Arena.release(mark);
+        this.home();Arena.release(mark);
+        this.modules();Arena.release(mark);
+        this.rejections();Arena.release(mark);
+    }
+}
+export {ComponentTests}

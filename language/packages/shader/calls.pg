@@ -1,0 +1,97 @@
+import {Lex,Token} from "./lex.pg";
+import {ShaderState,Read,Value,Signature} from "./state.pg";
+import {Types} from "./types.pg";
+import {Symbols} from "./symbols.pg";
+import {Ops} from "./operators.pg";
+
+component Calls {
+    function count(t:Token,a:Value[],n:int):void {
+        if(a.length!=n){Lex.fail(t,t.key+" expects "+n+" arguments, got "+a.length);}
+    }
+    function named(t:Token,sig:Signature,a:Value[]):string {
+        this.count(t,a,sig.params.length);
+        for(i in 0..a.length){
+            let p=sig.params[i];
+            Types.require(t,p.kind,a[i].kind);
+            if((p.mode=="out" || p.mode=="inout") && !a[i].write){Lex.fail(t,p.name+" needs a writable value");}
+        }
+        return sig.result;
+    }
+    function constructorCall(t:Token,a:Value[]):string {
+        let k=t.key;
+        let n=Types.dimensions(k);
+        if(Types.matrix(k)){n=n*n;}
+        if(a.length==1 && Types.scalar(a[0].kind)){return k;}
+        if(a.length==1 && Types.matrix(k) && Types.matrix(a[0].kind)){return k;}
+        return this.components(t,a,k,n);
+    }
+    function components(t:Token,a:Value[],k:string,n:int):string {
+        let used=0;
+        for(arg of a){
+            if(!Types.primitive(arg.kind) || Types.matrix(arg.kind) || used>=n){Lex.fail(t,"Invalid "+k+" constructor");}
+            used+=Types.dimensions(arg.kind);
+        }
+        if(used<n){Lex.fail(t,k+" expects "+n+" components");}
+        return k;
+    }
+    function texture(t:Token,a:Value[]):string {
+        this.count(t,a,t.key=="texture"?2:(t.key=="textureGrad"?4:3));
+        let sampler=a[0].kind;
+        if(!Types.sampler(sampler)){Lex.fail(t,"Expected a texture");}
+        let k=sampler=="texture2D"?"vec2":"vec3";
+        let fetch=t.key=="texelFetch";
+        Types.require(t,fetch?"i"+k:k,a[1].kind);
+        if(a.length==3){Types.require(t,fetch?"int":"f32",a[2].kind);}
+        if(a.length==4){Types.require(t,"vec2",a[2].kind);Types.require(t,"vec2",a[3].kind);}
+        return "vec4";
+    }
+    function one(c:ShaderState,t:Token,k:string):string {
+        if((t.key=="dFdx" || t.key=="dFdy") && c.src.stage=="vertex"){Lex.fail(t,"Derivatives require a fragment shader");}
+        Ops.numeric(t,k);
+        if(t.key=="length"){return "f32";}
+        if(t.key=="transpose" && !Types.matrix(k)){Lex.fail(t,"Expected a matrix");}
+        return k;
+    }
+    function pair(t:Token,k:string,l:string):string {
+        if(t.key=="dot"){Types.require(t,k,l);return "f32";}
+        if(t.key=="cross"){Types.require(t,"vec3",k);Types.require(t,k,l);return k;}
+        if(t.key=="greaterThanEqual"){
+            Types.require(t,k,l);return "bvec"+Types.dimensions(k);
+        }
+        if(t.key=="reflect" || t.key=="pow" || t.key=="atan"){Types.require(t,k,l);}
+        return Ops.binary(t,k,l);
+    }
+    function triple(t:Token,a:Value[]):string {
+        let x=a[0].kind;let y=a[1].kind;let z=a[2].kind;
+        if(t.key=="mix"){
+            Types.require(t,x,y);
+            if(z!="f32" && z!=x && z!="b"+x){Lex.fail(t,"Invalid mix weight");}
+            return x;
+        }
+        if(t.key=="smoothstep"){Types.require(t,x,y);Ops.binary(t,x,z);return z;}
+        Types.require(t,y,z);Ops.binary(t,x,y);return x;
+    }
+    function resolve(c:ShaderState,t:Token,a:Value[]):string {
+        let k=t.key;
+        if(Types.primitive(k)){return this.constructorCall(t,a);}
+        let id=Symbols.find(c,k);
+        if(id>=0){return this.named(t,c.funcs[id],a);}
+        if(["texture","textureGrad","textureLod","texelFetch"].includes(k)){return this.texture(t,a);}
+        let single=["sin","cos","sqrt","exp","log","abs","floor","ceil","sign","fract","inversesqrt","length","normalize"];
+        if(single.includes(k) || ["dFdx","dFdy","transpose"].includes(k) || (k=="atan" && a.length==1)){
+            this.count(t,a,1);return this.one(c,t,a[0].kind);
+        }
+        return this.multi(t,a);
+    }
+    function multi(t:Token,a:Value[]):string {
+        if(["max","min","mod","pow","reflect","cross","dot","greaterThanEqual","atan"].includes(t.key)){
+            this.count(t,a,2);return this.pair(t,a[0].kind,a[1].kind);
+        }
+        if(["mix","clamp","smoothstep"].includes(t.key)){
+            this.count(t,a,3);return this.triple(t,a);
+        }
+        Lex.fail(t,"Unknown shader function "+t.key);
+        return "";
+    }
+}
+export {Calls}

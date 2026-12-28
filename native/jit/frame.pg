@@ -1,0 +1,123 @@
+import {Counted} from "./counted.pg";
+import {IR,Sink} from "../llvm/ir.pg";
+import {Program,Func,Op} from "../image/model.pg";
+struct Context { points:int[],p:Program,f:Func,id:int,pc:int,o:Sink,slot:int,live:bool,osr:int,fastEnd:int }
+component Frame {
+    function fail(c:Context,status:int):void {
+        IR.fmt(c.o,"  call void @pg_fault(i64 %run, i32 $, i32 #, i32 ~)\n  ret i64 0\n",status,c.id,c.pc);
+    }
+    function guard(c:Context,bad:int,status:int):void {
+        let label=IR.id(c.o);
+        IR.fmt(c.o,"  br i1 %v$, label %bad#, label %ok#\nbad#:\n",bad,label);
+        this.fail(c,status);
+        IR.fmt(c.o,"ok$:\n",label);
+    }
+    function charge(c:Context,n:int):void {
+        let o=c.o;
+        let fuel=IR.expr(o,"load i64, ptr %fuel");
+        if(c.fastEnd==0){this.checkFuel(c,n,fuel);}
+        let left=IR.expr(o,"sub i64 %v$, #",fuel,n);
+        IR.fmt(o,"  store i64 %v$, ptr %fuel\n",left);
+    }
+    function checkFuel(c:Context,n:int,fuel:int):void {
+        let o=c.o;
+        let ok=IR.expr(o,"icmp uge i64 %v$, #",fuel,n);
+        IR.fmt(o,"  br i1 %v$, label %charged#, label %empty#\nempty#:\n",ok,c.pc);
+        IR.fmt(o,"  call void @pg_fuel(i64 %run, i32 $, i32 #)\n  ret i64 0\ncharged#:\n",c.id,c.pc);
+    }
+    function check(c:Context,handler:int= -1):void {
+        let o=c.o;
+        let status=IR.expr(o,"load i64, ptr %status");
+        if(handler>=0){
+            let caught=IR.expr(o,"icmp eq i64 %v$, 11",status);
+            let index=IR.id(o);
+            IR.fmt(o,"  br i1 %v$, label %caught#, label %other#\ncaught#:\n",caught,index);
+            IR.fmt(o,"  call void @pg_catch(i64 %run, i32 %base)\n  br label %b$\nother#:\n",handler,index);
+        }
+        let ok=IR.expr(o,"icmp eq i64 %v$, 0",status);
+        let label=IR.id(o);
+        IR.fmt(o,"  br i1 %v$, label %good#, label %error#\nerror#:\n",ok,label);
+        let s=IR.expr(o,"trunc i64 %v$ to i32",status);
+        IR.fmt(o,"  call void @pg_fault(i64 %run, i32 %v$, i32 #, i32 ~)\n  ret i64 0\n",s,c.id,c.pc);
+        IR.fmt(o,"good$:\n",label);
+    }
+    function read(c:Context,i:int):int {return IR.expr(c.o,"load i64, ptr %s$",i);}
+    function arg(c:Context,i:int):int {return this.read(c,c.slot+i);}
+    function put(c:Context,v:int):void {IR.fmt(c.o,"  store i64 %v$, ptr %s#\n",v,c.slot);}
+    function zero(c:Context):int {return IR.expr(c.o,"add i64 0, 0");}
+    function constant(c:Context,bits:long):void {
+        IR.text(c.o,"  store i64 ");
+        IR.text(c.o,StringUtils.longToString(bits));
+        IR.fmt(c.o,", ptr %s$\n",c.slot);
+    }
+    function address(c:Context):int {return IR.expr(c.o,"add i32 %base, $",256+c.slot);}
+    function push(c:Context,v:int):void {this.check(c);this.put(c,v);}
+    function target(c:Context,to:int):int {return to<c.fastEnd?to+8192:to;}
+    function jump(c:Context,to:int):void {
+        IR.fmt(c.o,"  br label %b$\n",this.target(c,to));c.live=false;
+    }
+    function label(c:Context):void {
+        if(c.live){this.jump(c,c.pc);}
+        IR.fmt(c.o,"b$:\n",this.target(c,c.pc));c.live=true;
+    }
+    function slots(c:Context,localSlots:bool):void {
+        let o=c.o;
+        IR.text(o,"  %frames = load ptr, ptr %r\n  %frame = getelementptr i64, ptr %frames, i32 %base\n");
+        IR.text(o,"  %child = getelementptr i64, ptr %frame, i32 512\n  %next = add i32 %base, 512\n");
+        IR.text(o,"  %d = getelementptr i64, ptr %r, i32 1\n  %data = load ptr, ptr %d\n");
+        IR.text(o,"  %g = getelementptr i64, ptr %r, i32 2\n  %globals = load ptr, ptr %g\n");
+        if(localSlots){
+            let cells=c.osr>0?512:c.f.params;
+            IR.fmt(o,"  call void @llvm.memcpy.p0.p0.i64(ptr %slots, ptr %frame, i64 $, i1 false)\n",8*cells);
+        }else{
+            IR.text(o,"  %slots = getelementptr i64, ptr %frame, i32 0\n");
+        }
+        let max=0;
+        for(q of c.f.code){if(q.sp>max){max=q.sp;}}
+        for(i in 0..max+1){IR.fmt(o,"  %s$ = getelementptr i64, ptr %slots, i32 #\n",i,256+i);}
+        for(i in 0..c.f.locals.length){IR.fmt(o,"  %l$ = getelementptr i64, ptr %slots, i32 $\n",i);}
+    }
+    function memo(c:Context):void {
+        IR.fmt(c.o,"  %cached = call i32 @pg_memo(i64 %run, i32 $, i32 %base)\n",c.id);
+        IR.text(c.o,"  %hit = icmp ne i32 %cached, 0\n  br i1 %hit, label %reuse, label %compute\n");
+        IR.text(c.o,"reuse:\n  %value = load i64, ptr %s0\n  ret i64 %value\ncompute:\n");
+        IR.text(c.o,"  %before = load i64, ptr %fuel\n");
+    }
+    function result(c:Context):void {
+        if(c.f.result==3){IR.text(c.o,"  ret i64 0\n");return;}
+        let v=this.arg(c,0);
+        if(c.f.derived && c.f.params==0){
+            IR.fmt(c.o,"  call void @pg_remember(i64 %run, i32 $, i64 %v#, i64 %before)\n",c.id,v);
+        }
+        IR.fmt(c.o,"  ret i64 %v$\n",v);
+    }
+    // One exit hook covers normal, early, memoized and exceptional returns.
+    function wrapper(c:Context):void {
+        let o=c.o;
+        IR.fmt(o,"  call void @pg_profile_enter(i64 %run, i32 $)\n",c.id);
+        IR.fmt(o,"  %answer = call i64 @body$(i64 %run, i32 %base, i1 %resume)\n",c.id);
+        IR.text(o,"  call void @pg_profile_leave(i64 %run)\n  ret i64 %answer\n}\n");
+        IR.fmt(o,"define internal i64 @body$(i64 %run, i32 %base, i1 %resume) {\n",c.id);
+    }
+    function start(c:Context,profile:bool):void {
+        let o=c.o;
+        IR.fmt(o,"define internal i64 @f$(i64 %run, i32 %base, i1 %resume) {\n",c.id);
+        if(profile){this.wrapper(c);}
+        IR.text(o,"  %r = inttoptr i64 %run to ptr\n  %fuel = getelementptr i64, ptr %r, i32 3\n");
+        IR.text(o,"  %status = getelementptr i64, ptr %r, i32 4\n  %limit = getelementptr i64, ptr %r, i32 5\n");
+        IR.text(o,"  %thrown = getelementptr i64, ptr %r, i32 7\n  %max = load i32, ptr %limit\n");
+        // LLVM promotes a fixed-size alloca in the entry block to SSA.
+        let localSlots=Counted.privateFrame(c.f);
+        if(localSlots){IR.text(o,"  %slots = alloca [512 x i64], align 8\n");}
+        IR.text(o,"  %depth = lshr i32 %base, 9\n  %over = icmp uge i32 %depth, %max\n");
+        IR.text(o,"  br i1 %over, label %deep, label %start\ndeep:\n");
+        this.fail(c,6);
+        IR.text(o,"start:\n");
+        this.slots(c,localSlots);
+        if(c.f.derived && c.f.params==0){this.memo(c);}
+        if(c.osr>0){IR.fmt(o,"  br i1 %resume, label %b$, label %b0\n",c.osr);}
+        else{IR.text(o,"  br label %b0\n");}
+        c.live=false;
+    }
+}
+export {Frame,Context}

@@ -1,0 +1,17 @@
+import {Fs,System} from "packages/node";
+import {Document,Binding,PageSource} from "packages/pgx";
+
+struct Pattern {path:string,source:string}
+component Fragments {
+    function read(name:string):Pattern {
+        let path=System.sdk()+"/tools/profile-view/"+name+".pgx";
+        return {path:path,source:Fs.utf8(path)};
+    }
+    function page(t:Pattern,fields:Binding[]):PageSource {
+        return Document.parse(t.path,t.source,fields);
+    }
+    function make(t:Pattern,fields:Binding[]):string {
+        return this.page(t,fields).html;
+    }
+}
+export {Fragments,Pattern}

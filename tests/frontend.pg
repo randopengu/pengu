@@ -1,0 +1,78 @@
+import {Fs,IO,Json} from "packages/node";
+import {Check} from "./check.pg";
+import {Invoke} from "../frontend/invoke.pg";
+
+component FrontendTest {
+    function forward(file:string,target:string):void {
+        Fs.write(file,"import {answer} from \""+target+"\";export {answer};");
+    }
+    function cycle(dir:string):void {
+        Check.command(dir,"mkdir",["source"]);
+        let src=dir+"/source";
+        this.forward(src+"/main.pg","./a.pg");
+        this.forward(src+"/a.pg","./b.pg");
+        this.forward(src+"/b.pg","./a.pg");
+        Check.reject(dir,["check",src+"/main.pg"],"cyclic import");
+        Fs.write(dir+"/outside.pg","export function answer():int{return 42;}");
+        this.forward(src+"/a.pg","../outside.pg");
+        Check.reject(dir,["check",src+"/main.pg"],"outside source root");
+    }
+    function depth(dir:string):void {
+        let main=dir+"/chain.pg";
+        this.forward(main,"./m0.pg");
+        for(i in 0..62){this.forward(dir+"/m"+i+".pg","./m"+(i+1)+".pg");}
+        let leaf="export function answer():int{return 42;}";
+        Fs.write(dir+"/m62.pg",leaf);
+        let cache=dir+"/modules";
+        let value=Check.run(dir,["run",main,"answer","--vm","--cache-dir",cache]);
+        Check.equal(value,"42","64-module re-export chain");
+        this.forward(dir+"/m62.pg","./m63.pg");Fs.write(dir+"/m63.pg",leaf);
+        Check.reject(dir,["check",main,"--cache-dir",cache],"source module budget");
+    }
+    function incremental(dir:string):void {
+        let path=dir+"/input.pg";let cache=dir+"/changes";let previous=0;
+        for(i of [1,2,3,3]){
+            Fs.write(path,"component A{function main():int{return "+i+";}}");
+            let run=Check.call(dir,["run",path,"--vm","--cache-dir",cache]);
+            Check.equal(Check.trim(run.stdout),StringUtils.intToString(i),"updated source");
+            let info=Json.get(Json.parse(StringUtils.split(run.stderr,"\n")[0]),"incremental");
+            Check.expect(Json.yes(info,"image_reused")==(i==previous),"cache reuse after edit "+i);
+            previous=i;
+        }
+    }
+    function startup(dir:string):void {
+        let file=Check.file("tests/features/startup/app.pg");
+        for(tier of Check.tiers()){
+            let run=Check.run(dir,["run",file,"main",tier]);
+            Check.equal(run,"42","imported constructors and init "+tier);
+        }
+        Check.equal(Check.run(dir,["node",file]),"42","startup in WebAssembly");
+        let program=dir+"/static.pg";
+        Fs.write(program,"component App {static function main():int {return \"this\".length;}}\nexport {App}\n");
+        Check.equal(Check.run(dir,["run",program,"--vm"]),"4","static string literal");
+        Fs.write(program,"component Bad {state {n:int=4;} static function main():int {return this.n;}}");
+        for(target of ["native","node"]){
+            Check.reject(dir,["check",program,"--target",target],"PGB135");
+        }
+    }
+    function largeInput(dir:string):void {
+        let source=dir+"/size.pg";let image=dir+"/size.pgi";
+        Fs.write(source,"component Size{function main(items:int[]):int{return items.length;}}");
+        Check.run(dir,["build",source,"-o",image]);
+        let args=[image,"main","--vm","--args-stdin"];
+        let runner=Check.file("bin/pengu-native");
+        let data=Json.array();
+        Json.push(data,Json.words(arrayFill(32768,1)));
+        let ok=Invoke.request(runner,args,Json.dump(data));
+        Check.expect(ok.status==0 && ok.stdout.trim()=="32768","large child input");
+        Json.push(data,Json.integer(1));
+        let bad=Invoke.request(runner,args,Json.dump(data));
+        Check.expect(bad.status==1 && bad.stderr.includes("PGR5001"),"invalid child input");
+    }
+    function main():void {
+        let dir=Check.temp();
+        this.cycle(dir);this.depth(dir);this.incremental(dir);this.startup(dir);this.largeInput(dir);
+        IO.print("Checked re-exports, root and depth limits, cache invalidation, startup order, static methods and large child input.");
+    }
+}
+export {FrontendTest}

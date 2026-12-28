@@ -1,0 +1,76 @@
+{
+  "31 Component constructor": [
+    [
+      "component Probe {state {count:int=1;} constructor(){this.count=this.count+40;} function init():void{this.count=this.count+1;} function run():int{return this.count;}}",
+      42,
+      {}
+    ],
+    [
+      "component Probe {state {count:int=1;} constructor(){this.count=42;} function run():int{return this.count;}}",
+      42,
+      {}
+    ]
+  ],
+  "32 Component composition": [
+    [
+      "import { Depot } from \"./depot.pg\"; component Probe {state{bonus:int=31;} function run():int{return Depot.count()+this.bonus;}}",
+      42,
+      {
+        "files": {
+          "depot.pg": "component Depot {state{stock:int=10;} constructor(){this.stock=this.stock+1;}function count():int{return this.stock;}} export { Depot };"
+        }
+      }
+    ]
+  ],
+  "33 Instance components": [
+    [
+      "import { Depot } from \"./depot.pg\"; component Probe {function run():int{let a:Depot=Depot(1);let b:Depot=Depot(21);return a.count()+b.count();}}",
+      42,
+      {
+        "files": {
+          "depot.pg": "component Depot { @instance state{stock:int=10;} constructor(n:int){this.stock=this.stock+n;}function count():int{return this.stock;}} export { Depot };"
+        }
+      }
+    ],
+    [
+      "import { Depot } from \"./depot.pg\"; component Probe {function run():int{let a=Depot(1);let b=Depot(20);a.add(1);return a.combined(b);}}",
+      42,
+      {
+        "files": {
+          "depot.pg": "component Depot { @instance state{stock:int=10;} constructor(n:int){this.stock=this.stock+n;}function count():int{return this.stock;}function add(n:int):void{this.stock=this.stock+n;}function combined(other:Depot):int{return this.count()+other.count();}} export { Depot };"
+        }
+      }
+    ],
+    [
+      "import { Depot } from \"./depot.pg\"; component Probe {function run():int{let a:Depot=42;return a.count();}}",
+      null,
+      {
+        "reject": "Initializer type mismatch",
+        "files": {
+          "depot.pg": "component Depot { @instance state{stock:int=10;}function count():int{return this.stock;}} export { Depot };"
+        }
+      }
+    ]
+  ],
+  "36 Static and private methods": [
+    [
+      "component Probe {private function price(x:int):int{return x+2;} static function twice(x:int):int{return x*2;}function run():int{return this.price(Probe.twice(20));}}",
+      42,
+      {}
+    ]
+  ],
+  "37 Enums": [
+    [
+      "enum Route {North,South,East} component Probe {function run():int{let x:Route=Route.South;if(x==Route.South){return 42;}return 0;}}",
+      42,
+      {}
+    ]
+  ],
+  "38 Structs and object literals": [
+    [
+      "struct Cargo {weight:int, count:int} component Probe {function run():int {let c:Cargo={weight:6,count:7};return c.weight*c.count;} }",
+      42,
+      {}
+    ]
+  ]
+}

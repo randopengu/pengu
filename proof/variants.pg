@@ -1,0 +1,48 @@
+import {Json} from "packages/node";
+import {Session,Term} from "./session.pg";
+import {Frame,Frames,Branch} from "./frames.pg";
+import {Logic} from "./logic.pg";
+
+// Frames split on symbolic branches. On a given path a packed value has
+// a concrete tag and a possibly symbolic payload. Never mutate shared terms.
+component Variants {
+    function pack(f:Frame,op:int):void {
+        let value=f.stack.pop();
+        let ty=value.ty;
+        if(ty!="int" && ty!="bool" && ty!="long" && ty!="null" && ty!="string"){
+            throw "unsupported union payload "+ty;
+        }
+        let packed=Logic.term(Json.str(op,"ty"),value.code);
+        packed.member=Json.num(op,"member");
+        packed.payload=ty;
+        f.stack.push(packed);
+    }
+    function project(s:Session,p:Branch,f:Frame,op:int,test:bool):void {
+        let value=f.stack.pop();
+        if(value.member<0 || value.ty!=Json.str(op,"ty")){throw "unknown union tag";}
+        let matches=value.member==Json.num(op,"member");
+        if(test){f.stack.push(Logic.term("bool",matches?"true":"false"));return;}
+        if(!matches){
+            Frames.require(s,p,f,"false","invalid union projection");
+            throw "infeasible union projection";
+        }
+        f.stack.push(Logic.term(value.payload,value.code));
+    }
+    // Only literal strings enter the machine. Compare their exact UTF-16
+    // units without submitting string data as an SMT expression.
+    function compare(f:Frame,kind:string):void {
+        if(kind!="equal" && kind!="not_equal"){throw "unsupported text operation "+kind;}
+        let b=f.stack.pop();let a=f.stack.pop();
+        if(a.ty!="string" || b.ty!="string"){throw "expected string literals";}
+        let matches=(a.code==b.code)==(kind=="equal");
+        f.stack.push(Logic.term("bool",matches?"true":"false"));
+    }
+    function run(s:Session,p:Branch,f:Frame,op:int,tag:string):void {
+        if(tag=="pack"){this.pack(f,op);return;}
+        if(tag=="is_variant" || tag=="unpack"){this.project(s,p,f,op,tag=="is_variant");return;}
+        if(tag=="text"){f.stack.push(Logic.term("string",Json.dump(Json.get(op,"units"))));return;}
+        if(tag=="text_op"){this.compare(f,Json.str(op,"kind"));return;}
+        throw "unsupported operation "+tag+" at";
+    }
+}
+export {Variants}

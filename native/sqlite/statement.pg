@@ -1,0 +1,65 @@
+import {Sql} from "./api.pg";
+import {Handle,Handles} from "./table.pg";
+import {SqlWire,Payload} from "./wire.pg";
+import {Pointer} from "../sys/memory.pg";
+import {Utf} from "../sys/utf8.pg";
+
+component Statement {
+    // SQLITE_TRANSIENT copies the payload while the invocation owns it.
+    function bind(s:long,op:int,i:int,data:Payload):int {
+        if(op==6){return Sql.sqlite3_clear_bindings(s);}
+        if(op==7){return Sql.sqlite3_bind_null(s,i);}
+        if(op==8){return Sql.sqlite3_bind_int64(s,i,SqlWire.bits(data));}
+        if(op==9){return Sql.sqlite3_bind_double(s,i,Pointer.real(SqlWire.bits(data)));}
+        if(op==10){return Sql.sqlite3_bind_text(s,i,SqlWire.stringOf(data),-1,-1);}
+        if(data.n==0){return Sql.sqlite3_bind_zeroblob(s,i,0);}
+        return Sql.sqlite3_bind_blob(s,i,SqlWire.bytes(data),data.n,-1);
+    }
+    function step(h:Handle):int {
+        if(h.phase==2){throw "Call reset before stepping again";}
+        h.phase=2;
+        let rc=Sql.sqlite3_step(h.raw);
+        if(rc==100){h.phase=1;return 1;}
+        if(rc==101){return 0;}
+        Handles.check(Handles.owner(h),rc);
+        throw "Unexpected SQLite step result";
+    }
+    function name(s:long,i:int,data:Payload):int {
+        let p=Sql.sqlite3_column_name(s,i);
+        if(p==0){throw "Missing column name";}
+        return SqlWire.text(data,Utf.stringOf(p));
+    }
+    function payload(s:long,i:int,op:int,data:Payload):int {
+        let p=op==18?Sql.sqlite3_column_text(s,i):Sql.sqlite3_column_blob(s,i);
+        let n=Sql.sqlite3_column_bytes(s,i);
+        if(n<0 || (p==0 && (op!=19 || n!=0))){throw "Cannot read SQLite column";}
+        if(op==19){return SqlWire.blob(data,p,n);}
+        if(n>98304){throw "Expected Pengu text, use CAST(value AS BLOB) for bytes";}
+        return SqlWire.text(data,Utf.decode(p,n));
+    }
+    function column(h:Handle,op:int,i:int,data:Payload):int {
+        let s=h.raw;
+        if(!bridgeU32Lt(i,Sql.sqlite3_column_count(s))){throw "Invalid column index";}
+        if(op==14){return this.name(s,i,data);}
+        if(h.phase!=1){throw "No current row";}
+        let kind=Sql.sqlite3_column_type(s,i);
+        if(op==15){return kind;}
+        if(op-15!=kind){throw "SQLite column type mismatch";}
+        if(op==16){return SqlWire.put(data,Sql.sqlite3_column_int64(s,i));}
+        if(op==17){return SqlWire.put(data,Pointer.number(Sql.sqlite3_column_double(s,i)));}
+        return this.payload(s,i,op,data);
+    }
+    function request(h:Handle,op:int,i:int,data:Payload):int {
+        // reset returns the last step result. It still resets the cursor.
+        if(op==5){Sql.sqlite3_reset(h.raw);h.phase=0;return 0;}
+        if(bridgeU32Lt(op-6,6)){
+            if(h.phase!=0){throw "Call reset before binding";}
+            Handles.check(Handles.owner(h),this.bind(h.raw,op,i,data));return 0;
+        }
+        if(op==12){return this.step(h);}
+        if(op==13){return Sql.sqlite3_column_count(h.raw);}
+        if(bridgeU32Lt(op-14,6)){return this.column(h,op,i,data);}
+        throw "Invalid SQLite operation";
+    }
+}
+export {Statement}

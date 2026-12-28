@@ -1,0 +1,42 @@
+import {Program,Op,Func} from "../image/model.pg";
+import {Verify} from "../image/verify.pg";
+import {Counted} from "../jit/counted.pg";
+import {Arena} from "../sys/memory.pg";
+import {Source} from "./source.pg";
+import {Check,Fixture} from "./check.pg";
+
+component CountedTests {
+    function loop(body:Op[]):Program {
+        let code=[Fixture.local(0),Fixture.store(2),Fixture.local(1),Fixture.store(3),
+            Fixture.local(2),Fixture.local(3),Fixture.binary(60),Fixture.op(19,0)];
+        for(q of body){code.push(q);}
+        for(q of [Fixture.local(2),Fixture.intValue(1),Fixture.binary(43),Fixture.store(2),Fixture.op(18,4)]){
+            code.push(q);
+        }
+        code[7].x=code.length;code.push(Fixture.local(2));code.push(Fixture.ret());
+        let p=Fixture.single(code);p.methods[0].locals=[1,1,1,1];p.methods[0].params=2;
+        Verify.program(p);
+        return p;
+    }
+    function changed(slot:int):Func {
+        let body=[Fixture.local(slot),Fixture.intValue(1),Fixture.binary(slot==2?43:45),Fixture.store(slot)];
+        return this.loop(body).methods[0];
+    }
+    function run():void {
+        let m=Arena.mark();
+        let p=this.loop([]);let f=p.methods[0];
+        Check.number(Counted.proof(f,4,0),13,"counted loop");
+        Check.number(Counted.proof(f,4,8),0,"OSR inside counted loop");
+        Check.number(Counted.proof(this.changed(2),4,0),0,"second counter write");
+        Check.number(Counted.proof(this.changed(3),4,0),0,"mutable limit");
+        Check.number(Counted.proof(this.loop([Fixture.op(18,13)]).methods[0],4,0),0,"branch skips increment");
+        Check.tiers(p,"main","-2","[-40,-2]");
+        Check.tiers(p,"main","2147483647","[2147483646,2147483647]");
+        Check.boundaries(p,"main","[-2,11]",180);
+        Arena.release(m);
+        let s=Source.compile("component P{function run(n:int):int{let i=0;let total=0;while(i<n){total+=i;i++;}return total;}}");
+        Check.tiers(s,"run","45","[10]");
+        Check.boundaries(s,"run","[5]",220);
+    }
+}
+export {CountedTests}

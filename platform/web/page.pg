@@ -1,0 +1,75 @@
+import {Project,IO,System} from "packages/node";
+
+// Assemble the page as UTF-16 units. The optional closing tags stay after the module.
+component Page {
+    function text(out:int[],s:string):void {
+        let i=0;
+        while(i<s.length){out.push(s[i]);i=i+1;}
+    }
+    function quoted(out:int[],s:string):void {
+        out.push(34);
+        let i=0;
+        while(i<s.length){
+            let ch=s[i];
+            if(ch==34 || ch==92){out.push(92);}
+            if(ch==60){this.text(out,"\\u003c");}
+            else if(ch==10){this.text(out,"\\n");}
+            else if(ch==13){this.text(out,"\\r");}
+            else if(ch==9){this.text(out,"\\t");}
+            else{out.push(ch);}
+            i=i+1;
+        }
+        out.push(34);
+    }
+    function base64(out:int[],bytes:int[]):void {
+        let abc="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        let i=0;
+        out.push(34);
+        while(i<bytes.length){
+            let bits=bytes[i]<<16;
+            let b=i+1<bytes.length;
+            let c=i+2<bytes.length;
+            if(b){bits=bits|(bytes[i+1]<<8);}
+            if(c){bits=bits|bytes[i+2];}
+            out.push(abc[bits>>18]);
+            out.push(abc[(bits>>12)&63]);
+            out.push(b?abc[(bits>>6)&63]:61);
+            out.push(c?abc[bits&63]:61);
+            i=i+3;
+        }
+        out.push(34);
+    }
+
+    function script(out:int[],file:string):void {
+        let s=Project.sdk("platform/"+file);
+        this.text(out,StringUtils.replaceAll(s,"</script","<\\/script"));
+        out.push(10);
+    }
+    function parts(html:string):string[] {
+        let tail="</body>";
+        if(!StringUtils.contains(html,tail)){tail="</html>";}
+        let p=StringUtils.split(html,tail);
+        IO.check(p.length<=2,"Ambiguous document ending");
+        if(p.length==1){p.push("");}else{p[1]=tail+p[1];}
+        return p;
+    }
+    function start(out:int[],html:string):void {
+        if(!StringUtils.contains(html,"<!doctype") && !StringUtils.contains(html,"<!DOCTYPE")){
+            this.text(out,"<!doctype html>\n");
+        }
+        if(!StringUtils.contains(html,"charset=")){this.text(out,"<meta charset=\"utf-8\">\n");}
+        let pieces=this.parts(html);
+        this.text(out,pieces[0]);
+        this.text(out,"\n<script type=\"module\">\n");
+        this.script(out,"web/loader.mjs");
+        this.script(out,"web/root.mjs");
+        if(System.env("PENGU_DEVTOOLS")=="1"){this.script(out,"web/inspect.mjs");}
+        else{this.text(out,"const inspectPenguView=null,inspectPenguMedia=null;\n");}
+    }
+    function end(out:int[],html:string):void {
+        let pieces=this.parts(html);
+        this.text(out,"\n</script>\n");
+        this.text(out,pieces[1]);
+    }
+}
+export {Page}

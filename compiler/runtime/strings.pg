@@ -1,0 +1,108 @@
+import {Memory} from "./memory.pg";
+import {Arrays} from "./arrays.pg";
+import {Text} from "./text.pg";
+
+component Strings {
+    // Copy a potentially growable view. Strings never alias input arrays.
+    function fromUnits(source:int):int {
+        let a=Arrays.current(source);
+        let n=Memory.load(a);
+        let p=Text.textAlloc(n);
+        let low=false;
+        let i=0;
+        while(i<n){
+            let u=Memory.load(a+4+4*i);
+            if(u<0 || u>65535 || low!=(u>=56320 && u<=57343)){Memory.trap();}
+            low=u>=55296 && u<=56319;
+            i=i+1;
+        }
+        if(low){Memory.trap();}
+        Memory.copy(p+4,a+4,4*n);
+        return p;
+    }
+    function matches(a:int,b:int,all:bool):int {
+        let n=Memory.load(b);
+        let p=Text.findText(a,b);
+        let count=0;
+        while(p>=0){
+            count=count+1;
+            if(!all || n==0){break;}
+            p=Text.findFrom(a,b,p+n);
+        }
+        return count;
+    }
+    // Check the product before narrowing it to an address. In particular,
+    // many replacements or separators can overflow even when each input fits.
+    function resultSize(start:int,count:int,delta:int):int {
+        let size:long=count;
+        size=start+size*delta;
+        if(size<0 || size>2147483647){Memory.trap();}
+        let n=bridgeNarrow(size);
+        Memory.limit(n,4);
+        return n;
+    }
+    function replaceN(a:int,b:int,r:int,all:bool):int {
+        let n=Memory.load(b);
+        if(all && n==0){return a;}
+        let hits=this.matches(a,b,all);
+        if(hits==0){return a;}
+        let extra=Memory.load(r);
+        let out=Text.textAlloc(this.resultSize(Memory.load(a),hits,extra-n));
+        let to=out+4;
+        let start=0;
+        while(hits>0){
+            let p=Text.findFrom(a,b,start);
+            let count=4*(p-start);
+            Memory.copy(to,a+4+4*start,count);
+            Memory.copy(to+count,r+4,extra*4);
+            to=to+count+extra*4;
+            start=p+n;
+            hits=hits-1;
+        }
+        Memory.copy(to,a+4+4*start,4*(Memory.load(a)-start));
+        return out;
+    }
+    function replaceOne(a:int,b:int,r:int):int {return this.replaceN(a,b,r,false);}
+    function replaceEvery(a:int,b:int,r:int):int {return this.replaceN(a,b,r,true);}
+    function parts(a:int,b:int):int {
+        let n=Memory.load(b);
+        let size=Memory.load(a);
+        let count=this.matches(a,b,true)+1;
+        if(n==0){count=size;}
+        let out=Arrays.make(count,4);
+        let start=0;
+        let i=0;
+        while(i<count){
+            let end=size;
+            if(n==0){end=start+1;}
+            else if(i+1<count){end=Text.findFrom(a,b,start);}
+            Memory.store(out+4+4*i,Text.substring(a,start,end));
+            start=end+n;
+            i=i+1;
+        }
+        return out;
+    }
+    function glue(parts:int,sep:int):int {
+        let n=Arrays.size(parts);
+        if(n==0){return Text.textAlloc(0);}
+        let i=0;
+        let size=this.resultSize(0,n-1,Memory.load(sep));
+        while(i<n){
+            size=size+Memory.load(Memory.load(Arrays.at(parts,i,4)));
+            Memory.limit(size,4);
+            i=i+1;
+        }
+        let out=Text.textAlloc(size);
+        let p=out+4;
+        i=0;
+        while(i<n){
+            if(i>0){Memory.copy(p,sep+4,Memory.load(sep)*4);p=p+Memory.load(sep)*4;}
+            let item=Memory.load(Arrays.at(parts,i,4));
+            Memory.copy(p,item+4,Memory.load(item)*4);
+            p=p+Memory.load(item)*4;
+            i=i+1;
+        }
+        return out;
+    }
+}
+export {Strings}

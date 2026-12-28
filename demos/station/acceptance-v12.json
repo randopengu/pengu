@@ -1,0 +1,512 @@
+{
+  "pass": 50,
+  "fail": 0,
+  "checks": [
+    {
+      "name": "simulate(12,24)",
+      "status": "PASS",
+      "actual": 25420403,
+      "expected": 25420403
+    },
+    {
+      "name": "simulate(13,24)",
+      "status": "PASS",
+      "actual": 25959204,
+      "expected": 25959204
+    },
+    {
+      "name": "simulate(14,24)",
+      "status": "PASS",
+      "actual": 23626500,
+      "expected": 23626500
+    },
+    {
+      "name": "simulate(15,24)",
+      "status": "PASS",
+      "actual": 11237201,
+      "expected": 11237201
+    },
+    {
+      "name": "simulate(0,1)",
+      "status": "PASS",
+      "actual": 1800214,
+      "expected": 1800214
+    },
+    {
+      "name": "simulate(1,1)",
+      "status": "PASS",
+      "actual": 2101507,
+      "expected": 2101507
+    },
+    {
+      "name": "simulate(2,1)",
+      "status": "PASS",
+      "actual": 1500319,
+      "expected": 1500319
+    },
+    {
+      "name": "simulate(3,1)",
+      "status": "PASS",
+      "actual": 1400605,
+      "expected": 1400605
+    },
+    {
+      "name": "simulate(65521,24)",
+      "status": "PASS",
+      "actual": 25558200,
+      "expected": 25558200
+    },
+    {
+      "name": "simulate(999999,120)",
+      "status": "PASS",
+      "actual": 59882700,
+      "expected": 59882700
+    },
+    {
+      "name": "simulate(-1,24)",
+      "status": "PASS",
+      "actual": -1,
+      "expected": -1
+    },
+    {
+      "name": "simulate(12,0)",
+      "status": "PASS",
+      "actual": -1,
+      "expected": -1
+    },
+    {
+      "name": "simulate(12,121)",
+      "status": "PASS",
+      "actual": -1,
+      "expected": -1
+    },
+    {
+      "name": "native parallel risk 12",
+      "status": "PASS",
+      "actual": 9495,
+      "expected": 9495
+    },
+    {
+      "name": "native parallel risk 13",
+      "status": "PASS",
+      "actual": 74785,
+      "expected": 74785
+    },
+    {
+      "name": "native parallel risk 14",
+      "status": "PASS",
+      "actual": 16490,
+      "expected": 16490
+    },
+    {
+      "name": "native parallel risk 15",
+      "status": "PASS",
+      "actual": 31525,
+      "expected": 31525
+    },
+    {
+      "name": "native parallel risk 65521",
+      "status": "PASS",
+      "actual": 72467,
+      "expected": 72467
+    },
+    {
+      "name": "native parallel risk 999999",
+      "status": "PASS",
+      "actual": 29541,
+      "expected": 29541
+    },
+    {
+      "name": "parallel scenarios (4 workers, 16 independent runs)",
+      "status": "PASS",
+      "actual": [
+        24120900,
+        24957603,
+        23525601,
+        12735705,
+        24423101,
+        25257502,
+        24321503,
+        11837500,
+        24424905,
+        26657200,
+        22326001,
+        13031606,
+        23922604,
+        25256806,
+        23225201,
+        12037200
+      ],
+      "expected": [
+        24120900,
+        24957603,
+        23525601,
+        12735705,
+        24423101,
+        25257502,
+        24321503,
+        11837500,
+        24424905,
+        26657200,
+        22326001,
+        13031606,
+        23922604,
+        25256806,
+        23225201,
+        12037200
+      ]
+    },
+    {
+      "name": "nested native parallel rejected explicitly",
+      "status": "PASS",
+      "actual": true,
+      "expected": true
+    },
+    {
+      "name": "constructor sets operational title",
+      "status": "PASS",
+      "actual": "PENGU STATION / Native logistics",
+      "expected": "PENGU STATION / Native logistics"
+    },
+    {
+      "name": "report count",
+      "status": "PASS",
+      "actual": 4,
+      "expected": 4
+    },
+    {
+      "name": "report fields seed 12",
+      "status": "PASS",
+      "actual": {
+        "seed": 12,
+        "days": 24,
+        "requested": 458,
+        "delivered": 254,
+        "pending": 204,
+        "supply": 416,
+        "inventory": 252,
+        "inventory_value": 908000000000,
+        "energy": 3,
+        "shipments": 47,
+        "dispatch_events": 47,
+        "service_percent": 55,
+        "pending_loads": 34,
+        "risk_index": 9495,
+        "dispatch_band": 1,
+        "checksum": 25420403
+      },
+      "expected": {
+        "seed": 12,
+        "days": 24,
+        "requested": 458,
+        "delivered": 254,
+        "pending": 204,
+        "supply": 416,
+        "inventory": 252,
+        "inventory_value": 908000000000,
+        "energy": 3,
+        "shipments": 47,
+        "dispatch_events": 47,
+        "service_percent": 55,
+        "pending_loads": 34,
+        "risk_index": 9495,
+        "dispatch_band": 1,
+        "checksum": 25420403
+      }
+    },
+    {
+      "name": "conservation seed 12",
+      "status": "PASS",
+      "actual": "PASS",
+      "expected": "PASS"
+    },
+    {
+      "name": "report fields seed 13",
+      "status": "PASS",
+      "actual": {
+        "seed": 13,
+        "days": 24,
+        "requested": 851,
+        "delivered": 259,
+        "pending": 592,
+        "supply": 381,
+        "inventory": 212,
+        "inventory_value": 748000000000,
+        "energy": 4,
+        "shipments": 44,
+        "dispatch_events": 44,
+        "service_percent": 30,
+        "pending_loads": 99,
+        "risk_index": 74785,
+        "dispatch_band": 2,
+        "checksum": 25959204
+      },
+      "expected": {
+        "seed": 13,
+        "days": 24,
+        "requested": 851,
+        "delivered": 259,
+        "pending": 592,
+        "supply": 381,
+        "inventory": 212,
+        "inventory_value": 748000000000,
+        "energy": 4,
+        "shipments": 44,
+        "dispatch_events": 44,
+        "service_percent": 30,
+        "pending_loads": 99,
+        "risk_index": 74785,
+        "dispatch_band": 2,
+        "checksum": 25959204
+      }
+    },
+    {
+      "name": "conservation seed 13",
+      "status": "PASS",
+      "actual": "PASS",
+      "expected": "PASS"
+    },
+    {
+      "name": "report fields seed 14",
+      "status": "PASS",
+      "actual": {
+        "seed": 14,
+        "days": 24,
+        "requested": 501,
+        "delivered": 236,
+        "pending": 265,
+        "supply": 269,
+        "inventory": 123,
+        "inventory_value": 392000000000,
+        "energy": 0,
+        "shipments": 47,
+        "dispatch_events": 47,
+        "service_percent": 47,
+        "pending_loads": 45,
+        "risk_index": 16490,
+        "dispatch_band": 2,
+        "checksum": 23626500
+      },
+      "expected": {
+        "seed": 14,
+        "days": 24,
+        "requested": 501,
+        "delivered": 236,
+        "pending": 265,
+        "supply": 269,
+        "inventory": 123,
+        "inventory_value": 392000000000,
+        "energy": 0,
+        "shipments": 47,
+        "dispatch_events": 47,
+        "service_percent": 47,
+        "pending_loads": 45,
+        "risk_index": 16490,
+        "dispatch_band": 2,
+        "checksum": 23626500
+      }
+    },
+    {
+      "name": "conservation seed 14",
+      "status": "PASS",
+      "actual": "PASS",
+      "expected": "PASS"
+    },
+    {
+      "name": "report fields seed 15",
+      "status": "PASS",
+      "actual": {
+        "seed": 15,
+        "days": 24,
+        "requested": 484,
+        "delivered": 112,
+        "pending": 372,
+        "supply": 424,
+        "inventory": 402,
+        "inventory_value": 1508000000000,
+        "energy": 1,
+        "shipments": 22,
+        "dispatch_events": 22,
+        "service_percent": 23,
+        "pending_loads": 62,
+        "risk_index": 31525,
+        "dispatch_band": 2,
+        "checksum": 11237201
+      },
+      "expected": {
+        "seed": 15,
+        "days": 24,
+        "requested": 484,
+        "delivered": 112,
+        "pending": 372,
+        "supply": 424,
+        "inventory": 402,
+        "inventory_value": 1508000000000,
+        "energy": 1,
+        "shipments": 22,
+        "dispatch_events": 22,
+        "service_percent": 23,
+        "pending_loads": 62,
+        "risk_index": 31525,
+        "dispatch_band": 2,
+        "checksum": 11237201
+      }
+    },
+    {
+      "name": "conservation seed 15",
+      "status": "PASS",
+      "actual": "PASS",
+      "expected": "PASS"
+    },
+    {
+      "name": "UTF-16 Unicode length",
+      "status": "PASS",
+      "actual": 8,
+      "expected": 8
+    },
+    {
+      "name": "for continue + break",
+      "status": "PASS",
+      "actual": 8,
+      "expected": 8
+    },
+    {
+      "name": "native manifest string operations",
+      "status": "PASS",
+      "actual": "Zones: North / South / East / West / Hub\nNormalized: North, South, East, West, Central\nFirst code: No\nZone count:\n5\nInitial checksum:\n389\nReserve score: 20\nRoute energy sum: 25\nRoute distance: 2\nManifest valid:\ntrue",
+      "expected": "Zones: North / South / East / West / Hub\nNormalized: North, South, East, West, Central\nFirst code: No\nZone count:\n5\nInitial checksum:\n389\nReserve score: 20\nRoute energy sum: 25\nRoute distance: 2\nManifest valid:\ntrue"
+    },
+    {
+      "name": "native UTF-16 indexing including bounds",
+      "status": "PASS",
+      "actual": 111806,
+      "expected": 111806
+    },
+    {
+      "name": "ledger default standard tier",
+      "status": "PASS",
+      "actual": 400000000000,
+      "expected": 400000000000
+    },
+    {
+      "name": "ledger alternative tier",
+      "status": "PASS",
+      "actual": 450000000000,
+      "expected": 450000000000
+    },
+    {
+      "name": "inherited pricing keeps separate instance thresholds",
+      "status": "PASS",
+      "actual": 50,
+      "expected": 50
+    },
+    {
+      "name": "native route exception handled across calls",
+      "status": "PASS",
+      "actual": "Route rejected: Unknown route",
+      "expected": "Route rejected: Unknown route"
+    },
+    {
+      "name": "native valid route",
+      "status": "PASS",
+      "actual": "Route distance: 1",
+      "expected": "Route distance: 1"
+    },
+    {
+      "name": "worker route energy sum",
+      "status": "PASS",
+      "actual": 25,
+      "expected": 25
+    },
+    {
+      "name": "declared route pool actually joined four native threads",
+      "status": "PASS",
+      "actual": {
+        "batches": 1,
+        "threads": 4
+      },
+      "expected": {
+        "batches": 1,
+        "threads": 4
+      }
+    },
+    {
+      "name": "native asynchronous forecast 0",
+      "status": "PASS",
+      "actual": 6,
+      "expected": 6
+    },
+    {
+      "name": "forecast task scheduling 0",
+      "status": "PASS",
+      "actual": {
+        "asyncSubmitted": 2,
+        "asyncJoined": 2,
+        "asyncThreadCount": 2,
+        "peakPendingFutures": 2
+      },
+      "expected": {
+        "asyncSubmitted": 2,
+        "asyncJoined": 2,
+        "asyncThreadCount": 2,
+        "peakPendingFutures": 2
+      }
+    },
+    {
+      "name": "native asynchronous forecast 17",
+      "status": "PASS",
+      "actual": 23,
+      "expected": 23
+    },
+    {
+      "name": "forecast task scheduling 17",
+      "status": "PASS",
+      "actual": {
+        "asyncSubmitted": 2,
+        "asyncJoined": 2,
+        "asyncThreadCount": 2,
+        "peakPendingFutures": 2
+      },
+      "expected": {
+        "asyncSubmitted": 2,
+        "asyncJoined": 2,
+        "asyncThreadCount": 2,
+        "peakPendingFutures": 2
+      }
+    },
+    {
+      "name": "native asynchronous forecast 100",
+      "status": "PASS",
+      "actual": 106,
+      "expected": 106
+    },
+    {
+      "name": "forecast task scheduling 100",
+      "status": "PASS",
+      "actual": {
+        "asyncSubmitted": 2,
+        "asyncJoined": 2,
+        "asyncThreadCount": 2,
+        "peakPendingFutures": 2
+      },
+      "expected": {
+        "asyncSubmitted": 2,
+        "asyncJoined": 2,
+        "asyncThreadCount": 2,
+        "peakPendingFutures": 2
+      }
+    },
+    {
+      "name": "native ABI gcd",
+      "status": "PASS",
+      "actual": 6,
+      "expected": 6
+    },
+    {
+      "name": "native ABI ceilDiv boundary",
+      "status": "PASS",
+      "actual": 1073741824,
+      "expected": 1073741824
+    }
+  ]
+}

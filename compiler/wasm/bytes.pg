@@ -1,0 +1,87 @@
+import {C, Context} from "../context.pg";
+
+struct W {
+    c:C, out:int[], data:int[], index:int[], sys:int[], builtin:int[],
+    roles:int[], cursor:int, method:int, local:int, imports:int, visible:int,
+    dispatch:int, start:int, getters:int, wrappers:int, mayThrow:bool[], global:int
+}
+
+component Bytes {
+    function create(c:C):W {
+        let n=c.methods.length;
+        let w:W={c:c,out:[],data:[],index:arrayFill(n,0),sys:arrayFill(48,-1),
+            builtin:arrayFill(n,-1),roles:[],cursor:0,method:0,local:0,imports:0,visible:0,
+            dispatch:0,start:0,getters:0,wrappers:0,mayThrow:arrayFill(n,false),global:4};
+        return w;
+    }
+    function u(w:W,value:int):void {
+        let v=value;
+        if(v<0){Context.fail(w.c,320);}
+        while(v>127){w.out.push((v&127)|128);v=v>>7;}
+        w.out.push(v);
+    }
+    function signed(w:W,value:int):void {
+        let v=value;
+        while(v< -64 || v>63){w.out.push((v&127)|128);v=v>>7;}
+        w.out.push(v&127);
+    }
+    function val(w:W,v:int):void {w.out.push(65);this.signed(w,v);}
+    function arg(w:W,op:int,v:int):void {w.out.push(op);this.u(w,v);}
+    function get(w:W,local:int):void {this.arg(w,32,local);}
+    function set(w:W,local:int):void {this.arg(w,33,local);}
+    function call(w:W,id:int):void {this.arg(w,16,w.index[id]);}
+    function sys(w:W,id:int):void {
+        let method=w.sys[id];
+        if(method<0){Context.mismatch(w.c,321,id,method);}
+        this.call(w,method);
+    }
+    function begin(w:W):int {w.out.push(0);return w.out.length-1;}
+    function section(w:W,id:int):int {w.out.push(id);return this.begin(w);}
+    function close(w:W,at:int):void {
+        let length=w.out.length-at-1;
+        let extra=0;
+        let v=length;
+        while(v>127){extra=extra+1;v=v>>7;}
+        if(extra>0){
+            let i=w.out.length-1;
+            w.out.resize(w.out.length+extra,0);
+            while(i>at){w.out[i+extra]=w.out[i];i=i-1;}
+        }
+        let j=at;
+        v=length;
+        while(v>127){w.out[j]=128|(v&127);v=v>>7;j=j+1;}
+        w.out[j]=v;
+    }
+    function ascii(w:W,s:string):void {
+        let i=0;
+        while(i<s.length){w.out.push(s[i]);i=i+1;}
+    }
+    function name(w:W,s:string):void {this.u(w,s.length);this.ascii(w,s);}
+    function kind(ty:int):int {
+        if(ty==3){return 64;}
+        if(ty==5){return 126;}
+        if(ty==6){return 124;}
+        if(ty==8){return 125;}
+        return 127;
+    }
+    function width(ty:int):int {
+        if(ty==5 || ty==6){return 8;}
+        return 4;
+    }
+    function temp(w:W,ty:int):int {
+        if(ty==5){return w.local+4;}
+        if(ty==6){return w.local+5;}
+        if(ty==8){return w.local+7;}
+        return w.local+3;
+    }
+    function transfer(w:W,ty:int,store:bool,offset:int):void {
+        let op=40;
+        if(ty==5){op=41;}
+        if(ty==6){op=43;}
+        if(ty==8){op=42;}
+        if(store){op=op+14;}
+        this.arg(w,op,2);
+        this.u(w,offset);
+    }
+}
+export {W, Bytes}

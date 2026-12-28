@@ -1,0 +1,159 @@
+document Home {
+style {
+* { boxSizing:border-box }
+:root {
+  --ink:#142321; --paper:#f9f9f4; --line:#c6cdc7; --quiet:#50605c; --accent:#006355;
+  --mono:ui-monospace,SFMono-Regular,Consolas,"Liberation Mono",monospace;
+  color:var(--ink); background:var(--paper); font:17px/1.55 system-ui,sans-serif;
+}
+body { margin:auto; width:min(90%,1210px); paddingBottom:2rem }
+header,nav,.links,footer { display:flex; alignItems:center; gap:1.55rem }
+header { justifyContent:space-between; borderBottom:1px solid var(--line); padding:1rem 0 }
+img,video { display:block; width:100%; height:auto }
+.home img { width:47px }
+a { color:var(--accent); textUnderlineOffset:.21em; textDecorationThickness:1px }
+nav a { color:var(--ink); textDecoration:none; fontWeight:550; fontSize:.92rem }
+a:hover { textDecoration:underline; textDecorationThickness:2px }
+:focus-visible { outline:3px solid #ce590d; outlineOffset:4px }
+h1,h2 { fontFamily:Georgia,"Times New Roman",serif; fontWeight:normal; margin:0; lineHeight:1.07; letterSpacing:-.045em }
+h1 { fontSize:clamp(5.2rem,8.9vw,8rem); letterSpacing:-.06em; marginLeft:-.04em }
+h2 { fontSize:clamp(2.2rem,3.6vw,3.2rem) }
+p { margin:.95rem 0 1.2rem; textWrap:pretty }
+figure,pre { margin:0 }
+.hero,.pair { display:grid; alignItems:center; columnGap:6%; gridTemplateColumns:39fr 55fr; padding:clamp(3rem,5vw,4.5rem) 0; borderBottom:1px solid var(--line) }
+.hero { columnGap:4%; gridTemplateColumns:36fr 60fr }
+.hero p { fontSize:clamp(1.08rem,1.47vw,1.23rem); lineHeight:1.48; maxWidth:36ch; margin:1.3rem 0 1.9rem }
+.links { flexWrap:wrap; gap:.75rem }
+button,.button { font:inherit; cursor:pointer }
+.button { display:inline-flex; alignItems:center; justifyContent:center; textDecoration:none; border:1px solid var(--ink); background:var(--ink); color:white; padding:.72rem 1.17rem; borderRadius:5px; fontSize:.96rem; fontWeight:600 }
+.button.light { color:var(--ink); background:transparent }
+.button:hover:not(:disabled) { background:var(--accent); borderColor:var(--accent); color:white; textDecoration:none }
+.movie { position:relative; overflow:hidden; background:#162b37; borderRadius:7px }
+.movie video { aspectRatio:16/9 }
+#watch { position:absolute; inset:0; border:0; color:white; textAlign:left; padding:1.4rem; fontSize:1rem; fontWeight:600; background:linear-gradient(transparent 67%,#051219bb) }
+#watch:not([hidden]) { display:flex; alignItems:flex-end; lineHeight:2.45rem; gap:.8rem }
+#watch:focus-visible { outlineOffset:-6px; outlineColor:white }
+.play { color:var(--ink); background:white; width:2.45rem; height:2.45rem; borderRadius:50%; fontSize:1.05rem; textAlign:center; paddingLeft:.14rem }
+#watch:hover .play { background:#ffd08a }
+.duration { font: .92rem/2.45rem var(--mono); marginLeft:auto }
+code,kbd,pre { fontFamily:var(--mono) }
+kbd { fontSize:.86em; border:1px solid var(--line); borderBottomWidth:2px; borderRadius:4px; padding:.02em .29em }
+.more,footer { color:var(--quiet); fontSize:.88rem }
+.more { margin:.9rem 0 0 }
+.pair img { borderRadius:5px }
+.pair>* { minWidth:0 }
+.example { fontSize:.92rem; lineHeight:1.6; color:#eaf4ed; background:#142723; borderRadius:6px; padding:1.6rem; overflow:auto }
+.example b { color:#91e8cf; fontWeight:normal }
+.example em { color:#ffcc84; fontStyle:normal }
+footer { flexWrap:wrap; padding:1.6rem 0 0; gap:1.3rem }
+footer span { marginRight:auto }
+@media (max-width:1000px) {
+  .hero,.pair { gridTemplateColumns:1fr 1.24fr; columnGap:4% }
+  .button { padding:.65rem .85rem }
+  .hero h1 { fontSize:4.8rem }
+  .hero p { margin:1rem 0 1.35rem; fontSize:1.03rem }
+}
+@media (max-width:820px) {
+  body { maxWidth:640px }
+  .hero,.pair { gridTemplateColumns:100%; rowGap:1.8rem; padding:2.35rem 0 }
+  .hero p { maxWidth:43ch; fontSize:1.12rem }
+  .hero h1 { fontSize:clamp(4.4rem,15vw,6.5rem) }
+  header { padding:.7rem 0 }
+  .home img { width:39px }
+  nav,header { gap:clamp(.55rem,3vw,1.3rem) }
+  nav a { fontSize:.84rem }
+  .example { padding:1.05rem; fontSize:clamp(.75rem,3.4vw,.95rem) }
+  #watch { padding:.8rem }
+  footer span { flexBasis:100% }
+  footer { gap:.8rem }
+}
+@media (max-width:420px) {
+  :root { fontSize:16px }
+  .links { gap:.55rem }
+  .button { padding:.7rem .72rem }
+  .links a:not(.button) { fontSize:.9rem }
+  nav a { fontSize:.8rem }
+  #watch:not([hidden]) { fontSize:.92rem; gap:.6rem }
+}
+}
+render {
+<html lang="en">
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width,initial-scale=1"/>
+  <title>Pengu — Play Frostline and try the compiler</title>
+  <meta name="description" content="Edit a Pengu program, rebuild its compiler and play a 3D shooter written in the same language. All three run in your browser."/>
+  <meta property="og:title" content="Pengu — A self-hosted programming language"/>
+  <meta property="og:description" content="Run the compiler and the game it builds. Both run in your browser."/>
+  <meta property="og:image" content="https://randopengu.github.io/pengu/portrait.jpg"/>
+  <meta property="og:url" content="https://randopengu.github.io/pengu/"/>
+  <meta name="twitter:card" content="summary_large_image"/>
+  <link rel="canonical" href="https://randopengu.github.io/pengu/"/>
+  <link rel="icon" href="pengu.svg"/>
+  <link rel="preload" href="portrait.jpg" as="image" fetchpriority="high"/>
+  <link rel="stylesheet" href="style.css?v=3"/>
+  <script type="module" src="page.js?v=3"></script>
+</head>
+<body>
+<header>
+  <a className="home" href="./" aria-label="Pengu home"><img src="pengu.svg" alt="" width="47" height="47"/></a>
+  <nav aria-label="Main">
+    <a href="#compiler">Pengu Lab</a>
+    <a href="https://github.com/randopengu/pengu/blob/main/docs/SYNTAX.md">Language</a>
+    <a href="https://github.com/randopengu/pengu">GitHub <span aria-hidden="true">↗</span></a>
+  </nav>
+</header>
+<main>
+  <section className="hero" aria-labelledby="title">
+    <div>
+      <h1 id="title">Pengu</h1>
+      <p>Pengu is an experimental programming language. We used it to write a 3D shooter and the compiler that builds it. You can run both in your browser.</p>
+      <div className="links">
+        <a className="button" href="lab/">Try Pengu Lab</a>
+        <a className="button light" href="frostline/">Play Frostline</a>
+      </div>
+    </div>
+    <figure>
+      <div className="movie">
+        <video controls={true} playsinline={true} width="1920" height="1080" preload="none" poster="portrait.jpg" aria-label="The Pengu demo, 96 seconds">
+          <source src="pengu.mp4?v=2" type="video/mp4"/>
+          <track kind="captions" label="English" src="pengu.en.vtt?v=2" srclang="en"/>
+          <a href="pengu.mp4?v=2">Download the demo</a>
+        </video>
+        <button id="watch" hidden={true}><span className="play" aria-hidden="true">▶</span> Watch the demo <span className="duration">1:36</span></button>
+      </div>
+      <figcaption className="more"><a href="four/">Watch the full mission on four screens →</a> · 36.4 s</figcaption>
+    </figure>
+  </section>
+
+  <section className="pair" id="compiler">
+    <div>
+      <h2>Pengu Lab</h2>
+      <p>The middle three scores add up to 42. Open this example, change <code>18</code> to <code>24</code> and press <strong>Run</strong>. The result is now 48.</p>
+      <p>Choose <strong>Rebuild compiler</strong> to compile the compiler itself. The lab checks every byte of the new compiler before using it.</p>
+      <div className="links"><a className="button" href="lab/">Open Pengu Lab</a><a href="component/">Try a web component →</a></div>
+    </div>
+    <pre className="example"><code>{example}</code></pre>
+  </section>
+
+  <section className="pair" id="game">
+    <div>
+      <h2>Frostline</h2>
+      <p>Frostline uses the same Pengu code for movement, combat and the camera in the browser and on the desktop. Defeat the Warden and take the launch pads to the roof.</p>
+      <p>Press <kbd>Enter</kbd> to start. Move with <kbd>WASD</kbd>, aim with the mouse and press <kbd>Space</kbd> to jump. On a phone, turn it sideways and use the touch controls.</p>
+      <div className="links"><a className="button" href="frostline/">Play Frostline</a><a href="compare/">Compare effects →</a></div>
+      <p className="more">16 MB · WebGL 2 · <a href="https://github.com/randopengu/pengu/tree/main/demos/frostline">Game source</a></p>
+    </div>
+    <a href="frostline/" aria-label="Open Frostline"><img src="yard.jpg" width="2560" height="1440" loading="lazy" alt="Frostline courtyard viewed through the player's sights"/></a>
+  </section>
+</main>
+<footer>
+  <span>Pengu · <a href="https://github.com/randopengu/pengu/blob/main/LICENSE">MIT License</a></span>
+  <a href="https://github.com/randopengu/pengu/blob/main/THIRD_PARTY.md">Credits</a>
+  <a href="https://github.com/randopengu/pengu/blob/main/demos/evidence/README.md">Test results</a>
+  <a href="https://github.com/randopengu/pengu">Source ↗</a>
+</footer>
+</body>
+</html>
+}
+}

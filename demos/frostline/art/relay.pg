@@ -1,0 +1,85 @@
+import layout "../src/frame.pgl";
+import {v} from "packages/p3d/math/vector3.pg";
+import {Geometry} from "packages/p3d/build/mesh.pg";
+import {Geo} from "packages/p3d/build/geo.pg";
+import {Forms} from "packages/p3d/build/forms.pg";
+import {Materials} from "./material.pg";
+import {Wall} from "./wall.pg";
+import {Yard} from "./yard.pg";
+
+component Transfer {
+    function jump(x:int,y:int,z:int,sign:int):void {
+        let m=Materials.table();
+        Forms.tube(v(x,y+1,z),v(x,y+6,z),131,m.GUN,24,112);
+        Forms.ring(v(x,y+6,z),126,12,5,m.STRIPE,24);
+        Forms.ring(v(x,y+8,z),109,7,4,m.ICE,24);
+        Forms.ring(v(x,y+7,z),96,12,3,m.PLATE,24);
+        for(let s= -1;s<=1;s=s+2){
+            Geo.rect(v(x+s*118,y+11,z),v(35,15,74),m.GUN,64);
+            Geo.rect(v(x+s*118,y+19,z),v(15,4,52),m.ICE);
+            for(let i= -1;i<2;i=i+1){
+                let u=z+sign*i*41;
+                Forms.beam(v(x+s*49,y+10,u-sign*16),v(x,y+10,u+sign*15),15,5,m.ICE);
+            }
+        }
+        Geometry.light(v(x,y+89,z),v(0.01,1.22,1.88),440);
+    }
+    function extraction():void {
+        let m=Materials.table();
+        for(let s= -1;s<=1;s=s+2){
+            Geo.rect(v(s*380,1070,10325),v(73,532,145),m.GUN,135);
+            Geo.rect(v(s*380,1070,10245),v(18,454,17),m.LIME);
+            Geo.rect(v(s*330,815,9710),v(17,5,659),m.LIME);
+            Geo.rect(v(s*200,815,9545),v(126,6,35),m.STRIPE);
+            Geo.rect(v(s*495,585,9300),v(95,452,91),m.GUN);
+            Geo.rect(v(s*495,585,9254),v(37,429,10),m.ICE);
+        }
+        Geo.rect(v(0,1330,10315),v(850,72,149),m.TRIM);
+        Geo.rect(v(0,1057,10336),v(687,499,50),m.DOOR,246);
+        Geo.plane(v(-165,1225,10306),v(330,0,0),v(0,-330,0),m.EXIT,v(0,0,-1),200,0,true);
+        Geo.plane(v(-134,744,9333),v(268,0,0),v(0,-268,0),m.MARK,v(0,0,-1),200,0,true);
+        Geometry.light(v(0,1040,10067),v(0.23,1.7,0.68),674);
+        Geometry.light(v(0,669,8880),v(0.1,0.73,1.27),720);
+    }
+    function crane(x:int,s:int):void {
+        let m=Materials.table();
+        for(let j= -1;j<=1;j=j+2){
+            let z=8290+183*j;
+            Geo.rect(v(x,1170,z),v(92,1930,89),m.PLATE,170,146);
+            Geo.rect(v(x-s*43,1547,z),v(20,876,63),m.PAINT,132);
+            Geo.rect(v(x-s*54,1562,z),v(12,601,9),m.ICE);
+            for(let y=730;y<2010;y=y+310){
+                Forms.beam(v(x,y,z),v(x,y+295,8290-183*j),55,42,m.DARK,7);
+            }
+            Forms.beam(v(x,2100,z),v(0,2100,z),134,90,m.PAINT,7,143);
+            Forms.cord(v(x,2020,z),v(s*411,2050,z),360,7,m.DARK);
+            Geo.rect(v(s*1095,2052,z),v(330,15,28),m.LAMP);
+        }
+        Geo.rect(v(x,2160,8290),v(161,93,552),m.GUN);
+        Geometry.light(v(x-s*210,1280,8300),v(0.07,1.13,1.78),860);
+    }
+    function build(game:Frame):void {
+        let m=Materials.table();
+        Yard.tunnel(5650,6250,385,475,300);
+        for(let s= -1;s<=1;s=s+2){
+            Wall.strip(s*2016,8350,4100,1510,-s,0);
+            Wall.strip(s*1200,6300,1620,1370,0,1);
+            this.crane(s*2070,s);
+            for(let j=0;j<2;j=j+1){
+                let x=s*(840+650*j);
+                Forms.beam(v(x,693,9350),v(x,635,10400),37,54,m.DARK);
+                Forms.tube(v(x,600,9330),v(x,655,10400),14,m.COPPER,10);
+            }
+            Geo.rect(v(s*311,2,6910),v(12,4,1210),m.PAINT,90);
+            Geo.rect(v(s*303,406,8040),v(12,3,887),m.ICE,94);
+            Geo.rect(v(s*704,519,7215),v(224,30,250),m.GUN);
+            Geo.rect(v(s*704,527,7088),v(169,10,9),m.HOT);
+        }
+        Wall.strip(0,10400,4032,1650,0,-1);
+        this.extraction();
+        for(let i=0;i<game.pads.length;i=i+1){
+            this.jump(game.pads[i].x,game.pads[i].y,game.pads[i].z,game.pads[i].launch<0?-1:1);
+        }
+    }
+}
+export {Transfer}

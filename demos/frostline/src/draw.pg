@@ -1,0 +1,89 @@
+import layout "./frame.pgl";
+import {Fixed} from "packages/p3d/math/fixed.pg";
+// Pack world transforms for both GL hosts. Scale 1024 is the authored size.
+component Draw {
+    function mesh(game:Frame,m:int,x:int,y:int,z:int,yaw:int,pitch:int,roll:int,size:int,fx:int):void {
+        let i:int=game.commands.index(game.drawEnd);
+        if(i>=game.commands.length){return;}
+        // Reserve room for weapons and the HUD.
+        if(m<90 && i>=game.commands.length-52){return;}
+        game.commands[i].mesh=m;game.commands[i].x=x;game.commands[i].y=y;game.commands[i].z=z;game.commands[i].yaw=yaw;
+        game.commands[i].pitch=pitch;game.commands[i].roll=roll;game.commands[i].scale=size;game.commands[i].effect=fx;
+        game.drawEnd=game.commands.offset(i+1);
+    }
+    function put(game:Frame,m:int,x:int,y:int,z:int,yaw:int):void {
+        this.mesh(game,m,x,y,z,yaw,0,0,1024,0);
+    }
+    function pulse(game:Frame,m:int,x:int,y:int,z:int,size:int,alpha:int):void {
+        this.mesh(game,m,x,y,z,0,0,0,size,alpha);
+    }
+    function item(game:Frame,i:int):void {
+        let k:int=game.items[i].kind;
+        let phase:int=game.items.offset(i);
+        let x:int=game.items[i].x;
+        let z:int=game.items[i].z;
+        let y:int=game.items[i].y+Fixed.sine(game.clock*23+phase*71)*8/1024;
+        this.put(game,18+k,x,y,z,(game.clock*9+phase*184)&4095);
+        let col:int=65;
+        if(k==1 || k==4){col=68;}
+        if(k==3){col=66;}
+        this.pulse(game,col,x,y,z,1260,126);
+        if(k<3){this.put(game,29,x,game.items[i].y-52,z,0);}
+    }
+    function weapon(game:Frame):void {
+        let recoil:int=game.gun.recoil;
+        let sway:int=Fixed.sine(game.player.stride)*Fixed.divisor(game.player.vx,0,game.player.vz)/7700;
+        let drop:int=Fixed.min(game.gun.reload,63-game.gun.reload)*2;
+        if(game.switchDelay>0){drop=Fixed.max(drop,game.switchDelay*3);}
+        let x:int=16+sway;
+        let y:int=-16-game.camera.bob/2-drop/4;
+        let z:int=14-recoil/3;
+        if(game.gun.selected==2){x=x+2;y=y-4;z=z+4;}
+        let lift:int=27+recoil*3;
+        this.mesh(game,89+game.gun.selected,x,y,z,-96,lift-drop*2,drop*4,1024,0);
+        if(game.camera.muzzle>0){
+            this.mesh(game,91+game.gun.selected,x-9,y+2+recoil/3,z+60,-96,lift,game.clock*201,1024,0);
+        }
+    }
+    function explosion(game:Frame,i:int):void {
+        let age:int=game.sparks[i].age;
+        let x:int=game.sparks[i].x;
+        let y:int=game.sparks[i].y;
+        let z:int=game.sparks[i].z;
+        let size:int=game.sparks[i].size;
+        let col:int=64;
+        if(size==3){col=65;}
+        this.pulse(game,col,x,y,z,size*(320+age*83),242-age*11);
+        if(age<9){this.pulse(game,27,x,y,z,(9-age)*size*125,0);}
+        let j:int=0;
+        while(j<3){
+            let t:int=game.sparks[i].seed+j*1365;
+            let d:int=age*(3+size);
+            let a:int=x+Fixed.sine(t)*d/1024;
+            let h:int=y+age*(4+j*3)-age*age/2;
+            let b:int=z+Fixed.cosine(t)*d/1024;
+            this.pulse(game,28,a,h,b,99+size*57,0);
+            j=j+1;
+        }
+    }
+    function bolts(game:Frame,i:int):void {
+        let x:int=game.shots[i].x;
+        let y:int=game.shots[i].y;
+        let z:int=game.shots[i].z;
+        let col:int=64;
+        if(game.shots[i].kind==3){col=65;}
+        if(game.shots[i].kind==4){
+            for(let n=1;n<=4;n=n+1){
+                let tx=x-game.shots[i].vx*n/2;
+                let ty=y-game.shots[i].vy*n/2;
+                let tz=z-game.shots[i].vz*n/2;
+                this.pulse(game,66,tx,ty,tz,550-n*85,228-n*32);
+            }
+        }
+        this.pulse(game,col-39,x,y,z,560+game.shots[i].kind*174,0);
+        this.pulse(game,col,x,y,z,1350,253);
+        this.pulse(game,col-39,x-game.shots[i].vx,y-game.shots[i].vy,z-game.shots[i].vz,440,0);
+        game.lightOffset=game.shots.offset(i);
+    }
+}
+export {Draw}

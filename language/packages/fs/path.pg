@@ -1,0 +1,78 @@
+// Path string helpers only — no real file API (use host for FS).
+
+component Path {
+    function isSep(c: int): bool {
+        return c == 47;
+    }
+
+    function join2(a: string, b: string): string {
+        if (a.length == 0) {
+            return b;
+        }
+        if (b.length == 0) {
+            return a;
+        }
+        const last = a[a.length - 1];
+        const first = b[0];
+        if (this.isSep(last) && this.isSep(first)) {
+            let x = "";
+            let i = 1;
+            while (i < b.length) {
+                x = x + String(b[i]);
+                i = i + 1;
+            }
+            return a + x;
+        }
+        if (!this.isSep(last) && !this.isSep(first)) {
+            return a + "/" + b;
+        }
+        return a + b;
+    }
+
+    function basename(p: string): string {
+        if (p.length == 0) {
+            return "";
+        }
+        let end = p.length - 1;
+        while (end >= 0 && this.isSep(p[end])) {
+            end = end - 1;
+        }
+        if (end < 0) {
+            return "";
+        }
+        let start = end;
+        while (start >= 0 && !this.isSep(p[start])) {
+            start = start - 1;
+        }
+        let out = "";
+        let i = start + 1;
+        while (i <= end) {
+            out = out + String(p[i]);
+            i = i + 1;
+        }
+        return out;
+    }
+
+    function dirname(p: string): string {
+        if (p.length == 0) {
+            return "";
+        }
+        let end = p.length - 1;
+        while (end >= 0 && this.isSep(p[end])) {
+            end = end - 1;
+        }
+        while (end >= 0 && !this.isSep(p[end])) {
+            end = end - 1;
+        }
+        if (end < 0) {
+            return ".";
+        }
+        let out = "";
+        let i = 0;
+        while (i <= end) {
+            out = out + String(p[i]);
+            i = i + 1;
+        }
+        return out;
+    }
+}

@@ -1,0 +1,168 @@
+import { HashMap } from 'packages/stdlib/hashmap.cg';
+import { Set } from 'packages/stdlib/set.cg';
+import { Component } from './Component.pg';
+import { Expression } from './Expression.pg';
+import { DependencyGraph } from './DependencyGraph.pg';
+
+component DependencyTracker {
+    @instance
+    state {
+        relations: HashMap<string, Set<string> >;
+        effectMap: HashMap<string, Set<string> >;
+        lastDepCount: int;
+        lastAffectedCount: int;
+    }
+
+    function getLastDepCount(): int {
+        return this.lastDepCount;
+    }
+
+    function getLastAffectedCount(): int {
+        return this.lastAffectedCount;
+    }
+
+    function analyzeComponent(comp: Component): DependencyGraph {
+        const relMap: HashMap<string, Set<string> > = HashMap();
+        const effMap: HashMap<string, Set<string> > = HashMap();
+        relMap.init();
+        effMap.init();
+
+        let i = 0;
+        while (i < comp.relations.length) {
+            const rel = comp.relations[i];
+            const deps = this.findDependencies(rel.body, comp);
+            relMap.put(rel.name, deps);
+            i = i + 1;
+        }
+
+        i = 0;
+        while (i < comp.effectDeclarations.length) {
+            const effect = comp.effectDeclarations[i];
+            const deps = this.findDependencies(effect.trigger, comp);
+            const effectKey = "effect_" + String(i);
+            effMap.put(effectKey, deps);
+            i = i + 1;
+        }
+
+        this.relations = relMap;
+        this.effectMap = effMap;
+        return DependencyGraph.create(relMap, effMap);
+    }
+
+    function findDependencies(expr: Expression?, comp: Component): Set<string> {
+        this.lastDepCount = 0;
+        const deps: Set<string> = Set();
+        deps.init();
+        this.collectDependencies(expr, comp, deps);
+        this.lastDepCount = deps.getSize();
+        return deps;
+    }
+
+    function collectDependencies(expr: Expression?, comp: Component, deps: Set<string>): void {
+        if (expr == null) {
+            return;
+        }
+
+        const obj = expr.object;
+        const prop = expr.property;
+        if (obj != null && prop != null) {
+            const objName = obj.name;
+            if (objName == "this") {
+                const propName = prop.name;
+                if (this.hasState(comp, propName)) {
+                    deps.add(propName);
+                }
+            }
+        }
+
+        if (expr.left != null) {
+            this.collectDependencies(expr.left, comp, deps);
+        }
+        if (expr.right != null) {
+            this.collectDependencies(expr.right, comp, deps);
+        }
+        if (expr.arguments != null) {
+            let i = 0;
+            while (i < expr.arguments.length) {
+                this.collectDependencies(expr.arguments[i], comp, deps);
+                i = i + 1;
+            }
+        }
+    }
+
+    function depsHasState(deps: Set<string>, stateName: string): bool {
+        const names: string[] = deps.toArray();
+        let idx = 0;
+        while (idx < names.length) {
+            const dep: string = names[idx];
+            if (dep == stateName) {
+                return true;
+            }
+            idx = idx + 1;
+        }
+        return false;
+    }
+
+    function analyzeRelationStateDep(comp: Component, relationName: string, stateName: string): void {
+        this.lastDepCount = 0;
+        this.lastAffectedCount = 0;
+        if (this.hasState(comp, stateName)) {
+            this.lastDepCount = 1;
+            this.lastAffectedCount = 1;
+        }
+    }
+
+    function getDependencies(relationName: string): Set<string> {
+        const relMap: HashMap<string, Set<string> > = this.relations;
+        const deps = relMap.get(relationName);
+        if (deps != null) {
+            return deps;
+        }
+        const empty: Set<string> = Set();
+        empty.init();
+        return empty;
+    }
+
+    function getAffectedRelations(stateName: string): int {
+        const relMap: HashMap<string, Set<string> > = this.relations;
+        const affected: string[] = [];
+        const relationNames = relMap.keys();
+        let i = 0;
+        while (i < relationNames.length) {
+            const relationName = relationNames[i];
+            const deps: Set<string> = relMap.get(relationName);
+            if (deps != null && this.depsHasState(deps, stateName)) {
+                affected[affected.length] = relationName;
+            }
+            i = i + 1;
+        }
+        return affected.length;
+    }
+
+    /** Compile-time bridge: store precomputed deps (#65). */
+    function putRelationDeps(relationName: string, deps: Set<string>): void {
+        let relMap: HashMap<string, Set<string> > = this.relations;
+        if (relMap == null) {
+            relMap = HashMap();
+            relMap.init();
+            this.relations = relMap;
+        }
+        relMap.put(relationName, deps);
+    }
+
+    function hasState(comp: Component, name: string): bool {
+        const primary = comp.name;
+        if (primary == name) {
+            return true;
+        }
+        let i = 0;
+        while (i < comp.stateDeclarations.length) {
+            const declName = comp.stateDeclarations[i].name;
+            if (declName == name) {
+                return true;
+            }
+            i = i + 1;
+        }
+        return false;
+    }
+}

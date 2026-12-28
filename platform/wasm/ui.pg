@@ -1,0 +1,139 @@
+import {Memory,Arena} from "../../native/sys/memory.pg";
+import {Writer,Out} from "../../native/sys/writer.pg";
+import {Utf} from "../../native/sys/utf8.pg";
+import {Parse} from "../../native/sys/parse.pg";
+import {Wamr} from "./api.pg";
+import {Store,State} from "./store.pg";
+import {Fields} from "./manifest.pg";
+import {Engine,Binding} from "./engine.pg";
+import {GuestText} from "./strings.pg";
+
+// Only a successful render transaction can produce a frame.
+struct Node {
+    parent:int,kind:int,event:int,text:Writer,value:string,placeholder:string
+}
+struct Frame {
+    seq:long,nodes:Node[],events:string[],used:bool[],bound:int,bytes:int
+}
+component Pointer {
+    host function frameAddress(f:Frame):long;
+    host function frame(p:long):Frame;
+    host function doubleValue(bits:long):decimal;
+}
+
+component Builder {
+    function open(events:string[],seq:long):Frame {
+        let f:Frame={seq:seq,nodes:[],events:events,used:arrayFill(events.length,false),bound:0,bytes:0};
+        return f;
+    }
+    function enter(s:Store,f:Frame):void {s.frame=Pointer.frameAddress(f);}
+    function active(s:Store):Frame {
+        if(s.frame==0){throw "UI output outside render transaction";}
+        return Pointer.frame(s.frame);
+    }
+    function parent(f:Frame,id:int,parent:int,kind:int):void {
+        if(id==1){
+            if(parent!=0 || kind>2){throw "native UI requires one container root";}
+            return;
+        }
+        if(parent<=0 || parent>=id){throw "invalid native UI parent";}
+        let at=parent;let depth=0;
+        while(at>0){
+            let n=f.nodes[at-1];
+            if(n.kind>2){throw "UI parent is not a container";}
+            depth++;if(depth>24){throw "UI depth exceeded";}
+            at=n.parent;
+        }
+    }
+    function bind(f:Frame,kind:int,event:int):void {
+        if(kind<4){
+            if(event!=0){throw "container/text cannot bind an event";}
+            return;
+        }
+        let expected=kind==4?"click":"input";
+        if(event<=0 || event>f.events.length || f.events[event-1]!=expected){throw "UI event type mismatch";}
+        if(f.used[event-1]){throw "duplicate UI event binding";}
+        f.used[event-1]=true;f.bound++;
+    }
+    function node(f:Frame,id:int,parent:int,kind:int,event:int):void {
+        if(f.nodes.length>=256 || id!=f.nodes.length+1){throw "invalid, duplicate or excessive UI node id";}
+        if(kind<1 || kind>5){throw "unknown native UI element";}
+        this.parent(f,id,parent,kind);
+        this.bind(f,kind,event);
+        let n:Node={parent:parent,kind:kind,event:event,text:Out.make(1048580),value:"",placeholder:""};
+        f.nodes.push(n);
+    }
+    function text(f:Frame,id:int,field:int,text:string):void {
+        if(id<=0 || id>f.nodes.length){throw "missing UI text node";}
+        let n=f.nodes[id-1];
+        let bytes=text.length==0?0:Fields.byteCount(text);
+        f.bytes+=bytes;
+        if(f.bytes>1048576 || !Utf.valid(text)){throw "native UI text budget exceeded or NUL";}
+        if(field==0 && (n.kind==3 || n.kind==4)){Out.raw(n.text,text);return;}
+        this.property(n,field,text,bytes);
+    }
+    function property(n:Node,field:int,text:string,bytes:int):void {
+        if(n.kind!=5){throw "invalid native UI property";}
+        if(field==1){
+            if(bytes>65536){throw "native input too long";}
+            n.value=text;
+        }else if(field==2){n.placeholder=text;}
+        else{throw "invalid native UI property";}
+    }
+    function finish(f:Frame):void {
+        if(f.nodes.length==0){throw "native UI render returned an empty tree";}
+        if(f.bound!=f.events.length){throw "render omitted declared native UI events";}
+    }
+    function serialize(out:Writer,n:Node,id:int,labels:string[]):void {
+        Out.raw(out,"{\"id\":");Out.number(out,id);
+        Out.raw(out,",\"parent\":");Out.number(out,n.parent);
+        Out.raw(out,",\"kind\":");Out.text(out,labels[n.kind-1]);
+        Out.raw(out,",\"event\":");Out.number(out,n.event);
+        Out.raw(out,",\"text\":");Out.text(out,Utf.decode(n.text.data,n.text.n));
+        Out.raw(out,",\"value\":");Out.text(out,n.value);
+        Out.raw(out,",\"placeholder\":");Out.text(out,n.placeholder);Out.byte(out,125);
+    }
+    function encode(f:Frame):Writer {
+        let out=Out.make(8388608);let labels=["column","row","text","button","input"];
+        Out.raw(out,"{\"protocol\":\"pengu.ui.v1\",\"seq\":");Out.number(out,f.seq);Out.raw(out,",\"nodes\":[");
+        for(i in 0..f.nodes.length){
+            Out.comma(out,i);this.serialize(out,f.nodes[i],i+1,labels);
+        }
+        Out.raw(out,"]}");return out;
+    }
+}
+
+component Address {host function uiImport():long;}
+component UIABI {
+    function bind(list:Binding[]):void {
+        let fn=Address.uiImport();
+        Engine.bind(list,"__pengu_ui_node","(iiii)",fn,0);
+        Engine.bind(list,"__pengu_ui_string","(iii)",fn,1);
+        Engine.bind(list,"__pengu_ui_int","(ii)",fn,2);
+        Engine.bind(list,"__pengu_ui_bool","(ii)",fn,3);
+        Engine.bind(list,"__pengu_ui_float","(iF)",fn,4);
+    }
+    function text(s:Store,p:int):string {
+        let mark=Arena.mark();let text=GuestText.read(s,p);
+        if(text.length>0){return text;}
+        Arena.release(mark);return "";
+    }
+    function apply(s:Store,op:long,args:long):void {
+        let f=Builder.active(s);
+        let id=Memory.get32(args);let v=Memory.get32(args+8);
+        if(op==0){Builder.node(f,id,v,Memory.get32(args+16),Memory.get32(args+24));return;}
+        if(op==1){Builder.text(f,id,v,this.text(s,Memory.get32(args+16)));return;}
+        if(op==2){Builder.text(f,id,0,""+v);return;}
+        if(op==3){Builder.text(f,id,0,Parse.boolText(v!=0));return;}
+        let value=Pointer.doubleValue(Memory.get64(args+8));
+        if(!Parse.finite(value)){throw "non-finite UI number";}
+        Builder.text(f,id,0,Parse.display(value));
+    }
+}
+component Export {
+    function uiImport(env:long,args:long):void {
+        try{UIABI.apply(State.get(env),Wamr.wasm_runtime_get_function_attachment(env),args);}
+        catch(e){Engine.fail(env,e);}
+    }
+}
+export {Builder,Frame,Node,UIABI}

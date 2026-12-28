@@ -1,0 +1,47 @@
+import {MathLib} from "packages/node";
+import {Vec,v} from "packages/p3d/math/vector3.pg";
+import {Geometry} from "packages/p3d/build/mesh.pg";
+import {Geo} from "packages/p3d/build/geo.pg";
+import {Forms} from "packages/p3d/build/forms.pg";
+import {Materials} from "./material.pg";
+import {Grain} from "./grain.pg";
+
+struct Peak {foot:Vec,ledge:Vec,cap:Vec}
+component Ridges {
+    function peak(layer:int,i:int):Peak {
+        let a=6.283185307179586*i/135;
+        let x=MathLib.cos(a);
+        let z=MathLib.sin(a);
+        let r=8680+3400*layer+Grain.between(-607,699);
+        let amp=MathLib.sin(a*7+0.52+layer)*410+MathLib.sin(a*13)*332+Grain.between(-332,332);
+        let h=2100+2600*layer+amp*1.65;
+        let point:Peak={
+            foot:v(x*(r-1070),-87,z*(r-1070)*1.26+4020),
+            ledge:v(x*r,h*0.77-Grain.between(70,340),z*r*1.26+4020),
+            cap:v(x*(r+360),h,z*(r+360)*1.26+4020)
+        };
+        return point;
+    }
+    function tint():Vec {
+        let k=Grain.between(0.48,0.87);
+        return v(k,k*1.02,k*1.08);
+    }
+    function ring(layer:int):void {
+        let m=Materials.table();
+        let first=this.peak(layer,0);
+        let last=first;
+        for(let j=1;j<=135;j=j+1){
+            let p=j==135?first:this.peak(layer,j);
+            Geometry.tri(last.foot,p.foot,p.ledge,m.MOUNTAIN,this.tint(),669);
+            Geometry.tri(p.ledge,last.ledge,last.foot,m.MOUNTAIN,this.tint(),669);
+            Geometry.tri(last.ledge,p.ledge,p.cap,m.SNOW,this.tint(),669);
+            Geometry.tri(p.cap,last.cap,last.ledge,m.SNOW,this.tint(),669);
+            last=p;
+        }
+    }
+    function build():void {
+        Grain.reset(14065);
+        this.ring(0);this.ring(1);
+    }
+}
+export {Ridges}

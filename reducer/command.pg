@@ -1,0 +1,87 @@
+import {System,Fs,Path,Process,Json,IO} from "packages/node";
+import {Args,Tools} from "../integration/common.pg";
+import {Build} from "../frontend/build.pg";
+import {Artifact} from "./artifact.pg";
+import {Predicate,Config} from "./config.pg";
+import {Oracle} from "./oracle.pg";
+import {Sources} from "./files.pg";
+import {Trials} from "./trial.pg";
+import {ProofInput} from "./witness.pg";
+import {Generate} from "./generate.pg";
+import {Shrink} from "./shrink.pg";
+import {ReduceFiles} from "./source.pg";
+
+struct Request {
+    cfg:Config,file:string,root:string,out:string,budget:int,seconds:int,
+    only:bool,proof:bool,args:int,seed:int,trials:int,expected:int,generation:int
+}
+
+component Reduction {
+    function validate(cfg:Config,fuzz:bool,explicit:bool,proof:bool):void {
+        if(fuzz && (explicit || proof || cfg.mode=="compile")){System.fail("generated cases require a supported runtime predicate");}
+        if(proof && (explicit || cfg.mode!="trap")){System.fail("conflicting reduction options");}
+    }
+    function options(path:string,argv:string[],fuzz:bool):Request {
+        let file=Path.real(path);
+        let cfg=Predicate.options(argv);
+        let out=Args.output(argv,Path.stem(Path.name(file))+".repro");
+        System.require(!Fs.directory(out) && !Fs.file(out),"reproducer output already exists");
+        let root=Path.real(Args.take(argv,"--root",Path.parent(file)));
+        let budget=Args.number(argv,"--budget",256,1,5000);
+        let seconds=Args.number(argv,"--seconds",60,1,600);
+        let only=Args.flag(argv,"--input-only");let proof=Args.flag(argv,"--from-proof");
+        let before=argv.length;let text=Args.take(argv,"--args","[]");
+        let explicit=argv.length<before;
+        let seed=fuzz?Args.number(argv,"--seed",1,0,2147483647):0;
+        let trials=fuzz?Args.number(argv,"--trials",100,1,10000):0;
+        Args.done(argv);
+        this.validate(cfg,fuzz,explicit,proof);
+        let args=Json.parse(text);
+        System.require(Json.kind(args)=="array","--args must contain a JSON array");
+        let r:Request={file:file,root:root,out:out,cfg:cfg,budget:budget,seconds:seconds,only:only,
+            proof:proof,args:args,seed:seed,trials:trials,expected:0,generation:0};
+        return r;
+    }
+    function prepare(r:Request,image:string):bool {
+        if(r.cfg.mode=="compile"){return true;}
+        let program=Build.compile(Tools.compiler(),r.file,image,r.root,r.cfg.owned);
+        let fn=Predicate.functionAt(program,r.cfg.fn);
+        if(r.cfg.mode=="property"){System.require(Json.str(fn,"result")=="bool","--property requires a bool function");}
+        if(r.cfg.against!=""){Tools.entry(program,r.cfg.against);}
+        if(r.proof){
+            let witness=ProofInput.read(program,r.cfg.fn);
+            r.args=witness.args;r.expected=witness.site;
+        }
+        if(r.trials==0){return true;}
+        let found=Generate.discover(program,image,r.cfg,r.seed,r.trials,r.seconds);
+        let info=Json.object();Json.setInt(info,"seed",r.seed);Json.setInt(info,"trials",found.trials);
+        if(found.args==0){Json.put(info,"failure_found",Json.flag(false));IO.print(Json.dump(info));return false;}
+        r.args=found.args;r.generation=info;return true;
+    }
+    function reduce(r:Request):void {
+        let files=Sources.load(r.file,r.root,r.cfg.mode=="compile");
+        let dir=Fs.temp("");let image=dir+"/initial.pgi";
+        if(!this.prepare(r,image)){return;}
+        let wanted=Oracle.observe(r.file,r.root,r.cfg,r.args);
+        if(r.expected!=0){
+            System.require(wanted!=0 && Oracle.same(Json.get(wanted,"site"),r.expected),
+                           "the solver witness did not replay at the same instruction");
+        }
+        let name=Path.relative(r.root,r.file);
+        let s=Trials.start(files,name,r.cfg,r.args,dir,image,r.budget,r.seconds,wanted);
+        if(r.cfg.mode!="compile"){Shrink.run(s);}
+        if(!r.only){ReduceFiles.run(s);}
+        Trials.finish(s);s.generation=r.generation;
+        Artifact.publish(r.out,s);
+    }
+    function main():void {
+        let args=Process.args();
+        System.require(args.length>=2,"usage: pengu minimize|fuzz SOURCE or pengu replay CASE_DIRECTORY");
+        if(args[0]=="replay"){
+            System.require(args.length==2,"usage: pengu replay CASE_DIRECTORY");
+            Artifact.replay(args[1]);return;
+        }
+        this.reduce(this.options(args[1],args.slice(2),args[0]=="fuzz"));
+    }
+}
+export {Reduction}

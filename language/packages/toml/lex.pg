@@ -1,0 +1,116 @@
+struct TomlCursor {source:string, pos:int}
+
+component TomlLex {
+    function cursor(text:string):TomlCursor {
+        return {source:text.replaceAll("\r\n","\n"),pos:0};
+    }
+    function error(c:TomlCursor,msg:string):string {return "TOML at "+c.pos+": "+msg;}
+    function peek(c:TomlCursor):int {
+        if(c.pos>=c.source.length){return -1;}
+        return c.source[c.pos];
+    }
+    function eat(c:TomlCursor,n:int):bool {
+        if(this.peek(c)!=n){return false;}
+        c.pos++;return true;
+    }
+    function require(c:TomlCursor,n:int):void {
+        if(!this.eat(c,n)){throw this.error(c,"expected "+StringUtils.fromUnits([n]));}
+    }
+    function spaces(c:TomlCursor):void {
+        while(this.peek(c)==32 || this.peek(c)==9){c.pos++;}
+    }
+    function skip(c:TomlCursor):void {
+        while(true){
+            this.spaces(c);
+            if(this.eat(c,35)){
+                while(this.peek(c)>=0 && this.peek(c)!=10){c.pos++;}
+            }
+            if(!this.eat(c,10)){return;}
+        }
+    }
+    private function unicode(c:TomlCursor,units:int[],length:int):void {
+        let n=0;
+        for(i in 0..length){
+            let ch=this.peek(c);
+            let digit="0123456789abcdef".indexOf(c.source.charAt(c.pos));
+            if(ch>=65 && ch<=70){digit=ch-55;}
+            if(ch<0 || digit<0){throw this.error(c,"invalid Unicode escape");}
+            c.pos++;n=n*16+digit;
+            if(n>1114111){throw this.error(c,"Unicode scalar out of range");}
+        }
+        if(n>=55296 && n<=57343){throw this.error(c,"invalid Unicode scalar");}
+        if(n<=65535){units.push(n);}
+        else{units.push(55296+((n-65536)>>10));units.push(56320+(n&1023));}
+    }
+    private function escape(c:TomlCursor,units:int[],multi:bool):void {
+        if(multi){
+            this.spaces(c);
+            if(this.eat(c,10)){
+                this.spaces(c);
+                while(this.eat(c,10)){this.spaces(c);}
+                return;
+            }
+        }
+        let n=this.peek(c);
+        if(n<0){throw this.error(c,"incomplete escape");}
+        c.pos++;
+        if(n==117 || n==85){this.unicode(c,units,n==117?4:8);return;}
+        let names=[34,92,98,102,110,114,116];
+        let codes=[34,92,8,12,10,13,9];
+        let index=names.indexOf(n);
+        if(index<0){throw this.error(c,"unknown escape");}
+        units.push(codes[index]);
+    }
+    private function endString(c:TomlCursor,units:int[],quote:int,multi:bool):bool {
+        if(!multi){return true;}
+        let count=1;
+        while(this.eat(c,quote)){count++;}
+        if(count>5){throw this.error(c,"too many quotes");}
+        let literal=count>=3?count-3:count;
+        for(i in 0..literal){units.push(quote);}
+        return count>=3;
+    }
+    private function control(n:int,multi:bool):bool {
+        return n==127 || (n<32 && n!=9 && !(multi && n==10));
+    }
+    function stringValue(c:TomlCursor,key:bool):string {
+        let quote=this.peek(c);c.pos++;
+        let multi=false;
+        if(this.eat(c,quote)){
+            if(!this.eat(c,quote)){return "";}
+            if(key){throw this.error(c,"multiline key");}
+            multi=true;this.eat(c,10);
+        }
+        let units:int[]=[];
+        while(c.pos<c.source.length){
+            let n=c.source[c.pos];c.pos++;
+            if(n==quote){
+                if(this.endString(c,units,n,multi)){return StringUtils.fromUnits(units);}
+            }else if(n==92 && quote==34){this.escape(c,units,multi);}
+            else if(this.control(n,multi)){throw this.error(c,"control in string");}
+            else{units.push(n);}
+        }
+        throw this.error(c,"unterminated string");
+    }
+    function bare(n:int):bool {
+        return (n>=48 && n<=57) || (n>=65 && n<=90) || (n>=97 && n<=122) || n==45 || n==95;
+    }
+    function path(c:TomlCursor):string[] {
+        let keys:string[]=[];
+        while(true){
+            this.spaces(c);
+            let start=c.pos;let n=this.peek(c);
+            if(n==34 || n==39){keys.push(this.stringValue(c,true));}
+            else{
+                while(this.bare(this.peek(c))){c.pos++;}
+                if(start==c.pos){throw this.error(c,"expected key");}
+                keys.push(c.source.slice(start,c.pos));
+            }
+            if(keys.length>16){throw this.error(c,"too many key components");}
+            this.spaces(c);
+            if(!this.eat(c,46)){break;}
+        }
+        return keys;
+    }
+}
+export {TomlLex,TomlCursor}

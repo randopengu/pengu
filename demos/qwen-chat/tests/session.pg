@@ -1,0 +1,19 @@
+import {Session} from "../session.pg";
+import {Guest} from "packages/node/instance.pg";
+import {Assert} from "packages/test";
+import {Json,Service} from "packages/node";
+
+component Verify {
+    function expectError(id:int,name:string,args:int[],why:string):void {
+        let r=Service.send(id,"call",Guest.input("Engine_"+name,args));
+        Assert.isTrue(Json.get(r,"error")!=0,name+" should fail");
+        Assert.includes(Json.str(r,"error"),why);
+    }
+    function number(args:string[],i:int,defaultValue:int):int {
+        if(args.length<=i){return defaultValue;}
+        let x=Json.number(Json.parse(args[i]));
+        Assert.isTrue(x>0,"Expected a positive integer");
+        return x;
+    }
+}
+export {Session,Verify}

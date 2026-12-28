@@ -1,0 +1,63 @@
+import layout "../src/frame.pgl";
+import {IO,Process,Bytes,Digest,JsonData} from "packages/node";
+
+// Only the concrete record type is game-specific.
+component Records {
+    wasm function read(stream:int,offset:int,dst:Frame):void;
+    wasm function load(words:int[],dst:Frame):void;
+}
+
+component Port {
+    function size(id:int):int {return Bytes.size(id)/(4+4*Frame.words);}
+    function copy(id:int,i:int,g:Frame):void {
+        let offset=(4+4*Frame.words)*i;
+        IO.check(Bytes.word(id,offset)==Frame.words,"Bad frame length");
+        Records.read(id,offset+4,g);
+    }
+    function close(id:int):void {Process.close(id);}
+    function hash(id:int):string {
+        let h=Digest.begin();
+        let count=this.size(id);
+        for(i in 0..count){Digest.update(h,id,(4+4*Frame.words)*i+4,4*Frame.words);}
+        return Digest.end(h);
+    }
+}
+component Replay {
+    function text(keys:int[]):string {
+        let buf:int[]=[];
+        for(i in 0..keys.length){
+            let s=StringUtils.intToString(keys[i]);
+            for(j in 0..s.length){buf.push(s[j]);}
+            buf.push(i%3==2?10:32);
+        }
+        return StringUtils.fromUnits(buf);
+    }
+    function play(mode:string,keys:int[],format:string=""):int {
+        let args=["play","frostline"];
+        let switches=StringUtils.split(mode," ");
+        for(let arg of switches){args.push(arg);}
+        args.push("--headless");
+        if(format!=""){args.push(format);}
+        let id=Process.capture("../../bin/pengu",args,this.text(keys),150000);
+        let stats=Process.stderr(id);
+        IO.check(Process.status(id)==0,stats);
+        let n=keys.length/3;
+        IO.check(n==JsonData.integer(stats,"frames"),"Frame count "+mode);
+        if(mode=="--vm"){IO.check(JsonData.integer(stats,"runtime.vm_calls")==n+1,"VM dispatch");}
+        if(mode=="--native"){IO.check(JsonData.integer(stats,"runtime.jit_calls")==n+1,"LLVM dispatch");}
+        if(format==""){IO.check(n*(Frame.words+1)*4==Bytes.size(id),"Truncated frame stream");}
+        return id;
+    }
+    function compare(keys:int[]):int {
+        let a=this.play("--vm",keys);
+        let engines=["--native","--node"];
+        for(let mode of engines){
+            let b=this.play(mode,keys);
+            IO.check(Bytes.same(a,b),"Frame stream mismatch in "+mode);
+            Port.close(b);
+        }
+        IO.print("VM, LLVM and Node match for "+StringUtils.intToString(Port.size(a))+" frames.");
+        return a;
+    }
+}
+export {Port,Replay,Records}

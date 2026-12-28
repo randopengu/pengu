@@ -1,0 +1,68 @@
+import {Engine} from "./main.pg";
+import {IO} from "./io.pg";
+
+// Terminal policy stays in Pengu. The host owns standard streams and clocks.
+component Terminal {
+    host(1) function option(index:int):int;
+    host(2) function receive():int;
+    host(3) function selected(id:int):int;
+    host(4) function finish(position:int,ended:int):int;
+    host(5) function start(width:int):int;
+    host(6) function overflow():int;
+    host(300) function read(bytes:int[]):int;
+    host(301) function prompt(ids:int[]):int;
+    host(302) function write(piece:int[]):int;
+    host(303) function record(bits:int[]):int;
+
+    function tokens(text:int[],mode:int):int[] {
+        if(mode!=0){Engine.reset();}
+        if(mode==1){return Engine.encode(text);}
+        if(Engine.position()>0){return Engine.continuation(text);}
+        return Engine.prompt(text,mode==0);
+    }
+    function answer(bytes:int[],context:int):void {
+        let ids=this.tokens(bytes,this.option(2));
+        let free=context-Engine.position()-ids.length;
+        if(free<=0){this.overflow();return;}
+        let count=this.option(1);
+        if(count>free){count=free;}
+        this.prompt(ids);
+        let next=Engine.feed(ids);
+        for(let i=0;i<count;i=i+1){
+            this.selected(next);
+            if(Engine.done(next)){this.finish(Engine.position(),1);return;}
+            this.write(Engine.complete(next));
+            if(i+1<count){next=Engine.step(next,true);}
+        }
+        if(this.option(3)!=0){Engine.step(next,false);}
+        this.finish(Engine.position(),0);
+    }
+    // Optional numerical comparison. Dump each complete prediction vector.
+    function capture(tokens:int[]):void {
+        let dst:int[]=arrayFill(248320,0);
+        for(let i=0;i<tokens.length;i=i+1){
+            Engine.step(tokens[i],true);
+            Engine.logits(dst);
+            this.record(dst);
+        }
+    }
+    function run():int {
+        let context=this.option(0);
+        this.start(Engine.initModel());
+        Engine.begin(context);
+        let size=this.receive();
+        while(size>= -2){
+            if(size== -2){Engine.reset();}
+            else if(size>0){
+                IO.check(size<=4096,"Input exceeds 4096 UTF-8 bytes");
+                let data:int[]=arrayFill(size,0);
+                this.read(data);
+                if(this.option(2)==3){this.capture(data);}
+                else{this.answer(data,context);}
+            }
+            size=this.receive();
+        }
+        return 0;
+    }
+}
+export {Terminal}

@@ -1,0 +1,17 @@
+struct Price { amount:int, currency:string }
+component Cell<T> {
+    @instance state { values:T[]=[]; }
+    constructor(first:T){this.values=[first];}
+    function get():T {return this.values[0];}
+    function set(x:T):void {this.values[0]=x;}
+}
+component Probe {
+    function run():int {
+        let item:Price={amount:20,currency:"USD"};
+        let inner=Cell<Price>(item);
+        let outer=Cell<Cell<Price>>(inner);
+        let same:Cell<Price>=outer.get();
+        same.set({amount:42,currency:"EUR"});
+        return inner.get().amount;
+    }
+}

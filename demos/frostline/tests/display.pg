@@ -1,0 +1,51 @@
+import {Build,Jobs} from "packages/build";
+import {Fs,IO,Path,Process,System} from "packages/node";
+import {Assert} from "packages/test";
+
+component Display {
+    function env():string[] {return ["LIBGL_ALWAYS_SOFTWARE=1","SDL_AUDIODRIVER=dummy","LP_NUM_THREADS=4"];}
+    function capture(out:string,engine:string,replay:string):void {
+        let file="demos/frostline/tests/"+replay+".trace";
+        let folder=out+"/"+engine;
+        let flags=engine=="pengu-llvm"?["--native","--frontend","pengu"]:["--"+engine];
+        let args=["-a","-s","-screen 0 1366x768x24","bin/pengu","demo","frostline"];
+        let report=out+"/"+replay+"-"+engine+".log";Fs.mkdir(folder,false);
+        let argv=args.concat(flags).concat(["--replay",file,"--captures",folder]);
+        let status=Process.launch("xvfb-run",argv,".",this.env(),"",report,report,900000);
+        if(status!=0){System.fail(Fs.utf8(report));}
+        if(engine=="pengu-llvm"){
+            let lines=Fs.utf8(report);
+            Assert.includes(lines,"Image client.pgi\n");
+            Assert.includes(lines,"\"engine\":\"llvm\"");
+            Assert.isTrue(lines.includes("\"vm_calls\":0,") || lines.includes("\"vm_calls\":0}"),"unexpected VM calls");
+        }
+        let count=0;
+        for(line of Fs.utf8(file).split("\n")){
+            let fields=line.trim().split(" ").filter(x=>x!="");
+            if(fields.length<4){continue;}
+            let png="/"+fields[3]+".png";
+            Assert.isTrue(Fs.file(folder+png) && Fs.size(folder+png)>0,"missing frame "+folder+png);
+            if(engine!="vm"){Assert.isTrue(Fs.same(out+"/vm"+png,folder+png),"mismatched frame "+folder+png);}
+            count++;
+        }
+        Assert.greaterThan(count,0,"empty recording");
+        IO.print(replay+" "+engine+" "+count+" frames OK");
+    }
+    function compare(out:string):void {
+        for(replay of ["intro","mission"]){
+            for(engine of ["vm","self","native","pengu-llvm","node"]){this.capture(out,engine,replay);}
+        }
+        let dir=out+"/vm/";
+        Assert.isFalse(Fs.same(dir+"closeup.png",dir+"visor.png"),"stationary intro");
+        for(name of Fs.list(dir)){
+            if(name.endsWith(".png")){IO.print(Fs.hash(dir+name)+"  "+name);}
+        }
+        IO.print("Matched all tagged GL frames on VM, LLVM, Node.js and the explicit Pengu compiler aliases.");
+    }
+    function window():void {
+        let argv=["-a","-s","-screen 0 1366x800x24","timeout","420",Process.node(),
+            "platform/node/task.mjs","demos/frostline/tests/input-window.pg"];
+        Build.launch("xvfb-run",argv,".",this.env().concat(["PENGU_TEST_DISPLAY=1"]));
+    }
+}
+export {Display}
