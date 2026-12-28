@@ -5,17 +5,19 @@ import {ModulePath,Dependency} from "./path.pg";
 struct SourceTree {
     text:int[],ends:int[],paths:int[][],links:int[][],
     names:string[],active:bool[],stack:Dependency[],error:int[],
-    wasm:bool,owned:bool,view:bool,user:int,limit:int
+    wasm:bool,simd:bool,owned:bool,view:bool,user:int,limit:int
 }
 
 // A fresh compiler instance owns the graph. The host supplies one file at a
 // time, allowing the same compiler to work with a filesystem or an offline map.
 component Projects {
     function begin(entry:string,target:string,owned:bool,system:bool):SourceTree {
-        if(target!="bytecode" && target!="wasm"){throw "Unknown target";}
+        let simd=target=="wasm-simd";
+        if(!simd && target!="bytecode" && target!="wasm"){throw "Unknown target";}
         let g:SourceTree={text:[],ends:[],paths:[],links:[],names:[],active:[],stack:[],error:[],
-            wasm:target=="wasm",owned:owned,view:entry.endsWith(".pgx"),user:0,limit:SourceBudget.units(system)};
+            wasm:target!="bytecode",simd:simd,owned:owned,view:entry.endsWith(".pgx"),user:0,limit:SourceBudget.units(system)};
         if(g.wasm){
+            if(g.view && simd){throw "The SIMD target requires a .pg entry";}
             if(g.view && g.owned){throw "PGX ownership profile is unavailable";}
             g.stack.push(ModulePath.file("pengu:runtime/strings.pg",-1,0));
             if(g.view){g.stack.push(ModulePath.file("pengu:runtime/dom.pg",-1,0));}

@@ -8,6 +8,8 @@ component PairTests {
     // Run the same verified code with and without grouping. A budget may
     // stop inside a group. Check the exact fault site as well as the result.
     function compare(p:Program,input:string):void {
+        let tape=p.methods[0].tape;
+        p.methods[0].tape=0;
         let code=p.methods[0].code;
         let spans:int[]=[];
         for(q of code){spans.push(q.span);}
@@ -22,9 +24,15 @@ component PairTests {
                 Check.same(single,grouped,"grouped code");
                 Check.number(grouped.id,single.id,"grouped fault method");
                 Check.number(grouped.pc,single.pc,"grouped fault instruction");
+                p.methods[0].tape=tape;
+                let decoded=Check.call(a,"main",input,i);
+                p.methods[0].tape=0;
+                Check.same(single,decoded,"register code");
+                Check.number(decoded.id,single.id,"register fault method");
+                Check.number(decoded.pc,single.pc,"register fault instruction");
                 Arena.release(m);
             }
-        }finally{Runtime.close(a);}
+        }finally{Runtime.close(a);p.methods[0].tape=tape;}
     }
     function assignment(op:Op,first:int):Program {
         let p=Fixture.single([Fixture.local(0),Fixture.local(1),op,Fixture.store(2),

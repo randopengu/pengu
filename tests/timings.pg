@@ -20,6 +20,9 @@ component TimeCheck {
             let ns=Json.num(rt,key);
             Check.expect(jit?ns>0:ns==0,"compile timing "+key);
         }
+        let bytes=Json.num(rt,"vm_plan_bytes");
+        Check.expect(bytes>0 && bytes%16==0 && bytes<=4194304,"dispatch record bytes");
+        Check.expect(Json.num(rt,"vm_plan_methods")==Json.num(rt,"vm_total_methods"),"planned methods");
         Check.expect(Json.num(rt,"compilations")== (jit?1:0),"compile once");
     }
     function main():void {

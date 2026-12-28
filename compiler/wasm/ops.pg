@@ -6,13 +6,13 @@ import {Numbers} from "./numbers.pg";
 import {Windows} from "./windows.pg";
 import {Views} from "./views.pg";
 import {Flow} from "./flow.pg";
-
 import {Updates} from "./updates.pg";
 import {ValuesWasm} from "./values.pg";
 import {Dispatch} from "./dispatch.pg";
 import {Services} from "./services.pg";
 import {Parallel} from "./parallel.pg";
 import {Instructions} from "../instructions.pg";
+import {Lanes} from "./lanes.pg";
 component Ops {
     function aggregate(w:W,op:int,x:int,y:int):void {
         if(op==5){Aggregate.literal(w,x,y,false);}
@@ -79,6 +79,7 @@ component Ops {
     }
     function guarded(w:W,pc:int,start:int):void {
         let end=w.fast;w.fast=0;
+        if(w.c.simd && Lanes.emit(w,pc,start,end)){w.out.push(11);Flow.mark(w,3,0);return;}
         let cursor=w.cursor;
         // The first mark is the conditional exit. Replay the original
         // body and increment in source order. The normal loop handles

@@ -1,0 +1,216 @@
+import {Arena,Allocator,Memory} from "../sys/memory.pg";
+import {Program,Op} from "../image/model.pg";
+import {Pairs} from "./pairs.pg";
+
+// Internal, immutable interpreter records. The verified PGW4 image and its
+// program counters remain authoritative. Each PC has a 16-byte record.
+// Offset 0 is an operation, 1 its source cost, 2 the destination or branch
+// target, 4 and 6 input slots, 8 an optional immediate. Slots are byte
+// offsets into the current 512-cell frame. 4096 means the immediate.
+// Zero records return control to the ordinary checked interpreter.
+// Kinds 1..4 move or branch, 5..18 calculate on integers, 19..28 on
+// decimals, 29..31 apply unary operators. Bit 6 on a calculation means
+// branch on zero. 32..35 access elements and fields, 36..37 push/pop.
+// The remaining kinds reuse the immediate bytes for compact metadata.
+// 38 carries two branch PCs, 39..40 a count, stride and field offset.
+// The verifier limits a method to 8192 instructions, 256 locals and a
+// stack of 256 cells. These limits keep PCs and slot offsets within u16.
+component Tape {
+    function arithmetic(k:int):int {
+        if(k==43){return 5;}
+        if(k==45){return 6;}
+        if(k==42){return 7;}
+        if(k==38){return 8;}
+        if(k==124){return 9;}
+        if(k==94){return 10;}
+        if(k==15420){return 11;}
+        if(k==15934){return 12;}
+        return 0;
+    }
+    function relation(k:int):int {
+        if(k==15677){return 13;}
+        if(k==8509){return 14;}
+        if(k==60){return 15;}
+        if(k==62){return 16;}
+        if(k==15421){return 17;}
+        if(k==15933){return 18;}
+        return 0;
+    }
+    function binary(k:int,t:int):int {
+        if(t!=1 && t!=6){return 0;}
+        let compare=this.relation(k);
+        if(compare!=0){return t==1?compare:compare+10;}
+        let op=this.arithmetic(k);
+        if(t==1){return op;}
+        if(k==47){return 22;}
+        return op>=5 && op<=7?op+14:0;
+    }
+    function unary(k:int,t:int):int {
+        if(k==33){return 31;}
+        if(k!=45){return 0;}
+        if(t==1){return 29;}
+        return t==6?30:0;
+    }
+    function array(q:Op):int {
+        if(q.tag==8){return 32;}
+        if(q.tag==9){return 33;}
+        if(q.tag==13){return 34;}
+        if(q.tag==14){return 35;}
+        if(q.tag==46){return q.y<0?32:34;}
+        return this.ends(q);
+    }
+    function ends(q:Op):int {
+        if(q.tag==6 && q.y==1){return 36;}
+        if(q.tag==6 && q.y==2){return 37;}
+        return 0;
+    }
+    function operation(q:Op):int {
+        let k=q.tag;
+        if(k==4){return 1;}
+        if(k==19){return 2;}
+        if(k==18){return 3;}
+        if(k==20){return 4;}
+        if(k==15){return this.binary(q.x,q.y);}
+        if(k==16){return this.unary(q.x,q.y);}
+        return this.array(q);
+    }
+    // Never jump over a possible entry. A fused prefix contains only
+    // local reads and at most one constant, with no observable effects.
+    function prefix(code:Op[],pc:int):int {
+        let count=0;let literal=false;
+        while(count<3 && Pairs.operand(code[pc+count].tag)){
+            if(code[pc+count].tag!=3){
+                if(literal){return 0;}
+                literal=true;
+            }
+            count++;
+            if(!Pairs.next(code,pc+count)){return 0;}
+        }
+        return count;
+    }
+    function source(p:long,q:Op):int {
+        if(q.tag==3){return q.x*8;}
+        Memory.put64(p+8,q.bits);
+        return 4096;
+    }
+    function input(p:long,code:Op[],pc:int,end:int,i:int):int {
+        let q=code[end];
+        let at=end-q.arity+i;
+        if(at>=pc){return this.source(p,code[at]);}
+        return 8*(256+q.sp-q.arity+i);
+    }
+    function args(p:long,code:Op[],pc:int,end:int):void {
+        let q=code[end];
+        if(q.arity>=1){Memory.put16(p+4,this.input(p,code,pc,end,0));}
+        if(q.arity>=2){Memory.put16(p+6,this.input(p,code,pc,end,1));}
+        if(q.tag==46){
+            let top=8*(256+q.sp);
+            Memory.put16(p+4,q.y<0?top-16:top-8);
+            Memory.put16(p+6,top-8);
+        }
+        if(q.tag==13 || q.tag==14 || (q.tag==46 && q.y>=0)){Memory.put16(p+6,q.y);}
+    }
+    function destination(p:long,code:Op[],pc:int,end:int):int {
+        let q=code[end];let k=q.tag;
+        if(k==18 || k==19){return q.x;}
+        if(k==4){return q.x*8;}
+        if(k==9 || k==14){return this.input(p,code,pc,end,q.arity-1);}
+        return 8*(256+q.sp-q.arity);
+    }
+    function record(p:long,kind:int,cost:int,dest:int):int {
+        Memory.put8(p,kind);Memory.put8(p+1,cost);Memory.put16(p+2,dest);
+        return cost;
+    }
+    function move(p:long,q:Op):int {
+        if(!Pairs.operand(q.tag)){return 1;}
+        Memory.put16(p+4,this.source(p,q));
+        return this.record(p,1,1,(256+q.sp)*8);
+    }
+    // Only infallible numeric instructions can absorb an assignment or
+    // conditional branch. All potential faults end exactly at the last PC.
+    function suffix(p:long,code:Op[],end:int,kind:int,cost:int,dest:int):int {
+        if(kind>=5 && kind<=31 && Pairs.next(code,end+1)){
+            let q=code[end+1];
+            if(q.tag==4){return this.record(p,kind,cost+1,q.x*8);}
+            if(q.tag==19){return this.record(p,kind+64,cost+1,q.x);}
+        }
+        return this.record(p,kind,cost,dest);
+    }
+    // Fuse the canonical backedge with the next counted header. The
+    // header itself remains a normal branch destination. Preserve the
+    // order of writes even when the body changed the counter or limit.
+    function test(code:Op[],h:int,counter:int):bool {
+        if(code[h].tag!=3 || code[h].x!=counter || code[h+1].tag!=3){return false;}
+        let compare=code[h+2];
+        if(compare.tag!=15 || compare.y!=1 || compare.x!=60){return false;}
+        return code[h+3].tag==19 && this.copy(code,h+4,counter);
+    }
+    function copy(code:Op[],at:int,counter:int):bool {
+        return code[at].tag==3 && code[at].x==counter && code[at+1].tag==4;
+    }
+    function increment(code:Op[],pc:int):bool {
+        let a=code[pc+1];let b=code[pc+2];let c=code[pc+3];
+        if((a.tag!=1 && a.tag!=30) || a.x!=1 || a.bits!=1){return false;}
+        if(b.tag!=15 || b.x!=43 || b.y!=1){return false;}
+        return c.tag==4 && c.x==code[pc].x;
+    }
+    function advance(code:Op[],pc:int,p:long):bool {
+        if(pc+4>=code.length || code[pc].tag!=3 || code[pc].sp!=0){return false;}
+        let jump=code[pc+4];let h=jump.x;
+        if(jump.tag!=18 || h>pc-6){return false;}
+        let counter=code[pc].x;
+        if(!this.increment(code,pc) || !this.test(code,h,counter)){return false;}
+        this.record(p,38,11,counter*8);
+        Memory.put16(p+4,code[h+1].x*8);
+        Memory.put16(p+6,code[h+5].x*8);
+        Memory.put16(p+8,h+6);
+        Memory.put16(p+10,code[h+3].x);
+        return true;
+    }
+    // Indexed.span already proved these operands, the logical limit
+    // check and the independent backing-store access. Wider constants
+    // retain that implementation instead of being truncated here.
+    function indexed(code:Op[],pc:int,p:long):int {
+        let q=code[pc];let end=code[pc+8];
+        let stride=code[pc+4].bits;let offset=code[pc+6].bits;
+        if(stride>65535 || offset>65535 || code[pc+2].bits>2147483647){return q.span;}
+        if(q.span==10 && end.tag!=3){return q.span;}
+        Memory.put16(p+4,q.x*8);
+        Memory.put16(p+6,code[pc+1].x*8);
+        Memory.put32(p+8,bridgeNarrow(code[pc+2].bits));
+        Memory.put16(p+12,bridgeNarrow(stride));
+        Memory.put16(p+14,bridgeNarrow(offset));
+        if(q.span==9){return this.record(p,39,9,8*(256+q.sp));}
+        return this.record(p,40,10,8*end.x);
+    }
+    function group(code:Op[],pc:int,p:long):int {
+        let q=code[pc];
+        if(q.sp<0){return 1;}
+        if(q.span>=9){return this.indexed(code,pc,p);}
+        if(q.span==4 && this.advance(code,pc,p)){return 5;}
+        let n=this.prefix(code,pc);
+        let end=pc+n;
+        let kind=this.operation(code[end]);
+        if(kind==0 || n>code[end].arity){return this.move(p,q);}
+        this.args(p,code,pc,end);
+        let dest=this.destination(p,code,pc,end);
+        return this.suffix(p,code,end,kind,n+1,dest);
+    }
+    function plan(p:Program):void {
+        // At most 4 MiB of optional records for the entire program.
+        // Methods that do not fit retain the existing bytecode path.
+        let available=4194304;
+        p.tapeBytes=0;p.tapeMethods=0;
+        for(f of p.methods){
+            let size=f.code.length*16;
+            if(size>available){continue;}
+            let start=Arena.alloc(size);
+            Allocator.memset(start,0,size);
+            let pc=0;
+            while(pc<f.code.length){pc+=this.group(f.code,pc,start+16*pc);}
+            f.tape=start;
+            available-=size;p.tapeBytes+=size;p.tapeMethods++;
+        }
+    }
+}
+export {Tape}

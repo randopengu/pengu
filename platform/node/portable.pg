@@ -1,5 +1,6 @@
 
 import {System,Json,Path,IO,Fs,Project} from "packages/node";
+import {WasmTarget} from "packages/node/wasm-target.pg";
 import {Guest} from "packages/node/instance.pg";
 import {Launch} from "./launch.pg";
 
@@ -23,13 +24,17 @@ component Portable {
         System.require(value==42,"Hello_main failed");
         Json.setInt(report,"hello",value);IO.print(Json.dump(report));
     }
-    function emit(file:string,dest:string,image:bool):void {
+    function emit(file:string,dest:string,image:bool,simd:bool):void {
         if(dest=="" || Fs.directory(dest)){throw "Expected an output filename";}
         if(Fs.file(dest) && Path.real(file)==Path.real(dest)){throw "Choose an output distinct from the source";}
-        let data=Project.entry(file,image);
+        let data=simd?WasmTarget.simd(file):Project.entry(file,image);
         let dir=Path.parent(Path.absolute(dest));Fs.mkdir(dir,false);
         let temporary=Fs.temp(dir)+"/output";
         Fs.binary(temporary,data);Fs.rename(temporary,dest);
+    }
+    function simdOption(command:string,args:string[]):bool {
+        if(command!="wasm" || args.length!=3 || args[2]!="--simd"){return false;}
+        args.pop();return true;
     }
     function run(command:string,args:string[]):int {
         if(command=="self-test" && args.length==0){this.proof();return 0;}
@@ -37,10 +42,11 @@ component Portable {
             let file=Path.absolute(args.shift());
             return Launch.request("standalone",file,args);
         }
+        let simd=this.simdOption(command,args);
         if((command=="wasm" || command=="bytecode") && args.length==2){
-            this.emit(args[0],args[1],command=="bytecode");return 0;
+            this.emit(args[0],args[1],command=="bytecode",simd);return 0;
         }
-        Launch.limit("pengu self-test | run FILE.pg [Component_main] | wasm FILE.pg OUT.wasm | bytecode FILE.pg OUT.pgi");
+        Launch.limit("pengu self-test | run FILE.pg [Component_main] | wasm FILE.pg OUT.wasm [--simd] | bytecode FILE.pg OUT.pgi");
         return 0;
     }
 }

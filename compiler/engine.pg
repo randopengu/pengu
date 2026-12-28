@@ -31,6 +31,8 @@ component Compiler {
         c.systemUnit=systemUnit;
         c.strict=profile>=10;
         c.profile=profile%10;
+        // Profile 5 retains the Web ABI and opts into SIMD128 code generation.
+        if(c.profile==5){c.simd=true;c.profile=1;}
         return this.build(c);
     }
     function compile(src:int[],ends:int[],paths:int[][],links:int[][]):int[] {

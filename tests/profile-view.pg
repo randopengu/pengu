@@ -10,6 +10,8 @@ component ProfilePage {
         Browser.wait(id,".detail:visible");
         Assert.includes(Browser.text(id,".identity"),"A <frame> & B");
         Assert.equal(Browser.count(id,"script"),0);
+        Assert.includes(Browser.text(id,".plan"),"VM dispatch table");
+        Assert.includes(Browser.text(id,".plan"),"This run uses compiled code.");
         Assert.equal(Browser.count(id,".phases .track i"),3);
         Assert.includes(Browser.text(id,".phases"),"LLVM optimization");
         Assert.equal(Browser.count(id,".function-row"),2);

@@ -55,6 +55,7 @@ export function filePorts(mem,proj,out,log) {
       return result;
     },
     Project_entry:(p,bytecode)=>array(project(dirname(input(p)),proj.compiler).bytes(input(p),!!bytecode)),
+    WasmTarget_simd:p=>array(project(dirname(input(p)),proj.compiler).compile(input(p),'wasm-simd')),
     Project_compile:(folder,path,bytecode)=>
       array(project(inside(proj.base,string(folder)),proj.compiler).bytes(string(path),!!bytecode)),
     Project_system:(c,p,backend)=>{

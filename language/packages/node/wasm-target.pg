@@ -1,0 +1,5 @@
+// Optional compiler host port. Ordinary Node apps keep their existing imports.
+component WasmTarget {
+    wasm function simd(file:string):int[];
+}
+export {WasmTarget}

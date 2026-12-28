@@ -1,0 +1,34 @@
+import {W,Bytes} from "./bytes.pg";
+import {Simd} from "./simd.pg";
+import {Numbers} from "./numbers.pg";
+
+// The accepted expression has no stores. Its only changing scalar locals
+// are the induction variables and, for a reduction, the accumulator.
+component LaneInput {
+    function integer(w:W,slot:int):bool {
+        return w.c.code[w.c.methods[w.method].slots+slot]==1;
+    }
+    function scalar(w:W,p:int,slot:int,acc:int):bool {
+        let a=w.c.code;
+        if(slot==a[p+1] || slot==acc){return false;}
+        return slot==w.root || slot!=a[p+12];
+    }
+    function emit(w:W,slot:int,at:int):void {
+        if(slot!=w.root){Bytes.get(w,slot);Simd.vector(w,17);return;}
+        Bytes.get(w,w.local);Simd.vector(w,17);Simd.vector(w,12);
+        let i=0;
+        while(i<4){Numbers.raw32(w.out,at+i);i=i+1;}
+        Simd.vector(w,174);
+    }
+    function address(w:W,ptr:int,shift:int):void {
+        Bytes.get(w,ptr);Bytes.get(w,w.local+2);w.out.push(106);
+        if(shift<0){Bytes.val(w,shift*4);w.out.push(106);}
+    }
+    function load(w:W,i:int,at:int):void {
+        let ptr=w.views[i];
+        let low=w.lows[(ptr-w.local-8-w.c.methods[w.method].futureCount)/2];
+        this.address(w,ptr,low);
+        Simd.vector(w,0);Bytes.u(w,2);Bytes.u(w,4+(w.shifts[i]-low+at)*4);
+    }
+}
+export {LaneInput}

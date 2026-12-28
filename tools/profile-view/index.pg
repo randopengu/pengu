@@ -8,15 +8,25 @@ import {FlameGraph} from "./chart.pg";
 import {Fragments} from "./fragments.pg";
 
 component ProfileView {
+    function plan(doc:int):string {
+        let fields=["vm_plan_bytes","vm_plan_methods","vm_total_methods"];
+        for(key of fields){if(Json.get(doc,key)==0){return "";}}
+        let size=Metric.bytes(Metric.number(doc,fields[0]));
+        let used=Metric.count(Metric.number(doc,fields[1]));
+        let total=Metric.count(Metric.number(doc,fields[2]));
+        let note=Json.str(doc,"tier")=="vm"?"Profiling uses instruction-by-instruction execution.":"This run uses compiled code.";
+        return "VM dispatch table · "+size+" for "+used+" of "+total+" functions. "+note;
+    }
     function header(view:Overview):Binding[] {
         let doc=view.data;
         let runs=Json.num(doc,"runs");let tier=Json.str(doc,"tier");
         let entry=Json.str(doc,"entry");
         let elapsed=view.elapsed;
         let label=Json.get(doc,"label")==0?"":Json.str(doc,"label");
-        let build=Metric.number(doc,"compile_ns");
+        let build=Metric.number(doc,"compile_ns");let plan=this.plan(doc);
         let legacy=tier=="llvm" && !Compilation.visible(doc);
         return [
+            Bind.text("plan",plan),Bind.flag("noPlan",plan==""),
             Bind.text("entry",Metric.method(entry)),Bind.text("symbol",entry),
             Bind.text("tier",tier=="llvm"?"LLVM JIT":"VM"),
             Bind.text("label",label),Bind.flag("noLabel",label==""),

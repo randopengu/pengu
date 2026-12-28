@@ -1,0 +1,67 @@
+component LaneCases {
+    state { output:int[]=[]; }
+    function source(n:int,seed:int):int[] {
+        let a=arrayFill(n,0);
+        for(i in 0..n){a[i]=seed*53+i*1500000031;}
+        return a;
+    }
+    function item(i:int):int {return this.output[i];}
+    function checksum(data:int[]):int {
+        let h=17;
+        for(v of data){h=(h*31)^v;}
+        return h;
+    }
+    function passes(n:int,start:int,seed:int,same:int):int {
+        let x=this.source(53,seed);
+        let y=same!=0?x:arrayFill(53,31);
+        let z=this.source(53,seed*5);
+        this.output=y;
+        for(i in 0..n){
+            let j=start+i;
+            y[j]=(((x[j-1]*5+x[j+2]-x[j])>>3)^(z[j]<<35))|17;
+        }
+        return this.checksum(y);
+    }
+    function inPlace(n:int,seed:int):int {
+        let a=this.source(53,seed);
+        for(i in 0..n){a[i]=((a[i]^7)*1500000031+27)&2147483647;}
+        return this.checksum(a);
+    }
+    function carry(n:int,seed:int):int {
+        let a=this.source(53,seed);
+        for(i in 1..n){a[i]=(a[i-1]*31+a[i])>>2;}
+        return this.checksum(a);
+    }
+    function fold(n:int,seed:int):int {
+        let a=this.source(57,seed);let b=this.source(57,seed*19);
+        let sum=seed;let product=seed|1;let delta=123456789;
+        let ones= -1;let bits=17;let parity=0;
+        for(i in 0..n){sum+=a[i]*b[i];}
+        for(i in 0..n){product=product*(a[i]|1);}
+        for(i in 1..n){delta=delta-(a[i+1]-b[i-1]);}
+        for(i in 0..n){ones=ones&(a[i]|123);}
+        for(i in 0..n){bits=bits|(a[i]&65535);}
+        for(i in 0..n){parity=parity^((a[i]+i)*seed);}
+        return (((((sum*31+product)*31+delta)*31+ones)*31+bits)*31+parity);
+    }
+    function scalar(n:int,seed:int):int {
+        let a=this.source(53,seed);let r=seed;
+        for(i in 0..n){r=r*31+a[i];}
+        for(i in 0..n){r=r+(r^a[i]);}
+        return r;
+    }
+    function offsets(n:int,base:int,seed:int):int {
+        let a=this.source(61,seed);let b=arrayFill(61,0);
+        for(k in 0..n){
+            let i=k+base;
+            b[i]=(a[i]*seed+i)^base;
+        }
+        return this.checksum(b);
+    }
+    function divide(n:int,seed:int):int {
+        let a=this.source(53,seed);
+        for(i in 0..n){a[i]=a[i]/17;}
+        return this.checksum(a);
+    }
+}
+export {LaneCases}

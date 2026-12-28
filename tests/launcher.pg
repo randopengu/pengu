@@ -1,4 +1,4 @@
-import {Fs,IO,Process,Project} from "packages/node";
+import {Fs,IO,Process,Project,System} from "packages/node";
 import {Check} from "./check.pg";
 
 component LauncherCheck {
@@ -17,8 +17,25 @@ component LauncherCheck {
         let result=Check.command(root,Process.node(),args);
         Check.equal(Check.trim(result.stdout),want,"prebuilt dispatcher");
     }
+    function paths(root:string):void {
+        if(System.os()=="win32" || !Fs.executable("/bin/sh")){return;}
+        let dir=root+"/client folder";
+        Fs.mkdir(dir,false);
+        Fs.copy(Check.file("bin/pengu"),root+"/bin/pengu");
+        Fs.symlink(Process.node(),root+"/bin/node");
+        let args=["node","../sample.wasm","Hello_main"];
+        // A direct launch with a bundled Node needs only shell builtins.
+        let plain=Check.command(dir,"/bin/sh",["../bin/pengu"].concat(args),0,10000,true);
+        Check.equal(Check.trim(plain.stdout),"42","bundled Node with empty PATH");
+
+        // A relative link target is relative to the link's directory.
+        Check.command(root,"ln",["-s","bin/pengu","first link"]);
+        Check.command(dir,"ln",["-s","../first link","second link"]);
+        let linked=Check.command(dir,"/bin/sh",["./second link"].concat(args));
+        Check.equal(Check.trim(linked.stdout),"42","relative launcher links");
+    }
     function main():void {
-        let root=Check.temp();
+        let root=Check.temp()+"/SDK with spaces";
         this.host(root);
         let cached=root+"/bin/pengu-launch.wasm";
         Fs.binary(root+"/fresh.wasm",Project.compile(Check.file("."),"platform/node/cli.pg",false));
@@ -26,10 +43,17 @@ component LauncherCheck {
         Fs.binary(root+"/sample.wasm",Project.entry(Check.file("bootstrap/check.pg"),false));
         this.launch(root,"42");
 
+        this.paths(root);
         let source=root+"/platform/node/cli.pg";
         Fs.write(source,"component Launcher {function request():string{return \"null\";}} export {Launcher}");
         this.launch(root,"");
         Fs.copy(Check.file("platform/node/cli.pg"),source);
+        this.launch(root,"42");
+        let dep=root+"/platform/node/launch.pg";
+        Fs.write(dep,"invalid dependency");
+        let failed=Check.command(root,Process.node(),["tools/portable.mjs","node","sample.wasm","Hello_main"],-1);
+        Check.expect(failed.stderr.includes("launch.pg"),"changed dependency invalidates the launcher");
+        Fs.copy(Check.file("platform/node/launch.pg"),dep);
         this.launch(root,"42");
         Fs.write(cached,"broken image");
         this.launch(root,"42");

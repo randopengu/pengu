@@ -2,14 +2,19 @@
 set -eu
 # Native applications can start directly, even without a Node installation.
 file=$0
-while [ -L "$file" ]; do
+while :; do
+    case "$file" in
+        */*) dir=${file%/*} ;;
+        *) dir=. ;;
+    esac
+    [ -L "$file" ] || break
     link=$(readlink "$file")
     case "$link" in
-      /*) file=$link ;;
-      *) file=$(dirname "$file")/$link ;;
+        /*) file=$link ;;
+        *) file=$dir/$link ;;
     esac
 done
-root=$(CDPATH='' cd -P "$(dirname "$file")/.." && pwd)
+root=$(CDPATH='' cd -P "$dir/.." && pwd -P)
 node=${PENGU_NODE:-"$root/bin/node"}
 if [ -z "${PENGU_NODE:-}" ] && [ ! -x "$node" ]; then node=node; fi
 case "${1:-}" in

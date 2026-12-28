@@ -69,6 +69,11 @@ component Report {
         this.number(w,"jit_optimize_ns",c.optimizeNs);
         this.number(w,"jit_codegen_ns",c.codegenNs);
     }
+    function dispatchPlan(w:Writer,p:Program):void {
+        this.number(w,"vm_plan_bytes",p.tapeBytes);
+        this.number(w,"vm_plan_methods",p.tapeMethods);
+        this.number(w,"vm_total_methods",p.methods.length);
+    }
     function runtime(w:Writer,rt:Session):void {
         let c=rt.counters;
         Out.raw(w,"{\"last_llvm_ir_bytes\":");Out.number(w,c.bytes);
@@ -76,6 +81,7 @@ component Report {
         this.number(w,"compilations",c.compilations);this.number(w,"compiled_functions",c.functions);
         Out.raw(w,",\"compile_ms\":");Out.real(w,Convert.fromLong(c.compileNs)/1000000.0);
         this.compilation(w,rt);
+        this.dispatchPlan(w,rt.r.p);
         this.number(w,"reloads",c.reloads);this.number(w,"reused_kernels",c.reused);
         this.number(w,"invalidated_kernels",c.invalidated);
         this.number(w,"osr_compilations",rt.loops.compilations);this.number(w,"osr_entries",rt.loops.entries);

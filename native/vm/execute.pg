@@ -1,3 +1,4 @@
+import {Registers} from "./registers.pg";
 import {Pairs} from "./pairs.pg";
 import {Profiler} from "./profile.pg";
 import {Trace} from "../debug/state.pg";
@@ -49,6 +50,10 @@ component VM {
         else{Operations.other(r,q,at);}
         return next;
     }
+    function other(r:Run,id:int,q:Op,base:int,at:int,next:int):int {
+        if(q.tag==20){return next;}
+        return this.action(r,id,q,base,at,next);
+    }
     function branches(k:int):bool {return k==18 || k==19;}
     function branch(r:Run,q:Op,at:int,next:int):int {
         if(q.tag==18 || r.cells[at]==0){return q.x;}
@@ -84,9 +89,21 @@ component VM {
         return q.span>0 && !traced && fuel>=q.span;
     }
     function interpret(r:Run,id:int,base:int):long {
+        let plan=r.p.methods[id].tape;
+        if(r.osr!=0 || r.debug!=0 || r.profile!=0 || r.points.length!=0){plan=0;}
+        return this.dispatch(r,id,base,plan);
+    }
+    function advance(r:Run,plan:long,frame:long,pc:int):int {
+        if(plan==0){return pc;}
+        return Registers.walk(r,plan,frame,pc);
+    }
+    function dispatch(r:Run,id:int,base:int,plan:long):long {
         let code=r.p.methods[id].code;let pc=0;
         let traced=r.points.length!=0;
+        let frame=r.framePtr+base*8;
         while(r.status==0){
+            pc=this.advance(r,plan,frame,pc);
+            if(r.status!=0){break;}
             let q=code[pc];
             if(this.ready(q,traced,r.fuel)){pc=Pairs.apply(r,code,pc,base,q);continue;}
             if(!this.step(r,id,pc,base,traced)){break;}
@@ -95,13 +112,12 @@ component VM {
             pc++;
             if(k<=16){Operations.value(r,q,base,at);continue;}
             if(k==21){return r.cells[at];}
-            if(k==20){continue;}
             if(this.branches(k)){
                 let to=this.branch(r,q,at,pc);
                 if(this.osr(r,id,to,pc)){return OSR.resume(r,id,base,to);}
                 pc=to;continue;
             }
-            pc=this.action(r,id,q,base,at,pc);
+            pc=this.other(r,id,q,base,at,pc);
         }
         State.record(r,id,pc>0?pc-1:0);
         return 0;

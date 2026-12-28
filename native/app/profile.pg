@@ -84,6 +84,7 @@ component ProfileReport {
         Report.number(w,"max_depth",p.peak);
         Report.number(w,"compile_ns",rt.counters.compileNs);
         Report.compilation(w,rt);
+        Report.dispatchPlan(w,r.p);
         Report.number(w,"worker_items",rt.counters.workers[4]+rt.counters.workers[5]);
         let duration:long=0;let bytes:long=0;
         for(v of p.methods){duration+=v.selfNs;bytes+=v.bytes;}

@@ -1,0 +1,177 @@
+import {Arena,Allocator,Memory} from "../sys/memory.pg";
+import {Runtime,Session} from "../vm/runtime.pg";
+import {Reload} from "../vm/reload.pg";
+import {Profiler} from "../vm/profile.pg";
+import {Model,Program,Op} from "../image/model.pg";
+import {Verify} from "../image/verify.pg";
+import {Check,Fixture} from "./check.pg";
+import {Source} from "./source.pg";
+
+// Compare complete calls and interrupted prefixes. The two sessions
+// have separate program storage, guest heaps and call frames.
+component RegisterTests {
+    function step(a:Session,b:Session,input:string,fuel:int):void {
+        let before=Check.call(a,"main",input,fuel);
+        let after=Check.call(b,"main",input,fuel);
+        Check.same(before,after,"VM register dispatch");
+        Check.number(after.id,before.id,"fault method");
+        Check.number(after.pc,before.pc,"fault instruction");
+        Check.number(b.r.used,a.r.used,"guest heap extent");
+        Check.number(b.r.logs.length,a.r.logs.length,"printed before a fault");
+        for(i in 0..a.r.logs.length){Check.text(b.r.logs[i],a.r.logs[i],"printed value");}
+        let same=Allocator.memcmp(a.r.dataPtr,b.r.dataPtr,a.r.used*8);
+        Check.number(same,0,"guest heap after interruption");
+    }
+    function compare(text:string,input:string):void {
+        let mark=Arena.mark();
+        let words=Source.words(text);
+        let old=Source.image(words);let current=Source.image(words);
+        for(f of old.methods){f.tape=0;}
+        let found=false;
+        for(f of current.methods){
+            for(i in 0..f.code.length){
+                if(f.tape!=0 && Memory.get8(f.tape+16*i+1)>1){found=true;}
+            }
+        }
+        Check.ok(found,"decoded multi-instruction group");
+        let a=Runtime.open(old,2,0,0,2);let b=Runtime.open(current,2,0,0,2);
+        try{
+            let limit=Check.call(a,"main",input,4096);
+            Check.ok(limit.fuel>0,"bounded VM fixture");
+            let m=Arena.mark();
+            for(i in 1..4098-bridgeNarrow(limit.fuel)){
+                this.step(a,b,input,i);
+                Arena.release(m);
+            }
+            Check.number(b.counters.jitCalls,0,"interpreter only");
+            Check.number(b.counters.compilations,0,"no JIT kernels");
+        }finally{Runtime.close(a);Runtime.close(b);Arena.release(mark);}
+    }
+    function numeric():void {
+        this.compare("function main(x:int):int {let v=x;for(i in 0..8){v=((v+i)*13-11)^(i<<x);if(v<0){v= -v;}}return v>>3;}","[-2147483648]");
+        this.compare("function main(y:decimal):decimal {let x= -y;for(i in 0..4){x=(x+y)*0.5;if(x<=y){x=1.0-x;}}return x/3.0;}","[3.5]");
+        this.compare("function main(x:int):int {let a=x*2;let b=a-x;return 7/(b-x);}","[7]");
+        this.compare("function main(x:int):int {let y=x+1;while(y<14){y=y+3;}return y==16?1:0;}","[3]");
+    }
+    function arrays():void {
+        let body="function main(a:int[],i:int):int {let b=a;a.push(15);b[i]+=7;return a.pop()+b[i];}";
+        this.compare(body,"[[1,2,3],1]");
+        this.compare(body,"[[1,2,3],-1]");
+        this.compare(body,"[[1,2,3],3]");
+        this.compare("function main():int {let a:int[]=[];for(i in 0..9){a.push(3*i);}let v=0;while(a.length>0){v+=a.pop();}return v;}","[]");
+        this.compare("function main():int {let a=[1,2];a[0]=a[1];a.pop();a.pop();return a.pop();}","[]");
+    }
+    function members():void {
+        this.compare("struct Pair {a:int,b:int} function main():int {let t:Pair={a:1,b:2};t.a+=t.b;t.b=8;return t.a*t.b;}","[]");
+        this.compare("component Test {function fail(x:int):int {if(x<7){throw \"small\";}return x+1;} function main():int {let t=1;try{t=this.fail(t);}catch(e){t=t*3;}return t;}}export {Test}","[]");
+    }
+    function replace():void {
+        let first=Source.compile("function main(x:int):int{return x*9+3;}");
+        let second=Source.compile("function main(x:int):int{return x*5-3;}");
+        let a=Runtime.open(first,2,0,0,2);
+        try{
+            Check.value(a,"main","30","[3]");
+            let b=Reload.replace(a,second);
+            try{
+                Check.value(b,"main","12","[3]");
+                let p=Profiler.open(b.r,true);
+                Check.value(b,"main","12","[3]");
+                Check.number(p.methods[0].hits,1,"profile method hit");
+            }finally{Runtime.close(b);}
+        }finally{Runtime.close(a);}
+    }
+    // Last local, last operand slot and last instruction in the limits
+    // accepted by the verifier. A jump separates the loads and reduction.
+    function capacity():void {
+        let code:Op[]=[Fixture.intValue(255),Fixture.store(255)];
+        for(i in 0..255){code.push(Fixture.intValue(i));}
+        code.push(Fixture.local(255));code.push(Fixture.op(18,7936));
+        while(code.length<7936){code.push(Fixture.op(22));}
+        for(i in 0..255){code.push(Fixture.binary(43));}
+        code.push(Fixture.ret());
+        let p=Fixture.single(code);
+        p.methods[0].locals=arrayFill(256,1);
+        Verify.program(p);
+        let s=Runtime.open(p,2,0,0,2);
+        try{
+            Check.number(Check.value(s,"main","32640","[]",515).fuel,0,"exact frame budget");
+            let short=Check.call(s,"main","[]",514);
+            Check.number(short.status,1,"last operation budget");
+            Check.number(short.pc,8190,"last successful instruction");
+        }finally{Runtime.close(s);}
+    }
+    function prefixes(p:Program,args:string,n:int):void {
+        let f=p.methods[0];let plan=f.tape;
+        let a=Runtime.open(p,2,0,0,2);let b=Runtime.open(p,2,0,0,2);
+        let m=Arena.mark();
+        try{
+            for(i in 1..n+1){
+                f.tape=0;let single=Check.call(a,"main",args,i);
+                f.tape=plan;let decoded=Check.call(b,"main",args,i);
+                Check.same(single,decoded,"loop prefix");
+                Check.number(decoded.pc,single.pc,"loop fault site");
+                Check.number(b.r.logs.length,a.r.logs.length,"interrupted loop logs");
+                for(j in 0..a.r.logs.length){Check.text(b.r.logs[j],a.r.logs[j],"loop output");}
+                for(j in 0..f.locals.length){Check.number(b.r.cells[j],a.r.cells[j],"interrupted local");}
+                Arena.release(m);
+            }
+        }finally{f.tape=plan;Runtime.close(a);Runtime.close(b);}
+    }
+    // Test a limit aliased by the body, a copy into the counter itself,
+    // a write before a backedge and a print preceding fuel exhaustion.
+    function loop(dest:int,changed:int):void {
+        let code=[Fixture.local(0),Fixture.store(2),Fixture.local(1),Fixture.store(3),
+            Fixture.local(2),Fixture.local(3),Fixture.binary(60),Fixture.op(19,21),
+            Fixture.local(2),Fixture.store(dest),Fixture.local(2),Fixture.op(24,1),
+            Fixture.local(changed),Fixture.intValue(1),Fixture.binary(45),Fixture.store(changed),
+            Fixture.local(2),Fixture.intValue(1),Fixture.binary(43),Fixture.store(2),Fixture.op(18,4),
+            Fixture.local(2),Fixture.ret()];
+        let p=Fixture.single(code);let f=p.methods[0];
+        f.params=2;f.locals=[1,1,1,1,1];
+        Verify.program(p);
+        Check.number(Memory.get8(f.tape+16*16+1),11,"combined backedge and loop test");
+        this.prefixes(p,"[-2,7]",152);
+        this.prefixes(p,"[9,7]",15);
+        this.prefixes(p,"[2147483646,2147483647]",88);
+    }
+    function invalidReferences():void {
+        let p=Fixture.single([Fixture.local(0),Fixture.intValue(0),Fixture.op(8,1001),Fixture.ret()]);
+        p.methods[0].params=1;p.methods[0].locals=[1001];Verify.program(p);
+        let s=Runtime.open(p,2,0,0,2);
+        try{
+            for(ref of [-1,0,1,99]){
+                Runtime.begin(s,4);s.r.cells[0]=ref;s.r.used=1;
+                s.r.data[0]= -1;
+                Runtime.invoke(s,0);
+                Check.number(s.r.status,5,"bad host array reference");
+                Check.number(s.r.faultPc,2,"bad reference access");
+                Check.number(s.r.fuel,1,"bad reference fuel");
+            }
+        }finally{Runtime.close(s);}
+    }
+    function full():void {
+        let p=Model.program();
+        for(i in 0..32){
+            let code=arrayFill(8192,Fixture.op(22));
+            code[0]=Fixture.intValue(i);code[1]=Fixture.ret();
+            Fixture.add(p,"m"+i,code);
+        }
+        let fallback=Fixture.add(p,"main",[Fixture.intValue(41),Fixture.intValue(1),Fixture.binary(43),Fixture.ret()]);
+        Verify.program(p);
+        Check.number(p.tapeBytes,4194304,"exact VM dispatch budget");
+        Check.number(p.tapeMethods,32,"planned function count");
+        Check.ok(p.methods[31].tape!=0,"last method inside record budget");
+        Check.number(fallback.tape,0,"no extra records beyond the limit");
+        let s=Runtime.open(p,2,0,0,2);
+        try{Check.value(s,"m31","31");Check.value(s,"main","42");}
+        finally{Runtime.close(s);}
+    }
+    function run():void {
+        let m=Arena.mark();
+        this.capacity();Arena.release(m);
+        this.numeric();this.arrays();this.members();this.replace();Arena.release(m);
+        this.loop(4,3);this.loop(3,2);this.loop(2,3);Arena.release(m);
+        this.invalidReferences();this.full();Arena.release(m);
+    }
+}
+export {RegisterTests}

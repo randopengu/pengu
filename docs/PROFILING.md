@@ -124,6 +124,9 @@ are included, regardless of `--top`.
 | `entry`, `image_sha256`, `tier`, `runs`, `functions_only` | Qualified entry, verified image identity, actual VM or LLVM tier, attempted invocations and probe mode |
 | `duration_ns`, `compile_ns`, `max_depth` | Sum of coordinator self times, separate runtime compilation time and peak stack depth |
 | `arena_bytes` | Bytes claimed from the guest arena after argument setup. Includes headers, copies and backing arrays. Excludes host memory, RSS and retained state from earlier calls |
+| `vm_plan_bytes` | Payload of the VM dispatch tables created during verification, in bytes. Excludes page overhead and per-method pointers |
+| `vm_plan_methods` | Number of methods with a dispatch table, including methods that did not run |
+| `vm_total_methods` | Method count of the loaded program |
 | `jit_prepare_ns` | Main entry compilation outside LLVM optimization and code generation, including IR generation, parsing and verification |
 | `jit_optimize_ns` | Target configuration and the LLVM optimization pipeline |
 | `jit_codegen_ns` | MCJIT engine creation and lookup of the executable entry point |

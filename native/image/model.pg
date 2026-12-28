@@ -12,7 +12,7 @@ struct Func {
     pre:int, post:int, names:string[], code:Op[], locals:int[], defaults:Initial[],
     owner:int, factory:bool, derived:bool, tasks:bool,
     slots:int[], modes:int[], bindings:string[], lines:int[],
-    edges:int[], kernel:bool, bound:int
+    edges:int[], kernel:bool, bound:int, tape:long
 }
 struct Signature { types:int[], result:int }
 struct Closure { ty:int, target:int, captures:int[] }
@@ -20,12 +20,13 @@ struct Effect { slot:int, target:int }
 struct Program {
     version:int, strict:bool, records:FieldList[], globals:Global[], methods:Func[],
     enums:FieldList[], sums:int[][], signatures:Signature[], closures:Closure[],
-    lifecycle:int[], effects:Effect[], entries:string[], publicIds:int[]
+    lifecycle:int[], effects:Effect[], entries:string[], publicIds:int[],
+    tapeBytes:int, tapeMethods:int
 }
 component Model {
     function program():Program {
         let p:Program={version:4,strict:false,records:[],globals:[],methods:[],enums:[],
-            sums:[],signatures:[],closures:[],lifecycle:[],effects:[],entries:[],publicIds:[]};
+            sums:[],signatures:[],closures:[],lifecycle:[],effects:[],entries:[],publicIds:[],tapeBytes:0,tapeMethods:0};
         return p;
     }
     function fields(name:string):FieldList {
@@ -35,7 +36,7 @@ component Model {
         let f:Func={name:name,alias:"",visibility:0,result:3,params:0,line:0,
             pre:0,post:0,names:[],code:[],locals:[],defaults:[],owner:0,
             factory:false,derived:false,tasks:false,slots:[],modes:[],bindings:[],
-            lines:[],edges:[],kernel:false,bound:0};
+            lines:[],edges:[],kernel:false,bound:0,tape:0};
         return f;
     }
     function op(tag:int):Op {

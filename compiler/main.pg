@@ -14,6 +14,7 @@ component Link {
         if(g.stack.length!=0){throw "Incomplete module graph";}
         if(g.wasm){
             let profile=g.view?4:g.owned?11:1;
+            if(g.simd){profile=profile+4;}
             return Compiler.web(g.text,g.ends,g.paths,g.links,g.user,profile);
         }
         if(g.owned){return Compiler.compileOwned(g.text,g.ends,g.paths,g.links);}

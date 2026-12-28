@@ -1,3 +1,4 @@
+import {Tape} from "../vm/tape.pg";
 import {Pairs} from "../vm/pairs.pg";
 import {State} from "../vm/state.pg";
 import {Wire} from "../vm/wire.pg";
@@ -106,7 +107,7 @@ component Verify {
     }
     function reset(p:Program):void {
         for(f of p.methods){
-            f.kernel=false;f.bound=0;f.edges.resize(0,0);
+            f.kernel=false;f.bound=0;f.tape=0;f.edges.resize(0,0);
             for(q of f.code){q.sp= -1;q.arity=0;q.block=false;q.span=0;}
         }
     }
@@ -129,6 +130,7 @@ component Verify {
         Graph.links(p);
         Graph.check(p);
         for(f of p.methods){Pairs.plan(f.code);}
+        Tape.plan(p);
     }
 }
 export {Verify,Budget}

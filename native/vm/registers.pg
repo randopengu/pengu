@@ -1,0 +1,129 @@
+import {Memory,Pointer} from "../sys/memory.pg";
+import {Arrays} from "./arrays.pg";
+import {Run} from "./state.pg";
+
+// Only Tape.plan constructs records. The operands refer to verified
+// frame slots, never to guest-supplied addresses. The guest heap still
+// uses Arrays, including its alias, descriptor, limit and fuel checks.
+component Registers {
+    function arg(p:long,frame:long,offset:int):long {
+        if(offset==4096){return Memory.get64(p+8);}
+        return Memory.get64(frame+offset);
+    }
+    function integer(k:int,a:int,b:int):long {
+        if(k==5){return bridgeZeroExtend(a+b);}
+        if(k==6){return bridgeZeroExtend(a-b);}
+        if(k==7){return bridgeZeroExtend(a*b);}
+        if(k==8){return bridgeZeroExtend(a&b);}
+        if(k==9){return bridgeZeroExtend(a|b);}
+        if(k==10){return bridgeZeroExtend(a^b);}
+        if(k==11){return bridgeZeroExtend(a<<b);}
+        return bridgeZeroExtend(a>>b);
+    }
+    function relation(k:int,x:long,y:long):long {
+        if(k==13){return Pointer.boolean(x==y);}
+        if(k==14){return Pointer.boolean(x!=y);}
+        let a=bridgeNarrow(x);let b=bridgeNarrow(y);
+        if(k==15){return Pointer.boolean(a<b);}
+        if(k==16){return Pointer.boolean(a>b);}
+        if(k==17){return Pointer.boolean(a<=b);}
+        return Pointer.boolean(a>=b);
+    }
+    function real(k:int,a:decimal,b:decimal):long {
+        if(k==19){return Pointer.number(a+b);}
+        if(k==20){return Pointer.number(a-b);}
+        if(k==21){return Pointer.number(a*b);}
+        if(k==22){return Pointer.number(a/b);}
+        if(k==23){return Pointer.boolean(a==b);}
+        if(k==24){return Pointer.boolean(a!=b);}
+        if(k==25){return Pointer.boolean(a<b);}
+        if(k==26){return Pointer.boolean(a>b);}
+        if(k==27){return Pointer.boolean(a<=b);}
+        return Pointer.boolean(a>=b);
+    }
+    function math(k:int,a:long,b:long):long {
+        if(k<=12){return this.integer(k,bridgeNarrow(a),bridgeNarrow(b));}
+        if(k<=18){return this.relation(k,a,b);}
+        if(k<=28){return this.real(k,Pointer.real(a),Pointer.real(b));}
+        if(k==29){return bridgeZeroExtend(-bridgeNarrow(a));}
+        if(k==30){return a^ -9223372036854775808;}
+        return a^1;
+    }
+    function element(r:Run,p:long,frame:long,k:int,dest:int):void {
+        let h=this.arg(p,frame,Memory.get16(p+4));
+        let b=Memory.get16(p+6);
+        let index:long=b;
+        if(k<34){index=this.arg(p,frame,b);}
+        if((k&1)==0){Memory.put64(frame+dest,Arrays.get(r,h,index));}
+        else{Arrays.set(r,h,index,this.arg(p,frame,dest));}
+    }
+    function ends(r:Run,p:long,frame:long,k:int,dest:int):void {
+        let h=this.arg(p,frame,Memory.get16(p+4));
+        let b=this.arg(p,frame,Memory.get16(p+6));
+        Memory.put64(frame+dest,Arrays.method(r,k-35,h,b,0));
+    }
+    function scalar(p:long,frame:long,k:int,dest:int,pc:int):int {
+        if(k==3){return dest;}
+        if(k==4){return pc;}
+        let a=this.arg(p,frame,Memory.get16(p+4));
+        if(k==2){return a==0?dest:pc;}
+        let value=a;
+        if(k!=1){
+            let b=this.arg(p,frame,Memory.get16(p+6));
+            value=this.math(k&63,a,b);
+            if(k>=64){return value==0?dest:pc;}
+        }
+        Memory.put64(frame+dest,value);
+        return pc;
+    }
+    // An exit skips the copy of the new induction variable, so refund
+    // exactly two of the eleven instructions reserved by the dispatch.
+    function advance(p:long,frame:long,dest:int):bool {
+        let next=bridgeNarrow(Memory.get64(frame+dest))+1;
+        Memory.put64(frame+dest,bridgeZeroExtend(next));
+        let limit=bridgeNarrow(Memory.get64(frame+Memory.get16(p+4)));
+        if(next>=limit){return false;}
+        Memory.put64(frame+Memory.get16(p+6),bridgeZeroExtend(next));
+        return true;
+    }
+    function indexed(r:Run,p:long,frame:long,k:int,dest:int):bool {
+        let i=Memory.get64(frame+Memory.get16(p+6));
+        if(i>=Memory.get32(p+8)){r.status=5;return false;}
+        let n=bridgeNarrow(i)*Memory.get16(p+12)+Memory.get16(p+14);
+        let h=Memory.get64(frame+Memory.get16(p+4));
+        if(k==39){Memory.put64(frame+dest,Arrays.get(r,h,bridgeZeroExtend(n)));}
+        else{Arrays.set(r,h,bridgeZeroExtend(n),Memory.get64(frame+dest));}
+        return true;
+    }
+    function ordinary(k:int):bool {return k<32 || k>=64;}
+    // A short budget falls back before the first instruction of a
+    // group. The old interpreter can stop at any PC inside that group.
+    function walk(r:Run,tape:long,frame:long,start:int):int {
+        let pc=start;let fuel=r.fuel;
+        while(r.status==0){
+            let p=tape+pc*16;
+            let k=Memory.get8(p);
+            let n=Memory.get8(p+1);
+            if(k==0 || fuel<n){break;}
+            let dest=Memory.get16(p+2);
+            pc+=n;fuel-=n;
+            if(this.ordinary(k)){
+                pc=this.scalar(p,frame,k,dest,pc);
+            }else if(k<36){
+                this.element(r,p,frame,k,dest);
+            }else if(k==38){
+                if(this.advance(p,frame,dest)){pc=Memory.get16(p+8);}
+                else{pc=Memory.get16(p+10);fuel+=2;}
+            }else if(k>=39){
+                if(!this.indexed(r,p,frame,k,dest)){fuel+=n-4;pc-=n-4;}
+            }else{
+                r.fuel=fuel;
+                this.ends(r,p,frame,k,dest);
+                fuel=r.fuel;
+            }
+        }
+        r.fuel=fuel;
+        return pc;
+    }
+}
+export {Registers}

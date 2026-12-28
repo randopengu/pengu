@@ -37,6 +37,8 @@ bin/pengu node tests/programs/names.pg
 For a one-page guide to writing a first program, see [llms.txt](llms.txt).
 To rebuild the WebAssembly compiler and compare it byte for byte with the
 bundled version, run `bin/pengu self-test`.
+For numeric array loops, `bin/pengu wasm program.pg app.wasm --simd`
+enables [WebAssembly SIMD128](docs/PERFORMANCE.md#optional-simd128-output).
 
 ## Demos
 

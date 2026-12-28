@@ -1,0 +1,74 @@
+import {Assert,TestRunner} from "packages/test";
+import {Wasm} from "packages/test/wasm.pg";
+import {WasmTarget} from "packages/node/wasm-target.pg";
+import {Fs,Project,System} from "packages/node";
+import {LaneCases} from "./programs/wasm-lanes.pg";
+
+component LaneChecks {
+    function vectorStore(code:int[]):bool {
+        for(i in 3..code.length){
+            if(code[i-3]==253 && code[i-2]==11 && code[i-1]==2 && code[i]==4){return true;}
+        }
+        return false;
+    }
+    function vectorFold(code:int[]):bool {
+        for(i in 2..code.length){
+            if(code[i-2]==253 && code[i-1]==27 && code[i]==3){return true;}
+        }
+        return false;
+    }
+    function build():int {
+        let file=System.sdk()+"/tests/programs/wasm-lanes.pg";
+        let vector=WasmTarget.simd(file);
+        Assert.isTrue(this.vectorStore(vector),"Expected a SIMD128 store");
+        Assert.isTrue(this.vectorFold(vector),"Expected a SIMD128 reduction");
+        Assert.isTrue(!this.vectorStore(Project.entry(file,false)),"Portable code has a vector store");
+        let output=Fs.temp("")+"/simd.wasm";Fs.binary(output,vector);
+        return Wasm.standalone(output);
+    }
+    function compare(id:int,n:int,shift:int,seed:int,same:int):void {
+        let expected=LaneCases.passes(n,shift,seed,same);
+        Wasm.expect(id,"LaneCases_passes",[n,shift,seed,same],expected);
+    }
+    function partial(id:int):void {
+        Wasm.rejects(id,"LaneCases_passes",[51,1,77,0],"RuntimeError");
+        LaneCases.passes(50,1,77,0);
+        for(i in 0..53){Wasm.expect(id,"LaneCases_item",[i],LaneCases.item(i));}
+        Wasm.rejects(id,"LaneCases_passes",[12,0,77,0],"RuntimeError");
+        Wasm.expect(id,"LaneCases_item",[0],31);
+    }
+    function main():void {
+        let id=this.build();
+        let t=TestRunner.suite("WebAssembly SIMD128");
+        TestRunner.test(t,"neighboring reads, three buffers and scalar tails",()=>{
+            for(n in 0..34){this.compare(id,n,1+n%7,n*81234567,0);}
+            this.compare(id,50,1,2147483647,0);
+            this.compare(id,0,-99,79,0);
+        });
+        TestRunner.test(t,"overlap through another local",()=>{
+            for(n of [1,3,4,5,8,10,16,35,50]){this.compare(id,n,1,-956883,1);}
+        });
+        TestRunner.test(t,"in-place maps, loop-carried reads and division",()=>{
+            for(n of [0,4,7,8,9,17,51,53]){
+                Wasm.expect(id,"LaneCases_inPlace",[n,871],LaneCases.inPlace(n,871));
+                Wasm.expect(id,"LaneCases_carry",[n,31],LaneCases.carry(n,31));
+                Wasm.expect(id,"LaneCases_divide",[n,-73],LaneCases.divide(n,-73));
+            }
+        });
+        TestRunner.test(t,"wrapping reductions and arbitrary start values",()=>{
+            for(n of [0,1,3,4,5,7,8,9,11,16,17,23,49,53]){
+                let s=n*998244353+717;
+                Wasm.expect(id,"LaneCases_fold",[n,s],LaneCases.fold(n,s));
+                Wasm.expect(id,"LaneCases_offsets",[n,5,s],LaneCases.offsets(n,5,s));
+            }
+        });
+        TestRunner.test(t,"ordered accumulators retain their dependencies",()=>{
+            for(n of [7,8,9,12,15,16,17,34,52]){
+                Wasm.expect(id,"LaneCases_scalar",[n,93],LaneCases.scalar(n,93));
+            }
+        });
+        TestRunner.test(t,"first failing address and earlier writes",()=>{this.partial(id);});
+        Wasm.close(id);TestRunner.finish(t);
+    }
+}
+export {LaneChecks}

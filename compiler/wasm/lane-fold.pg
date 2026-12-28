@@ -1,0 +1,32 @@
+import {W,Bytes} from "./bytes.pg";
+import {Simd} from "./simd.pg";
+import {Arithmetic} from "./arithmetic.pg";
+import {LanePlan,LanePlans} from "./lane-plan.pg";
+
+// Each lane accumulates independent terms modulo 2^32. The scalar initial
+// value participates once at the end. For subtraction, add the terms in
+// each lane and subtract the four subtotals in the original accumulator.
+component LaneFold {
+    function slot(w:W):int {return w.local+16+w.c.methods[w.method].futureCount;}
+    function begin(w:W,b:LanePlan):void {
+        if(b.acc<0){return;}
+        let neutral=b.op==42?1:b.op==38?-1:0;
+        Bytes.val(w,neutral);Simd.vector(w,17);Bytes.set(w,this.slot(w));
+    }
+    function combine(w:W,b:LanePlan):void {
+        Simd.vector(w,LanePlans.binary(b.op==45?43:b.op));
+        Bytes.set(w,this.slot(w));
+    }
+    function commit(w:W,b:LanePlan):void {
+        if(b.acc<0){return;}
+        Bytes.get(w,b.acc);
+        let i=0;
+        while(i<4){
+            Bytes.get(w,this.slot(w));Simd.vector(w,27);w.out.push(i);
+            Arithmetic.binary(w,b.op,1);
+            i=i+1;
+        }
+        Bytes.set(w,b.acc);
+    }
+}
+export {LaneFold}
