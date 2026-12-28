@@ -1,16 +1,29 @@
 import {Counted} from "./counted.pg";
 import {IR,Sink} from "../llvm/ir.pg";
 import {Program,Func,Op} from "../image/model.pg";
-struct Context { points:int[],p:Program,f:Func,id:int,pc:int,o:Sink,slot:int,live:bool,osr:int,fastEnd:int,induction:int,direct:int[] }
+struct Context { points:int[],p:Program,f:Func,id:int,pc:int,o:Sink,slot:int,live:bool,
+    osr:int,fastEnd:int,induction:int,direct:int[],shareExits:bool,loopStart:int,loopEnd:int }
+// Multi-span methods in large graphs can share failure exits. The entry
+// allocas become SSA values in LLVM. Only the failing edge consumes the
+// PC and status, preserving fuel and the original fault location.
 component Frame {
     function fail(c:Context,status:int):void {
-        IR.fmt(c.o,"  call void @pg_fault(i64 %run, i32 $, i32 #, i32 ~)\n  ret i64 0\n",status,c.id,c.pc);
+        if(c.shareExits){
+            IR.fmt(c.o,"  store i32 $, ptr %failAt\n  store i32 #, ptr %reason\n  br label %errorExit\n",c.pc,status);
+        }else{
+            IR.fmt(c.o,"  call void @pg_fault(i64 %run, i32 $, i32 #, i32 ~)\n  ret i64 0\n",status,c.id,c.pc);
+        }
     }
     function guard(c:Context,bad:int,status:int):void {
         let label=IR.id(c.o);
-        IR.fmt(c.o,"  br i1 %v$, label %bad#, label %ok#\nbad#:\n",bad,label);
-        this.fail(c,status);
-        IR.fmt(c.o,"ok$:\n",label);
+        if(c.shareExits){
+            IR.fmt(c.o,"  store i32 $, ptr %failAt\n  store i32 #, ptr %reason\n",c.pc,status);
+            IR.fmt(c.o,"  br i1 %v$, label %errorExit, label %ok#\nok#:\n",bad,label);
+        }else{
+            IR.fmt(c.o,"  br i1 %v$, label %bad#, label %ok#\nbad#:\n",bad,label);
+            this.fail(c,status);
+            IR.fmt(c.o,"ok$:\n",label);
+        }
     }
     function charge(c:Context,n:int):void {
         let o=c.o;
@@ -22,8 +35,13 @@ component Frame {
     function checkFuel(c:Context,n:int,fuel:int):void {
         let o=c.o;
         let ok=IR.expr(o,"icmp uge i64 %v$, #",fuel,n);
-        IR.fmt(o,"  br i1 %v$, label %charged#, label %empty#\nempty#:\n",ok,c.pc);
-        IR.fmt(o,"  call void @pg_fuel(i64 %run, i32 $, i32 #)\n  ret i64 0\ncharged#:\n",c.id,c.pc);
+        if(c.shareExits){
+            IR.fmt(o,"  store i32 $, ptr %spentAt\n",c.pc);
+            IR.fmt(o,"  br i1 %v$, label %charged#, label %empty\ncharged#:\n",ok,c.pc);
+        }else{
+            IR.fmt(o,"  br i1 %v$, label %charged#, label %empty#\nempty#:\n",ok,c.pc);
+            IR.fmt(o,"  call void @pg_fuel(i64 %run, i32 $, i32 #)\n  ret i64 0\ncharged#:\n",c.id,c.pc);
+        }
     }
     function check(c:Context,handler:int= -1):void {
         let o=c.o;
@@ -36,10 +54,16 @@ component Frame {
         }
         let ok=IR.expr(o,"icmp eq i64 %v$, 0",status);
         let label=IR.id(o);
-        IR.fmt(o,"  br i1 %v$, label %good#, label %error#\nerror#:\n",ok,label);
-        let s=IR.expr(o,"trunc i64 %v$ to i32",status);
-        IR.fmt(o,"  call void @pg_fault(i64 %run, i32 %v$, i32 #, i32 ~)\n  ret i64 0\n",s,c.id,c.pc);
-        IR.fmt(o,"good$:\n",label);
+        if(c.shareExits){
+            let s=IR.expr(o,"trunc i64 %v$ to i32",status);
+            IR.fmt(o,"  store i32 $, ptr %failAt\n  store i32 %v#, ptr %reason\n",c.pc,s);
+            IR.fmt(o,"  br i1 %v$, label %good#, label %errorExit\ngood#:\n",ok,label);
+        }else{
+            IR.fmt(o,"  br i1 %v$, label %good#, label %error#\nerror#:\n",ok,label);
+            let s=IR.expr(o,"trunc i64 %v$ to i32",status);
+            IR.fmt(o,"  call void @pg_fault(i64 %run, i32 %v$, i32 #, i32 ~)\n  ret i64 0\n",s,c.id,c.pc);
+            IR.fmt(o,"good$:\n",label);
+        }
     }
     function read(c:Context,i:int):int {return IR.expr(c.o,"load i64, ptr %s$",i);}
     function arg(c:Context,i:int):int {return this.read(c,c.slot+i);}
@@ -99,26 +123,40 @@ component Frame {
         IR.text(o,"  call void @pg_profile_leave(i64 %run)\n  ret i64 %answer\n}\n");
         IR.fmt(o,"define internal i64 @body$(i64 %run, i32 %base, i1 %resume) {\n",c.id);
     }
+    function pointers(o:Sink):void {
+        IR.text(o,"  %r = inttoptr i64 %run to ptr\n  %status = getelementptr i64, ptr %r, i32 4\n");
+    }
+    // A rejected call has no callee instruction. Leave the fault site for
+    // the caller and check depth before counting a profiled entry.
+    function depth(o:Sink):void {
+        IR.text(o,"  %limit = getelementptr i64, ptr %r, i32 5\n  %max = load i32, ptr %limit\n");
+        IR.text(o,"  %depth = lshr i32 %base, 9\n  %over = icmp uge i32 %depth, %max\n");
+        IR.text(o,"  br i1 %over, label %deep, label %start\ndeep:\n");
+        IR.text(o,"  store i64 6, ptr %status\n  ret i64 0\nstart:\n");
+    }
     function start(c:Context,profile:bool,keepCalls:bool):void {
         let o=c.o;
         let hint=keepCalls?" noinline":"";
         IR.fmt(o,"define internal i64 @f$(i64 %run, i32 %base, i1 %resume)"+hint+" {\n",c.id);
-        if(profile){this.wrapper(c);}
-        IR.text(o,"  %r = inttoptr i64 %run to ptr\n  %fuel = getelementptr i64, ptr %r, i32 3\n");
-        IR.text(o,"  %status = getelementptr i64, ptr %r, i32 4\n  %limit = getelementptr i64, ptr %r, i32 5\n");
-        IR.text(o,"  %thrown = getelementptr i64, ptr %r, i32 7\n  %max = load i32, ptr %limit\n");
+        this.pointers(o);
+        if(profile){this.depth(o);this.wrapper(c);this.pointers(o);}
+        IR.text(o,"  %fuel = getelementptr i64, ptr %r, i32 3\n  %thrown = getelementptr i64, ptr %r, i32 7\n");
         // LLVM promotes a fixed-size alloca in the entry block to SSA.
         IR.text(o,"  %refund = alloca i64, align 8\n");
+        if(c.shareExits){IR.text(o,"  %spentAt = alloca i32\n  %failAt = alloca i32\n  %reason = alloca i32\n");}
         let localSlots=Counted.privateFrame(c.f);
         if(localSlots){IR.text(o,"  %slots = alloca [512 x i64], align 8\n");}
-        IR.text(o,"  %depth = lshr i32 %base, 9\n  %over = icmp uge i32 %depth, %max\n");
-        IR.text(o,"  br i1 %over, label %deep, label %start\ndeep:\n");
-        this.fail(c,6);
-        IR.text(o,"start:\n");
+        if(!profile){this.depth(o);}
         this.slots(c,localSlots);
         if(c.f.derived && c.f.params==0){this.memo(c);}
         if(c.osr>0){IR.fmt(o,"  br i1 %resume, label %b$, label %b0\n",c.osr);}
         else{IR.text(o,"  br label %b0\n");}
+        if(c.shareExits){
+            IR.text(o,"errorExit:\n  %pc = load i32, ptr %failAt\n  %err = load i32, ptr %reason\n");
+            IR.fmt(o,"  call void @pg_fault(i64 %run, i32 %err, i32 $, i32 %pc) cold\n  ret i64 0\n",c.id);
+            IR.text(o,"empty:\n  %at = load i32, ptr %spentAt\n");
+            IR.fmt(o,"  call void @pg_fuel(i64 %run, i32 $, i32 %at) cold\n  ret i64 0\n",c.id);
+        }
         c.live=false;
     }
 }

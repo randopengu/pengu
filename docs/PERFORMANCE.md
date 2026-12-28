@@ -214,6 +214,23 @@ guest functions when the entry point reaches at least 64 functions. LLVM
 can still inline runtime helpers. This can trade warm execution speed for
 lower startup time. Measure both on the intended workload.
 
+In large graphs, a method with several fuel charges and no backward
+jumps can share two exits. One handles exhausted fuel. The other reports
+errors. Both retain the original instruction position and carry LLVM's
+`cold` hint. Methods with loops keep local exits so that sharing an
+error path does not change the layout of a repeated branch.
+
+The helper that checks an array index and resolves its backing store
+stays out of line at call sites outside the loop region. LLVM can still
+inline it from the first loop target through the last backward jump
+in each function.
+
+A method rejected at the stack limit never enters the profiler. The
+fault points to the call that exceeded the limit.
+[Exit tests](../native/tests/exits.pg) compare the interpreter with
+the JIT on either side of the 64-function boundary, including partial
+writes and caught exceptions.
+
 ## Ahead-of-time systems compiler
 
 The SDK builds its own native tools with the systems compiler in

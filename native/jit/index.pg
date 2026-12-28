@@ -117,8 +117,21 @@ component IndexIR {
         IR.text(o,"  ret i64 %fallback\n");
         IR.text(o,"}\n");
     }
+    // Only jumps can go backwards. The verifier requires forward exception
+    // handlers. Keep the entire interval containing all loops eligible
+    // for inlining, including straight-line code between two loops.
+    function loopRegion(c:Context):void {
+        c.loopStart=c.f.code.length;c.loopEnd= -1;
+        for(pc in 0..c.f.code.length){
+            let q=c.f.code[pc];
+            if(q.sp<0 || (q.tag!=18 && q.tag!=19) || q.x>pc){continue;}
+            if(q.x<c.loopStart){c.loopStart=q.x;}
+            c.loopEnd=pc;
+        }
+    }
     function address(c:Context,h:int,index:int):int {
-        let p=IR.expr(c.o,"call i64 @checked_cell(ptr %r, ptr %data, i64 %v$, i64 %v#)",h,index);
+        let hint=c.pc<c.loopStart || c.pc>c.loopEnd?" noinline":"";
+        let p=IR.expr(c.o,"call i64 @checked_cell(ptr %r, ptr %data, i64 %v$, i64 %v#)"+hint,h,index);
         Frame.guard(c,IR.expr(c.o,"icmp eq i64 %v$, 0",p),5);
         return p;
     }

@@ -27,12 +27,18 @@ component JIT {
         o.limit=limit+4096;
         if(profile!=0){API.profile(o);}
         API.declarations(o);IndexIR.declare(o);IntrinsicsIR.declarations(o);
+        let large=ids.length>=64;
         for(index of ids){
-            let c:Context={points:Profiler.points(profile,index),p:p,f:p.methods[index],id:index,pc:0,o:o,slot:0,live:false,osr:index==id?osr:0,fastEnd:0,induction:0,direct:[]};
+            let c:Context={points:Profiler.points(profile,index),p:p,f:p.methods[index],id:index,pc:0,o:o,slot:0,live:false,
+                osr:index==id?osr:0,fastEnd:0,induction:0,direct:[],shareExits:false,loopStart:0,loopEnd:p.methods[index].code.length};
             // In large call graphs, duplicating whole entry points also
             // duplicates their stack, status and fuel checks. Keep calls
             // at those boundaries. Internal runtime helpers can still inline.
-            Frame.start(c,profile!=0,ids.length>=64);
+            if(large){IndexIR.loopRegion(c);}
+            // Keep exits local in loops. Merging the failure edges can hurt
+            // the layout of a frequently executed backedge.
+            c.shareExits=large && c.loopEnd<0 && Control.cost(c)<c.f.code.length;
+            Frame.start(c,profile!=0,large);
             Control.body(c);
         }
         IR.text(o,"define i64 @pengu_entry(i64 %run,i32 %base) {\n");
