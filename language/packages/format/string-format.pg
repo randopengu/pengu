@@ -1,215 +1,26 @@
-// String formatting utilities
+import {StringUtils} from "../stdlib/strings.pg";
 
 component StringFormatter {
-    function toUpperCase(value: string): string {
-        // Convert string to uppercase
-        // ASCII: 'a' (97) to 'z' (122) -> 'A' (65) to 'Z' (90)
-        if (value.length == 0) {
-            return value;
-        }
-        
-        let result = "";
-        let i = 0;
-        while (i < value.length) {
-            const charCode = value[i];
-            // If lowercase letter (97-122), convert to uppercase (65-90)
-            if (charCode >= 97 && charCode <= 122) {
-                result = result + String(charCode - 32);
-            } else {
-                result = result + String(charCode);
-            }
-            i = i + 1;
-        }
-        return result;
+    function toUpperCase(value:string):string {return StringUtils.toUpperCase(value);}
+    function toLowerCase(value:string):string {return StringUtils.toLowerCase(value);}
+    function capitalize(value:string):string {
+        if(value.length==0){return "";}
+        return this.toUpperCase(value.slice(0,1))+this.toLowerCase(value.slice(1));
     }
-    
-    function toLowerCase(value: string): string {
-        // Convert string to lowercase
-        // ASCII: 'A' (65) to 'Z' (90) -> 'a' (97) to 'z' (122)
-        if (value.length == 0) {
-            return value;
-        }
-        
-        let result = "";
-        let i = 0;
-        while (i < value.length) {
-            const charCode = value[i];
-            // If uppercase letter (65-90), convert to lowercase (97-122)
-            if (charCode >= 65 && charCode <= 90) {
-                result = result + String(charCode + 32);
-            } else {
-                result = result + String(charCode);
-            }
-            i = i + 1;
-        }
-        return result;
+    function truncate(value:string,maxLength:int):string {
+        if(value.length<=maxLength){return value;}
+        return value.slice(0,maxLength<0?0:maxLength)+"...";
     }
-    
-    function capitalize(value: string): string {
-        // Capitalize first character, lowercase the rest
-        if (value.length == 0) {
-            return value;
-        }
-        
-        let result = "";
-        // First character uppercase
-        const firstChar = value[0];
-        if (firstChar >= 97 && firstChar <= 122) {
-            result = result + String(firstChar - 32);
-        } else {
-            result = result + String(firstChar);
-        }
-        
-        // Rest lowercase
-        let i = 1;
-        while (i < value.length) {
-            const charCode = value[i];
-            if (charCode >= 65 && charCode <= 90) {
-                result = result + String(charCode + 32);
-            } else {
-                result = result + String(charCode);
-            }
-            i = i + 1;
-        }
-        return result;
+    function trim(value:string):string {return StringUtils.trim(value);}
+    function replace(value:string,search:string,replacement:string):string {
+        if(search.length==0){return value;}
+        let at=value.indexOf(search);
+        if(at<0){return value;}
+        return value.slice(0,at)+replacement+value.slice(at+search.length);
     }
-    
-    function truncate(value: string, maxLength: int): string {
-        if (value.length <= maxLength) {
-            return value;
-        }
-        // Build truncated string character by character
-        let result = "";
-        let i = 0;
-        while (i < maxLength) {
-            result = result + String(value[i]);
-            i = i + 1;
-        }
-        return result + "...";
-    }
-    
-    function trim(value: string): string {
-        // Simple trim - remove leading/trailing spaces (space = 32)
-        if (value.length == 0) {
-            return value;
-        }
-        
-        // Find start (skip leading spaces)
-        let start = 0;
-        while (start < value.length && value[start] == 32) {
-            start = start + 1;
-        }
-        
-        // Find end (skip trailing spaces)
-        let end = value.length - 1;
-        while (end >= start && value[end] == 32) {
-            end = end - 1;
-        }
-        
-        // Build trimmed string
-        let result = "";
-        let i = start;
-        while (i <= end) {
-            result = result + String(value[i]);
-            i = i + 1;
-        }
-        return result;
-    }
-    
-    function replace(value: string, search: string, replace: string): string {
-        // Replace first occurrence using WASM string function
-        // Note: This requires WASM function call - for now use character-by-character approach
-        if (value.length == 0 || search.length == 0) {
-            return value;
-        }
-        
-        // Find first occurrence index
-        let foundIndex = -1;
-        let i = 0;
-        while (i <= value.length - search.length) {
-            let match = true;
-            let j = 0;
-            while (j < search.length) {
-                if (value[i + j] != search[j]) {
-                    match = false;
-                    break;
-                }
-                j = j + 1;
-            }
-            if (match) {
-                foundIndex = i;
-                break;
-            }
-            i = i + 1;
-        }
-        
-        if (foundIndex == -1) {
-            return value; // Not found
-        }
-        
-        // Build result: before + replace + after
-        let result = "";
-        let k = 0;
-        while (k < foundIndex) {
-            result = result + String(value[k]);
-            k = k + 1;
-        }
-        
-        k = 0;
-        while (k < replace.length) {
-            result = result + String(replace[k]);
-            k = k + 1;
-        }
-        
-        k = foundIndex + search.length;
-        while (k < value.length) {
-            result = result + String(value[k]);
-            k = k + 1;
-        }
-        
-        return result;
-    }
-    
-    function replaceAll(value: string, search: string, replace: string): string {
-        // Replace all occurrences
-        if (value.length == 0 || search.length == 0) {
-            return value;
-        }
-        
-        let result = "";
-        let i = 0;
-        while (i < value.length) {
-            // Check if we found search string at position i
-            if (i <= value.length - search.length) {
-                let match = true;
-                let j = 0;
-                while (j < search.length) {
-                    if (value[i + j] != search[j]) {
-                        match = false;
-                        break;
-                    }
-                    j = j + 1;
-                }
-                
-                if (match) {
-                    // Replace: add replace string
-                    let k = 0;
-                    while (k < replace.length) {
-                        result = result + String(replace[k]);
-                        k = k + 1;
-                    }
-                    // Skip search string
-                    i = i + search.length;
-                    continue;
-                }
-            }
-            
-            // No match - add current character
-            result = result + String(value[i]);
-            i = i + 1;
-        }
-        
-        return result;
+    function replaceAll(value:string,search:string,replacement:string):string {
+        if(search.length==0){return value;}
+        return value.replaceAll(search,replacement);
     }
 }
-
+export {StringFormatter}

@@ -1,101 +1,45 @@
-// Number formatting utilities
+import {BinaryDigits} from "./binary-digits.pg";
+import {DecimalText} from "./decimal.pg";
+import {StringUtils} from "../stdlib/strings.pg";
 
 component NumberFormatter {
-    function formatDecimal(value: decimal, decimals: int): string {
-        // Proper decimal formatting with specified number of decimal places
-        // Handles rounding and padding
-        
-        // Handle negative numbers
-        let isNegative = false;
-        if (value < 0) {
-            isNegative = true;
-            value = -value;
-        }
-        
-        // Calculate integer and fractional parts
-        let integerPart = value; // Will be truncated
-        let fractionalPart = value - integerPart;
-        
-        // Round fractional part to specified decimals
-        // Multiply by 10^decimals, round, then divide
-        let multiplier = 1;
-        let i = 0;
-        while (i < decimals) {
-            multiplier = multiplier * 10;
-            i = i + 1;
-        }
-        
-        fractionalPart = fractionalPart * multiplier;
-        let roundedFractional = fractionalPart; // Simple rounding (truncate for now)
-        
-        // Handle rounding up
-        if (fractionalPart - roundedFractional >= 0.5) {
-            roundedFractional = roundedFractional + 1;
-        }
-        
-        // Handle overflow (e.g., 0.999 -> 1.000)
-        if (roundedFractional >= multiplier) {
-            integerPart = integerPart + 1;
-            roundedFractional = 0;
-        }
-        
-        // Build integer part string
-        let result = String(integerPart);
-        if (isNegative) {
-            result = "-" + result;
-        }
-        
-        // Add decimal point and fractional part
-        if (decimals > 0) {
-            result = result + ".";
-            
-            // Pad fractional part with zeros if needed
-            let fractionalStr = String(roundedFractional);
-            let padding = decimals - fractionalStr.length;
-            while (padding > 0) {
-                result = result + "0";
-                padding = padding - 1;
-            }
-            result = result + fractionalStr;
-        }
-        
-        return result;
+    private function zeros(n:int):string {return StringUtils.fromUnits(arrayFill(n,48));}
+
+    // Keep the requested prefix of the exact binary64 expansion. Rounding
+    // the magnitude first sends exact halfway cases away from zero.
+    private function rounded(digits:string,keep:int):string {
+        if(keep<0){return "0";}
+        if(keep>=digits.length){return digits+this.zeros(keep-digits.length);}
+        if(digits[keep]<53){return keep==0?"0":digits.slice(0,keep);}
+        let i=keep;
+        while(i>0 && digits[i-1]==57){i--;}
+        if(i==0){return "1"+this.zeros(keep);}
+        return digits.slice(0,i-1)+(digits[i-1]-47)+this.zeros(keep-i);
     }
-    
-    function formatCurrency(value: decimal, currency: string): string {
-        return currency + String(value);
+    function formatDecimal(value:decimal,decimals:int):string {
+        if(decimals<0 || decimals>65536){throw "Expected 0 to 65536 decimal places";}
+        let digits="0";
+        if(value!=0.0){
+            let bounds=BinaryDigits.interval(value);
+            digits=this.rounded(bounds.center,bounds.center.length+bounds.scale+decimals);
+        }
+        let sign=value<0.0?"-":"";
+        if(decimals==0){return sign+digits;}
+        let point=digits.length-decimals;
+        if(point<=0){return sign+"0."+this.zeros(-point)+digits;}
+        return sign+digits.slice(0,point)+"."+digits.slice(point);
     }
-    
-    function formatPercent(value: decimal): string {
-        return String(value * 100) + "%";
+    function formatCurrency(value:decimal,currency:string):string {
+        return currency+DecimalText.format(value);
     }
-    
-    function padLeft(value: int, width: int, padChar: string): string {
-        const str = String(value);
-        if (str.length >= width) {
-            return str;
-        }
-        let result = str;
-        let i = str.length;
-        while (i < width) {
-            result = padChar + result;
-            i = i + 1;
-        }
-        return result;
+    function formatPercent(value:decimal):string {return DecimalText.format(value*100.0)+"%";}
+    function padLeft(value:int,width:int,padChar:string):string {
+        let s=""+value;
+        return width>s.length?StringUtils.padStart(s,width,padChar):s;
     }
-    
-    function padRight(value: int, width: int, padChar: string): string {
-        const str = String(value);
-        if (str.length >= width) {
-            return str;
-        }
-        let result = str;
-        let i = str.length;
-        while (i < width) {
-            result = result + padChar;
-            i = i + 1;
-        }
-        return result;
+    function padRight(value:int,width:int,padChar:string):string {
+        let s=""+value;
+        return width>s.length?StringUtils.padEnd(s,width,padChar):s;
     }
 }
-
+export {NumberFormatter}

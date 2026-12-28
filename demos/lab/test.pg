@@ -42,6 +42,9 @@ component LabChecks {
     }
     function recover(id:int,sample:string):void {
         this.run(id,Fs.utf8("tests/programs/names.pg"));this.answer(id,"Welcome, Ada, Kai, Lin!");
+        this.run(id,"import {NumberFormatter} from \"packages/format\";"+
+            "component Units {function main():string{return NumberFormatter.formatDecimal(1.25,3);}}");
+        this.answer(id,"1.250");
         this.run(id,"component Flag {function main():bool{return [3,4].includes(4);}}");this.answer(id,"true");
         this.run(id,sample.replaceAll("return total;","return $missing;"));
         Browser.wait(id,"#state.bad");Assert.includes(Browser.text(id,"#value"),"PGB168 expression required");

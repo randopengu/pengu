@@ -1,0 +1,35 @@
+import {NumberFormatter,StringFormatter} from "packages/format";
+import {TestRunner,Assert} from "packages/test";
+
+component FormatTests {
+    function main():void {
+        let suite=TestRunner.suite("Formatting");
+        TestRunner.test(suite,"decimal places and carry",()=>{
+            Assert.equal(NumberFormatter.formatDecimal(1.25,3),"1.250");
+            Assert.equal(NumberFormatter.formatDecimal(9.9999,2),"10.00");
+            Assert.equal(NumberFormatter.formatDecimal(-2.5,0),"-3");
+            Assert.equal(NumberFormatter.formatDecimal(1.005,2),"1.00");
+            Assert.equal(NumberFormatter.formatDecimal(0.125,2),"0.13");
+            Assert.equal(NumberFormatter.formatDecimal(0.0595,3),"0.059");
+            Assert.equal(NumberFormatter.formatDecimal(0.0,2),"0.00");
+            Assert.equal(NumberFormatter.formatDecimal(-0.004,2),"-0.00");
+        });
+        TestRunner.test(suite,"units and padding",()=>{
+            Assert.equal(NumberFormatter.formatPercent(0.125),"12.5%");
+            Assert.equal(NumberFormatter.formatCurrency(0.5,"$"),"$0.5");
+            Assert.equal(NumberFormatter.padLeft(8,3,"0"),"008");
+            Assert.equal(NumberFormatter.padRight(51,3,"."),"51.");
+        });
+        TestRunner.test(suite,"text operations",()=>{
+            Assert.equal(StringFormatter.capitalize("pENGU"),"Pengu");
+            Assert.equal(StringFormatter.toLowerCase("AπX"),"aπx");
+            Assert.equal(StringFormatter.trim("  π  "),"π");
+            Assert.equal(StringFormatter.truncate("apple",3),"app...");
+            Assert.equal(StringFormatter.replace("aa bb aa","aa","x"),"x bb aa");
+            Assert.equal(StringFormatter.replaceAll("a b a","a","xy"),"xy b xy");
+            Assert.equal(StringFormatter.replaceAll("a","","b"),"a");
+        });
+        TestRunner.finish(suite);
+    }
+}
+export {FormatTests}

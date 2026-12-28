@@ -16,6 +16,7 @@ component Example {
 * [Build commands](build) and [tests](test) for [your own project](../../docs/BUILD.md)
 * [PGX documents](pgx) and [browser controls](browser) for [web pages](../../docs/PGX.md)
 * [Shader compiler](shader) for [typed GPU programs](../../docs/SHADERS.md)
+* [Number and string formatting](format) with `NumberFormatter` and `StringFormatter`
 * [Standard collections](stdlib) and [their operations](../README.md)
 * [Portable data formats, settings, JSON-RPC, ordered collections, search, patches, versions, metrics and linear algebra](portable.md)
 * [Networking, streams, clocks, file events, MCP, TOML, regex, compression and ZIP](services.md)

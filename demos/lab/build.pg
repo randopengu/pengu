@@ -15,7 +15,7 @@ component LabBuild {
         let runtime=Json.object();let compiler=Json.object();let packages=Json.object();
         this.collect(runtime,"compiler/runtime","pengu:runtime/");
         this.collect(compiler,"compiler","");
-        for(name of ["concurrent","math","p3d","stdlib","utils"]){
+        for(name of ["concurrent","format","math","p3d","stdlib","utils"]){
             this.collect(packages,"language/packages/"+name,"packages/"+name+"/");
         }
         let files=Json.object();

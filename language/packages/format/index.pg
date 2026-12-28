@@ -1,10 +1,5 @@
-// Format package index
-// Formatting utilities for numbers and strings
+import {NumberFormatter} from "./number-format.pg";
+import {StringFormatter} from "./string-format.pg";
+import {DecimalText} from "./decimal.pg";
 
-// Import all components
-import { NumberFormatter } from './number-format';
-import { StringFormatter } from './string-format';
-
-// Export all components
-export { NumberFormatter };
-export { StringFormatter };
+export {NumberFormatter,StringFormatter,DecimalText};
