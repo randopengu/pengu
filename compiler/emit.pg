@@ -1,5 +1,5 @@
 import {C, Context, Method} from "./context.pg";
-import {SourceBudget} from "./limits.pg";
+import {Sections} from "./sections.pg";
 import {Types} from "./types.pg";
 import {Locals} from "./locals.pg";
 import {Block} from "./block.pg";
@@ -35,7 +35,7 @@ component Emit {
     }
     function header(c:C):void {
         let f=c.methods[c.current];
-        Write.full(c,f.unit,f.owner,f.name);
+        Write.name(c,f.name);
         Write.word(c,Types.visible(c,c.current));
         Write.word(c,Write.physical(f.res));
         Write.word(c,f.params.length);
@@ -118,7 +118,7 @@ component Emit {
         if(c.strict){this.bindings(c);Ownership.validate(c,f);}
     }
     // Symbolize the exact slots allocated by Locals. Use the same identifier
-    // encoder as PGW, but keep the names out of the executable image.
+    // encoder as PGI, but keep the names out of the executable image.
     function debugNames(c:C):void {
         let at=c.used;
         let i=0;
@@ -134,32 +134,30 @@ component Emit {
         }
     }
     function program(c:C):void {
-        Write.word(c,80117731);
-        Write.word(c,4);
         if(c.strict){Write.word(c,1);}else{Write.word(c,0);}
         this.records(c,0);
         let shapes=c.shapes.length;
         Storage.header(c);
         let methods=c.used;
         Write.word(c,c.methods.length);
+        let starts:int[]=[];
         c.current=0;
         while(c.current<c.methods.length){
+            starts.push(c.used);
             let start=c.profileMap.length;
             if(start>0){c.profileMap.push(0);}
             this.method(c);
             if(start>0){c.profileMap[start]=(c.profileMap.length-start-1)/2;}
             if(start>0 && c.profileMap[0]==1){this.debugNames(c);}
-            Memo.close(c,c.current*4);
             c.current=c.current+1;
         }
+        starts.push(c.used);
         c.code[methods]=c.methods.length;
         this.records(c,shapes);
         Checks.validate(c);
         Dependencies.validate(c);
         Metadata.write(c);
-        if(!c.web && c.used>SourceBudget.imageWords()){
-            Context.mismatch(c,401,SourceBudget.imageWords(),c.used);
-        }
+        if(!c.web && c.profile==0){Sections.pack(c,starts);}
     }
 }
 export {Emit}

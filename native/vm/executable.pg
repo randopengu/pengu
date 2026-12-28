@@ -32,8 +32,8 @@ component Executable {
         let entry:Entry={program:p,image:image,engine:e,functions:e.functions};
         return entry;
     }
-    function compile(path:string,name:string):Entry {return this.prepare(Load.file(path),name);}
-    function embedded(address:long,name:string):Entry {return this.prepare(Load.embedded(address),name);}
+    function compile(path:string,name:string):Entry {return this.prepare(Load.file(path,name),name);}
+    function embedded(address:long,name:string):Entry {return this.prepare(Load.embedded(address,name),name);}
     // The embedding host holds the Entry until every invocation has joined.
     // A worker receives its own arena and a private copy of the initial state.
     function run(e:Entry,mib:int,fuel:long,callback:long,context:long):Exit {

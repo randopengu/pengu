@@ -3,7 +3,7 @@ import {Copies} from "./copies.pg";
 import {Write} from "./write.pg";
 
 // Reuse is decided on exact UTF-16 source, never on positions or timestamps.
-// Each row records a source body and its corresponding emitted PGW words.
+// Each row records a source range and offsets into the PGI directory and code.
 component Memo {
     function equal(a:int[],i:int,j:int,b:int[],k:int,m:int):bool {
         if(j-i!=m-k || i<0 || k<0 || j>a.length || m>b.length){return false;}
@@ -59,7 +59,6 @@ component Memo {
     function copy(c:C,i:int):bool {
         let ranges=c.ext.ranges;
         if(ranges.length<=i+3){return false;}
-        ranges[i+2]=c.used;
         let cache=c.ext.previous;
         if(cache.length==0){return false;}
         let old=cache[1];
@@ -67,13 +66,17 @@ component Memo {
         // Effect checks follow the entire new call graph, including reused bodies.
         let f=c.methods[c.current];
         f.ops=c.used+1;
-        f.size=cache[2][old[i+2]];
-        Write.data(c,cache[2],old[i+2],old[i+3]);
+        let words=cache[2];
+        let head=old[i+2];
+        let body=old[i+3];
+        // The two offsets identify the directory entry and its opcodes.
+        f.size=words[head+2];
+        Write.word(c,f.size);
+        Write.data(c,words,body,body+words[head]);
+        f.slots=c.used+1;
+        Write.data(c,words,head+3,head+3+words[head+1]);
         c.ext.reused=c.ext.reused+1;
         return true;
-    }
-    function close(c:C,i:int):void {
-        if(c.ext.ranges.length>i+3){c.ext.ranges[i+3]=c.used;}
     }
     function packet(c:C):int[] {
         let count=c.used;

@@ -1,4 +1,4 @@
-import {Process,Result,Fs,System,Path,Json,JsonData} from "packages/node";
+import {Process,Result,Fs,System,Path,Json,JsonData,IO} from "packages/node";
 import {Tools} from "../integration/common.pg";
 
 component Check {
@@ -49,8 +49,8 @@ component Check {
         return lines.length==0?"":lines[lines.length-1];
     }
     function image(file:string):void {
-        let data=Json.parse(Fs.utf8(file));
-        this.expect(Json.number(Json.item(data,0))==80117731 && Json.number(Json.item(data,1))==4,"PGW4 "+file);
+        let data=IO.bytes(file);
+        this.expect(data.length>12 && data[0]==80 && data[1]==71 && data[2]==73 && data[3]==5,"PGI v5 "+file);
     }
 }
 export {Check}

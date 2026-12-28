@@ -28,5 +28,5 @@ export function compileProject(module,files,entry,options={}){
     else api.call('Projects_missing',graph);
   }
   const words=output(api,api.call('Link_finish',graph),graph,options.context);
-  return target==='bytecode'?Array.from(words):Uint8Array.from(words);
+  return Uint8Array.from(words);
 }

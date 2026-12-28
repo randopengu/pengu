@@ -1,5 +1,6 @@
 import {IO,Buffer} from "../sys/io.pg";
 import {Read} from "../sys/read.pg";
+import {ImageLimit} from "../../compiler/image-limit.pg";
 import {JSON,Json} from "../sys/json.pg";
 import {Parse} from "../sys/parse.pg";
 import {Utf,Bytes} from "../sys/utf8.pg";
@@ -7,7 +8,8 @@ import {Utf,Bytes} from "../sys/utf8.pg";
 struct Options {
     rank:string,debugMap:string,stepMode:bool,debugJson:bool,
     profile:string,functionsOnly:bool,file:string,name:string,args:Json[],sqlite:bool,files:bool,stdio:bool,arena:int,irLimit:int,diagnose:bool,mode:string,
-    repeat:int,threshold:int,osr:int,fuel:int,stats:bool,graph:bool,compilerInput:bool,compilerOutput:bool,stdinArgs:bool
+    repeat:int,threshold:int,osr:int,fuel:int,stats:bool,graph:bool,compilerInput:bool,compilerOutput:bool,stdinArgs:bool,
+    compilerImage:bool
 }
 struct Args { list:string[],i:int }
 component OptionsAPI {
@@ -28,15 +30,15 @@ component OptionsAPI {
         let p=Utf.cstr(s);
         let b:Buffer={data:p,n:bridgeNarrow(Bytes.strlen(p))};return b;
     }
-    function arguments(b:Buffer,compiler:bool=false):Json[] {
-        if(b.n>4194304){throw "argument byte limit";}
+    function arguments(b:Buffer,compiler:bool=false,image:bool=false):Json[] {
+        if(b.n>(image?ImageLimit.packetBytes():4194304)){throw "argument byte limit";}
         let cursor=Read.fromBuffer(b);
-        if(compiler){cursor.budget=JSON.compilerValues();}
+        if(compiler){cursor.budget=image?ImageLimit.packet():JSON.compilerValues();}
         return JSON.check(JSON.parse(cursor),7).items;
     }
     function limit(o:Options,a:Args,flag:string):void {
         if(flag=="--compiler-output"){o.compilerOutput=true;return;}
-        if(flag=="--arena-mib"){o.arena=this.number(a,"temporary arena MiB",2,64);}
+        if(flag=="--arena-mib"){o.arena=this.number(a,"temporary arena MiB",2,ImageLimit.arenaMiB());}
         else if(flag=="--jit-ir-mib"){o.irLimit=this.number(a,"LLVM IR MiB",2,32);}
         else if(flag=="--repeat"){o.repeat=this.number(a,"repeat",1,10000);}
         else if(flag=="--threshold"){o.threshold=this.number(a,"threshold",1,100000);}
@@ -45,18 +47,22 @@ component OptionsAPI {
         else{throw "unknown flag "+flag;}
     }
     function debug(o:Options,a:Args,flag:string):void {
+        if(flag=="--compiler-image"){o.compilerImage=true;return;}
         if(flag=="--debug-rank"){o.rank=this.next(a,flag);return;}
         if(flag=="--debug-map"){o.debugMap=this.next(a,flag);return;}
         if(flag=="--interactive"){o.stepMode=true;return;}
         if(flag=="--debug-json"){o.debugJson=true;return;}
         this.limit(o,a,flag);
     }
+    function inspect(flag:string):bool {
+        return flag=="--check" || flag=="--list" || flag=="--describe-image" || flag=="--emit-ir" || flag=="--image-summary";
+    }
     function mode(o:Options,a:Args,flag:string):void {
         if(flag=="--profile-map"){o.profile=this.next(a,flag);return;}
         if(flag=="--functions-only"){o.functionsOnly=true;return;}
         if(flag=="--vm"){o.threshold=0;return;}
         if(flag=="--jit"){o.threshold=1;return;}
-        if(flag=="--check" || flag=="--list" || flag=="--describe-image" || flag=="--emit-ir"){
+        if(this.inspect(flag)){
             if(o.mode!=""){throw "choose one image inspection mode";}
             o.mode=flag;return;
         }
@@ -78,14 +84,17 @@ component OptionsAPI {
         if(args.length==0){throw "usage: pengu-run-native FILE.pgi [FUNCTION] [--args JSON] [--vm|--jit] [--sqlite] [--files] [--stdio] [--repeat N] [--stats] [--check|--emit-ir|--list]";}
         let a:Args={list:args,i:1};
         let o:Options={profile:"",functionsOnly:false,file:args[0],name:"main",args:[],sqlite:false,files:false,stdio:false,arena:2,irLimit:2,diagnose:false,mode:"",
-            repeat:1,threshold:32,osr:1024,fuel:1000000,stats:false,graph:false,compilerInput:false,compilerOutput:false,stdinArgs:false,
+            repeat:1,threshold:32,osr:1024,fuel:1000000,stats:false,graph:false,compilerInput:false,compilerOutput:false,stdinArgs:false,compilerImage:false,
             rank:"",debugMap:"",stepMode:false,debugJson:false};
         if(a.i<args.length && !StringUtils.startsWith(args[a.i],"--")){o.name=args[a.i++];}
         while(a.i<args.length){this.option(o,a,args[a.i++]);}
         if(!StringUtils.endsWith(o.file,".pgi")){throw "expected a .pgi image, use pengu run for source";}
         this.validateCompiler(o);
         this.validate(o);
-        if(o.stdinArgs){o.args=this.arguments(IO.read(0,4194304),o.compilerInput);}
+        if(o.stdinArgs){
+            let limit=o.compilerImage?ImageLimit.packetBytes():4194304;
+            o.args=this.arguments(IO.read(0,limit),o.compilerInput,o.compilerImage);
+        }
         return o;
     }
     function consoleConflict(o:Options):bool {return o.stepMode && (o.debugJson || o.stdinArgs);}
@@ -99,6 +108,8 @@ component OptionsAPI {
         }else if(o.stepMode || o.debugJson || o.rank!=""){throw "missing debug map";}
     }
     function validateCompiler(o:Options):void {
+        if(o.compilerImage && !o.compilerOutput){throw "--compiler-image requires --compiler-output";}
+        if(!o.compilerImage && o.arena>64){throw "invalid temporary arena MiB";}
         if(o.compilerInput && !o.stdinArgs){throw "--compiler-input requires --args-stdin";}
         if(o.compilerOutput && !o.compilerInput){throw "--compiler-output requires --compiler-input";}
     }

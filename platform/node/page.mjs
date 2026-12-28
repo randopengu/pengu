@@ -49,10 +49,9 @@ export async function runtime([op,p]){
   }
   if(op==='compile'){
     const ctx=globalThis.penguCompiler;
-    let out;
-    try{out=ctx.compileProject(ctx.module,p.sources,p.entry,{target:p.target});}
+    let data;
+    try{data=ctx.compileProject(ctx.module,p.sources,p.entry,{target:p.target});}
     catch(e){return {error:e.message,code:e.code};}
-    const data=p.target==='bytecode'?new TextEncoder().encode(JSON.stringify(out)+'\n'):out;
     const result={size:data.length,hash:await hash(data)};
     if(p.target!=='bytecode'){
       const mod=await WebAssembly.compile(data);

@@ -26,7 +26,7 @@ component ModuleTests {
             "return answer(1);}}","answer","export function answer(x:int=40):int{return x+2;}export function ordinary():int{return 7;}"+
             "function hidden():int{return 99;}",true);
         Check.number(p.entries.length,3,"barrel public entry count");
-        // PGW4 preserves main declarations in source order, then aliases.
+        // PGI preserves main declarations in source order, then aliases.
         Check.text(p.entries[0]+","+p.entries[1]+","+p.entries[2],"local,Local.suffix,answer","public order");
         let id=Model.resolve(p,"answer");
         Check.text(p.methods[id].name,"leaf.pg::answer","canonical answer owner");

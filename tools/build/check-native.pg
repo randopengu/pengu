@@ -11,7 +11,7 @@ component HostTests {
             let loops=dir+"/aot-loops";
             NativeBuild.compile("native/tests/aot-loops.pg",loops,false,["-O3"],Build.none(),Build.none());
             Build.run(loops,Build.none());
-            for(name of ["suite","frontend"]){
+            for(name of ["suite","frontend","images"]){
                 let binary=dir+"/"+name;
                 NativeBuild.compile("native/tests/"+name+".pg",binary,true,["-O0"],["-lsqlite3"],Build.none());
                 Build.run(binary,Build.none());

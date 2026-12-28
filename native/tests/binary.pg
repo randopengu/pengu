@@ -1,0 +1,62 @@
+import {Arena} from "../sys/memory.pg";
+import {Load} from "../image/load.pg";
+import {Check} from "./check.pg";
+import {Source} from "./source.pg";
+import {ImageBytes} from "../../compiler/image-bytes.pg";
+
+// A fixed wire fixture keeps a matching change to both codecs from passing
+// unnoticed. One public main, no parameters, locals, globals or metadata.
+component BinaryTests {
+    function fixture(body:int[],words:int,result:int=1):int[] {
+        let header=[80,71,73,5,42,0,0,0,42,0,0,0];
+        let directory=[
+            0,0,0,1,
+            1,words,body.length,9,109,97,105,110,46,112,103,58,58,
+            4,109,97,105,110,1,result,0,1,0,0,words,2,3,0,0,
+            0,0,0,0,0,0,0,0,0
+        ];
+        return header.concat(directory).concat(body);
+    }
+    function reject(data:int[],reason:string,name:string=""):void {
+        let mark=Arena.mark();
+        try{Load.bytes(data,name);}
+        catch(e){
+            Check.ok(StringUtils.contains(e,reason),"expected "+reason+", received "+e);
+            Arena.release(mark);return;
+        }
+        throw "accepted invalid PGI: "+reason;
+    }
+    function equal(actual:int[],expected:int[]):void {
+        Check.number(actual.length,expected.length,"PGI length");
+        for(i in 0..expected.length){Check.number(actual[i],expected[i],"PGI byte "+i);}
+    }
+    function operands():void {
+        let expected=this.fixture([30,1,2,52,50,21,22],7);
+        this.equal(Source.words("function main():int{return 42;}"),expected);
+        Check.tiers(Load.bytes(expected,"main"),"main","42");
+        let low=this.fixture([1,128,128,128,128,8,21,22],4);
+        let high=this.fixture([1,255,255,255,255,15,21,22],4);
+        Check.tiers(Load.bytes(low),"main","-2147483648");
+        Check.tiers(Load.bytes(high),"main","-1");
+        // Directory and payload use the same unsigned 32-bit encoding.
+        let words=[1,1,16,0,127,128,16384, -1,2147483647];
+        let encoded=ImageBytes.encode(words);
+        this.equal(encoded.slice(12),[0,127,128,1,128,128,1,255,255,255,255,15,255,255,255,255,7]);
+    }
+    function invalid():void {
+        let call=this.fixture([17,1,21,22],4);
+        this.reject(call,"invalid PGI call target","main");
+        this.reject(call,"unknown callee");
+        this.reject(this.fixture([18,3,21,22],4),"outside function");
+        this.reject(this.fixture([10,1,128,128,4,21,22],5,4),"UTF-16");
+        this.reject(this.fixture([1,128,0,21,22],4),"noncanonical");
+        this.reject(this.fixture([1,255,255,255,255,16,21,22],4),"overflow");
+        this.reject(this.fixture([1,128,128,128],4),"truncated");
+        let strict=Source.words("function main(n:int):int{return n;}",true);
+        Check.number(strict[50],0,"strict argument mode");
+        strict[50]=3;this.reject(strict,"passing mode");
+        strict[50]=0;strict[49]=1;this.reject(strict,"ownership slot");
+    }
+    function run():void {this.operands();this.invalid();}
+}
+export {BinaryTests}

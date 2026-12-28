@@ -116,11 +116,15 @@ Small arrays and short runs can stay on the ordinary path.
 
 The `runtime` object from `--stats` reports `vm_plan_bytes`, `vm_plan_methods`
 and `vm_total_methods`. The HTML profiler shows these as verification costs.
-The tables are allocated when an image loads. Profiling, debugging and
+The loader reads the [image directory](IMAGES.md) and the code sections
+required by the selected entry. The verifier builds tables for decoded
+methods within its memory budget. `vm_total_methods` counts the full
+directory. `image_methods_decoded` counts the bodies examined by the verifier.
+Profiling, debugging and
 on-stack replacement need the original instruction boundaries and bypass
 the tables. Use `--vm --stats` without tracing to measure normal VM execution.
 
-After verification, the native VM builds a read-only table for each method
+After verification, the native VM builds a read-only table for each decoded method
 that fits in the remaining space. Each record holds a source instruction
 count and frame offsets or immediate operands. The interpreter can read
 these operands directly for common integer and decimal expressions, array

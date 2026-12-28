@@ -17,7 +17,10 @@ the compiler image digest. The graph key covers the canonical root, module
 paths, links and requested ownership mode. Content keys cover source text,
 including whitespace. Changing a timestamp alone has no effect.
 
-An exact hit reuses the complete image. For projects consisting of ordinary
+An exact hit reuses the linked program. The cache retains integer offsets
+into the method directory and the instruction stream. The same
+[encoder](../compiler/image-bytes.pg) writes the binary `.pgi` on a cache
+hit and on a clean build. For projects consisting of ordinary
 functions, [Memo](../compiler/memo.pg) first compares the source outside all
 function bodies. When these declarations match, it compares the exact text
 of each body and copies only unchanged instruction and local records. It

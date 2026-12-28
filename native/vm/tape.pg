@@ -2,7 +2,7 @@ import {Arena,Allocator,Memory} from "../sys/memory.pg";
 import {Program,Op} from "../image/model.pg";
 import {Pairs} from "./pairs.pg";
 
-// Internal, immutable interpreter records. The verified PGW4 image and its
+// Internal, immutable interpreter records. The verified PGI image and its
 // program counters remain authoritative. Each PC has a 16-byte record.
 // Offset 0 is an operation, 1 its source cost, 2 the destination or branch
 // target, 4 and 6 input slots, 8 an optional immediate. Slots are byte
@@ -203,7 +203,7 @@ component Tape {
         p.tapeBytes=0;p.tapeMethods=0;
         for(f of p.methods){
             let size=f.code.length*16;
-            if(size>available){continue;}
+            if(size==0 || size>available){continue;}
             let start=Arena.alloc(size);
             Allocator.memset(start,0,size);
             let pc=0;

@@ -9,7 +9,7 @@ import {Write} from "./write.pg";
 import {TextRange} from "./textRange.pg";
 
 // Receiver-only operations start after the 18 StringUtils operations.
-// Existing opcodes keep the same meaning in a PGW4 image.
+// Existing opcodes keep the same meaning in a PGI image.
 component Receivers {
     function text(c:C,k:int):int {
         if(Names.isKey(c,k,"includes")){return 115;}

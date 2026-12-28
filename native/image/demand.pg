@@ -1,0 +1,76 @@
+import {Model,Program,Op,Ty} from "./model.pg";
+import {Arena} from "../sys/memory.pg";
+import {Graph} from "./graph.pg";
+import {Source,ImageRange} from "./range.pg";
+import {Directory,Index} from "./directory.pg";
+import {Decode} from "./decode.pg";
+import {Words} from "./words.pg";
+
+struct Request {ids:int[],queued:bool[],indirect:bool[]}
+component Demand {
+    function enqueue(q:Request,id:int):void {
+        if(!bridgeU32Lt(id,q.queued.length)){throw "invalid PGI call target";}
+        if(!q.queued[id]){q.queued[id]=true;q.ids.push(id);}
+    }
+    function roots(p:Program,names:string[]):Request {
+        let q:Request={ids:[],queued:arrayFill(p.methods.length,false),
+            indirect:arrayFill(p.signatures.length,false)};
+        if(names.length==0){
+            for(i in 0..p.methods.length){this.enqueue(q,i);}
+        }else{
+            for(name of names){this.enqueue(q,Model.resolve(p,name));}
+            for(id of p.lifecycle){this.enqueue(q,id);}
+            for(e of p.effects){this.enqueue(q,e.target);}
+        }
+        return q;
+    }
+    function follow(p:Program,q:Request,op:Op):void {
+        if(Graph.direct(op.tag)){this.enqueue(q,op.x);}
+        if(op.tag!=41){return;}
+        if(!Ty.callable(op.x) || !Ty.known(p,op.x)){throw "unknown callable signature";}
+        let i=Ty.ordinal(op.x);
+        if(q.indirect[i]){return;}
+        q.indirect[i]=true;
+        for(c of p.closures){if(c.ty==op.x){this.enqueue(q,c.target);}}
+    }
+    function words(s:Source,d:Directory,i:int):int[] {
+        let block=d.sections[i];
+        if(block.data.length==0){
+            block.data=ImageRange.values(s,block.offset,block.bytes,block.words);
+            d.image.loaded++;
+        }
+        return block.data;
+    }
+    function method(s:Source,d:Directory,id:int,q:Request,follow:bool):void {
+        let p=d.image;
+        let f=p.methods[id];
+        let data=this.words(s,d,d.ids[id]);
+        let r:Words={data:data,at:d.starts[id]};
+        let end=r.at+d.widths[id];
+        for(i in 0..f.deferred){
+            if(r.at>=end){throw "truncated PGI method";}
+            let op=Decode.op(r);
+            if(follow){this.follow(p,q,op);}
+            f.code.push(op);
+        }
+        if(r.at!=end){throw "PGI opcode length mismatch";}
+        f.deferred=0;p.decoded++;
+    }
+    // The loader takes dependencies from actual opcodes, never an unverified
+    // call graph. The verifier independently checks closure over all edges.
+    function read(s:Source,names:string[]):Program {
+        try{return this.decode(s,names);}
+        finally{Arena.dispose(s.scratch);}
+    }
+    function decode(s:Source,names:string[]):Program {
+        let d=Index.read(s);
+        let p=d.image;
+        let q=this.roots(p,names);
+        for(let at=0;at<q.ids.length;at++){
+            this.method(s,d,q.ids[at],q,names.length!=0);
+        }
+        p.readBytes=s.read;
+        return p;
+    }
+}
+export {Demand}

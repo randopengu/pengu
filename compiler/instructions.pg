@@ -1,6 +1,6 @@
 import {C} from "./context.pg";
 
-// Size of a PGW4 instruction, including inline literals.
+// Size of a PGI instruction, including inline literals.
 component Instructions {
     function width(op:int):int {
         if(op==5 || op==6 || (op>=13 && op<=16) || op==28){return 3;}

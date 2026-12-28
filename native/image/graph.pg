@@ -20,6 +20,10 @@ component Graph {
                 if(q.sp<0){continue;}
                 this.edge(p,f,q,id,seen,budget);
             }
+            if(p.sections==0){continue;}
+            for(to of f.edges){
+                if(p.methods[to].deferred!=0){throw "unloaded call target";}
+            }
         }
     }
     function direct(k:int):bool {return k==17 || k==28 || k==42 || k==44;}

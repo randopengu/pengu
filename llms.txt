@@ -1,6 +1,6 @@
 # Pengu
 
-> A typed programming language with a self-hosted compiler. Write one .pg file for Node.js and WebAssembly, or build a PGW4 image for the VM and LLVM JIT.
+> A typed programming language with a self-hosted compiler. Write one .pg file for Node.js and WebAssembly, or build a binary .pgi image for the VM and LLVM JIT.
 
 ## First program
 

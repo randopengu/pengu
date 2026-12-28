@@ -11,7 +11,12 @@ component ProfileTests {
         let report=Json.parse(p.stdout);
         Assert.equal(Json.str(report,"schema"),"pengu-profile-v1");
         Assert.isTrue(Json.num(report,"vm_plan_bytes")>0);
-        Assert.equal(Json.num(report,"vm_plan_methods"),Json.num(report,"vm_total_methods"));
+        let decoded=Json.num(report,"image_methods_decoded");
+        Assert.equal(Json.num(report,"vm_plan_methods"),decoded);
+        Assert.isTrue(decoded>0 && decoded<=Json.num(report,"vm_total_methods"));
+        let loaded=Json.num(report,"image_sections_loaded");
+        Assert.isTrue(loaded>0 && loaded<=Json.num(report,"image_sections"));
+        Assert.isTrue(Json.num(report,"image_bytes_read")<=Json.num(report,"image_bytes"));
         return report;
     }
     function find(rows:int,name:string):int {

@@ -119,7 +119,7 @@ component Verify {
         this.initializers(p);
         Arena.release(mark);
         for(f of p.methods){
-            this.method(p,f,b);
+            if(f.deferred==0){this.method(p,f,b);}
             Arena.release(mark);
         }
         Effects.validate(p);

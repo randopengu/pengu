@@ -22,7 +22,9 @@ component TimeCheck {
         }
         let bytes=Json.num(rt,"vm_plan_bytes");
         Check.expect(bytes>0 && bytes%16==0 && bytes<=4194304,"dispatch record bytes");
-        Check.expect(Json.num(rt,"vm_plan_methods")==Json.num(rt,"vm_total_methods"),"planned methods");
+        let decoded=Json.num(rt,"image_methods_decoded");
+        Check.expect(Json.num(rt,"vm_plan_methods")==decoded,"planned decoded methods");
+        Check.expect(decoded>0 && decoded<Json.num(rt,"vm_total_methods"),"unused methods stay cold");
         Check.expect(Json.num(rt,"compilations")== (jit?1:0),"compile once");
     }
     function main():void {

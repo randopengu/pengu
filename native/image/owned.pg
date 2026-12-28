@@ -1,7 +1,7 @@
 import {Check,Stack} from "./stack.pg";
 
 // Private byte-buffer operations in legacy pengu.image/1 programs.
-// PGW source text continues to use immutable UTF-16 strings.
+// Pengu source text uses immutable UTF-16 strings.
 component Owned {
     function names():string[] {
         return ["from_text","append_text","length","clone_owned","drop_owned","from_text_long",

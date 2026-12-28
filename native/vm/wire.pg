@@ -1,3 +1,4 @@
+import {ImageLimit} from "../../compiler/image-limit.pg";
 import {Run,State} from "./state.pg";
 import {Arrays} from "./arrays.pg";
 import {Text} from "./text.pg";
@@ -171,12 +172,13 @@ component Wire {
             if(r.status!=0){throw Text.failure(r);}
         }
     }
-    function arguments(r:Run,f:Func,args:Json[],compilerInput:bool=false):void {
+    function arguments(r:Run,f:Func,args:Json[],compilerInput:bool=false,image:bool=false):void {
         if(args.length>f.params){throw "argument count mismatch";}
         if(args.length+f.defaults.length<f.params){throw "argument count mismatch: missing required argument";}
         // Bootstrap sources can span many modules. Keep the explicit stdin
         // allowance separate from the result, state and normal argument limits.
         r.wire=compilerInput?JSON.compilerValues():262144;
+        if(image){r.wire=ImageLimit.packet();}
         for(i in 0..args.length){r.cells[i]=this.put(r,f.locals[i],args[i]);}
         for(i in args.length..f.params){
             r.cells[i]=this.initial(r,f.locals[i],f.defaults[i+f.defaults.length-f.params]);

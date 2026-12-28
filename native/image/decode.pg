@@ -39,7 +39,7 @@ component Decode {
         if(q.tag==29){q.x=Word.take(r);if(q.x< -1){throw "invalid handler";}return;}
         q.x=Word.index(r);
         if(q.tag==28){q.y=Word.index(r);}
-        if(q.tag==35 && q.x>(r.version==4?35:23)){throw "invalid numeric intrinsic";}
+        if(q.tag==35 && q.x>35){throw "invalid numeric intrinsic";}
     }
     function extended(r:Words,q:Op):void {
         let k=q.tag;
@@ -51,12 +51,12 @@ component Decode {
             return;
         }
         q.x=Word.ty(r);q.y=Word.take(r);
-        if(q.y<0 && !this.nullable(k,q.y)){throw "invalid PGW operand";}
+        if(q.y<0 && !this.nullable(k,q.y)){throw "invalid PGI operand";}
     }
     function nullable(k:int,v:int):bool {return (k==41 || k==46) && v== -1;}
     function op(r:Words):Op {
         let tag=Word.take(r);
-        if(tag<1 || tag>46 || (tag>35 && r.version<4)){throw "invalid PGW1 opcode "+tag;}
+        if(tag<1 || tag>46){throw "invalid PGI opcode "+tag;}
         let q=Model.op(tag);
         if(tag<=16){this.first(r,q);}
         else if(tag<=35){this.middle(r,q);}
@@ -65,8 +65,8 @@ component Decode {
         return q;
     }
     function check(q:Op):void {
-        if(q.tag==6 && q.y>=7){throw "invalid PGW1 array method";}
-        if(q.tag==11 && q.x>=18){throw "invalid PGW1 string operation";}
+        if(q.tag==6 && q.y>=7){throw "invalid PGI array method";}
+        if(q.tag==11 && q.x>=18){throw "invalid PGI string operation";}
         if((q.tag==15 || q.tag==16) && !bridgeU32Le(q.x,65536)){throw "invalid operator";}
     }
     function modes(r:Words,f:Func):void {
@@ -74,11 +74,11 @@ component Decode {
         let seen= arrayFill(f.locals.length,false);
         for(i in 0..n){
             let slot=Word.index(r);
-            if(slot>=f.locals.length || seen[slot]){throw "invalid PGW3 ownership slot";}
+            if(slot>=f.locals.length || seen[slot]){throw "invalid PGI ownership slot";}
             seen[slot]=true;
             f.slots.push(slot);
             let mode=Word.index(r);
-            if(mode>2){throw "invalid PGW3 passing mode";}
+            if(mode>2){throw "invalid PGI passing mode";}
             f.modes.push(mode);f.bindings.push(Word.name(r));
         }
         let lines=Word.count(r,8192);
@@ -92,20 +92,21 @@ component Decode {
             else{f.defaults.push(Word.scalar(r,ty));}
         }
     }
-    function method(r:Words,p:Program):void {
-        let f=Model.method(Word.name(r));
+    function signature(r:Words,name:string):Func {
+        let f=Model.method(name);
         f.alias=Model.alias(f.name);
         f.visibility=Word.index(r);
-        if(f.visibility>2){throw "invalid PGW1 entry flag";}
+        if(f.visibility>2){throw "invalid PGI entry flag";}
         f.result=Word.ty(r);
         f.params=Word.count(r,16);f.line=Word.index(r);
         f.pre=Word.count(r,256);f.post=Word.count(r,256);
         for(i in 0..f.params){f.names.push(Word.name(r));}
-        let n=Word.count(r,8192);
-        for(i in 0..n){f.code.push(this.op(r));}
+        return f;
+    }
+    function declare(r:Words,p:Program,f:Func):void {
         f.locals=Word.types(r,256);
-        if(f.locals.length<f.params){throw "PGW1 missing parameters";}
-        if(r.version>=2){this.defaults(r,f);}
+        if(f.locals.length<f.params){throw "PGI missing parameters";}
+        this.defaults(r,f);
         if(p.strict){this.modes(r,f);}
         p.methods.push(f);
         if(f.visibility==1){Model.expose(p,p.methods.length-1,f.alias);}
@@ -167,22 +168,12 @@ component Decode {
             p.effects.push(event);
         }
     }
-    function image(data:int[]):Program {
-        let r:Words={data:data,at:0,version:0};
-        if(Word.take(r)!=80117731){throw "invalid PGW1 header";}
-        r.version=Word.index(r);
-        if(r.version==0 || r.version>4){throw "unsupported PGW version";}
-        let p=Model.program();p.version=r.version;
-        if(r.version>=3){p.strict=Word.count(r,1)==1;}
+    function preamble(r:Words):Program {
+        let p=Model.program();
+        p.strict=Word.count(r,1)==1;
         this.records(r,p);
-        if(r.version>=2){
-            let size=Word.count(r,256);
-            for(i in 0..size){p.globals.push(Word.global(r));}
-        }
-        let n=Word.count(r,16384);
-        for(i in 0..n){this.method(r,p);}
-        if(r.version>=4){this.metadata(r,p);}
-        if(r.at!=data.length){throw "trailing PGW1 data";}
+        let size=Word.count(r,256);
+        for(i in 0..size){p.globals.push(Word.global(r));}
         return p;
     }
 }

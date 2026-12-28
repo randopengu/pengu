@@ -112,7 +112,7 @@ component Stream {
     function execute(args:string[]):void {
         this.validate(args);
         let jit=args[1]=="--jit";
-        let rt=Runtime.open(Load.file(args[0]),2,jit?1:0,0,12);
+        let rt=Runtime.open(Load.entries(args[0],["slots","frame"]),2,jit?1:0,0,12);
         try{
             let f=this.open(rt,jit?"llvm":"vm",args.length==3);
             if(args.length==5){f.views.push(Inspection.open(args[3],args[4],f.count,jit));}

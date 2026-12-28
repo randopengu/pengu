@@ -107,7 +107,9 @@ component Ownership {
         if(!p.strict){return;}
         let c=Context.create([],[],[],[]);
         let mark=Arena.mark();
-        for(f of p.methods){this.analyze(p,c,f);Arena.release(mark);}
+        for(f of p.methods){
+            if(f.deferred==0){this.analyze(p,c,f);Arena.release(mark);}
+        }
     }
 }
 export {Ownership}

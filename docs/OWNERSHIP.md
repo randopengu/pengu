@@ -63,7 +63,8 @@ sum types, callable values, tasks, exception handlers and extended string operat
 are outside the current strict profile. The compiler rejects unsupported
 operations on reachable paths. Scalar state and immutable text are supported.
 The [Pengu pass](../compiler/ownership/check.pg) runs before publication of
-both PGW4 and WebAssembly. The native runtime independently rechecks marked
-word images. The strict flag is included in the image cache key.
+both [PGI](IMAGES.md) and WebAssembly. For a strict image the native runtime
+rechecks ownership on decoded methods before execution. The strict flag is
+included in the image cache key.
 
 Run bin/pengu node tests/ownership.pg --root . for acceptance, rejection and cache checks.

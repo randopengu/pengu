@@ -1,5 +1,5 @@
 // Canonical, typed execution model. Instruction tags and type numbers retain
-// their PGW4 values. The verifier owns stack heights and operand counts.
+// their PGI values. The verifier owns stack heights and operand counts.
 struct FieldList { name:string, names:string[], types:int[], opaque:bool }
 struct Initial { kind:int, ty:int, bits:long, text:string, fields:string[], items:Initial[] }
 struct Global { name:string, ty:int, value:Initial }
@@ -12,7 +12,7 @@ struct Func {
     pre:int, post:int, names:string[], code:Op[], locals:int[], defaults:Initial[],
     owner:int, factory:bool, derived:bool, tasks:bool,
     slots:int[], modes:int[], bindings:string[], lines:int[],
-    edges:int[], kernel:bool, bound:int, tape:long
+    edges:int[], kernel:bool, bound:int, tape:long, deferred:int
 }
 struct Signature { types:int[], result:int }
 struct Closure { ty:int, target:int, captures:int[] }
@@ -21,12 +21,14 @@ struct Program {
     version:int, strict:bool, records:FieldList[], globals:Global[], methods:Func[],
     enums:FieldList[], sums:int[][], signatures:Signature[], closures:Closure[],
     lifecycle:int[], effects:Effect[], entries:string[], publicIds:int[],
-    tapeBytes:int, tapeMethods:int
+    tapeBytes:int, tapeMethods:int,
+    sections:int, loaded:int, fileBytes:int, indexBytes:int, readBytes:int, decoded:int
 }
 component Model {
     function program():Program {
-        let p:Program={version:4,strict:false,records:[],globals:[],methods:[],enums:[],
-            sums:[],signatures:[],closures:[],lifecycle:[],effects:[],entries:[],publicIds:[],tapeBytes:0,tapeMethods:0};
+        let p:Program={version:5,strict:false,records:[],globals:[],methods:[],enums:[],
+            sums:[],signatures:[],closures:[],lifecycle:[],effects:[],entries:[],publicIds:[],tapeBytes:0,tapeMethods:0,
+            sections:0,loaded:0,fileBytes:0,indexBytes:0,readBytes:0,decoded:0};
         return p;
     }
     function fields(name:string):FieldList {
@@ -36,7 +38,7 @@ component Model {
         let f:Func={name:name,alias:"",visibility:0,result:3,params:0,line:0,
             pre:0,post:0,names:[],code:[],locals:[],defaults:[],owner:0,
             factory:false,derived:false,tasks:false,slots:[],modes:[],bindings:[],
-            lines:[],edges:[],kernel:false,bound:0,tape:0};
+            lines:[],edges:[],kernel:false,bound:0,tape:0,deferred:0};
         return f;
     }
     function op(tag:int):Op {
@@ -48,7 +50,7 @@ component Model {
     function alias(name:string):string {
         let at= -1;
         for(i in 1..name.length){if(name[i-1]==58 && name[i]==58){at=i+1;}}
-        if(at<0 || at>=name.length){throw "invalid PGW1 function name";}
+        if(at<0 || at>=name.length){throw "invalid PGI function name";}
         return StringUtils.substring(name,at,name.length);
     }
     function exists(list:string[],key:string):bool {
@@ -80,7 +82,7 @@ component Ty {
     function base(t:int):int {return t-this.rank(t)*1000;}
     function vector(t:int):bool {return this.rank(t)>0;}
     // Compact images use page zero. Version-one JSON retains all 4096
-    // nominal IDs per family, with each page preserving the PGW rank field.
+    // nominal IDs per family, with each page preserving the PGI rank field.
     function nominal(family:int,id:int):int {
         let width=family==100?900:1000;
         return family+id%width+50000*(id/width);

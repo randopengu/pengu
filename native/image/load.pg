@@ -1,28 +1,46 @@
-import {Buffer,IO} from "../sys/io.pg";
-import {Memory} from "../sys/memory.pg";
-import {JSON} from "../sys/json.pg";
-import {JsonImage} from "./json_image.pg";
-import {Read} from "../sys/read.pg";
+import {Buffer,Posix} from "../sys/io.pg";
+import {Utf} from "../sys/utf8.pg";
+import {Demand} from "./demand.pg";
+import {ImageRange,Source} from "./range.pg";
+import {Arena,Memory} from "../sys/memory.pg";
 import {Program} from "./model.pg";
-import {Decode} from "./decode.pg";
 import {Verify} from "./verify.pg";
 
 component Load {
-    function buffer(b:Buffer):Program {
-        if(b.n<1 || b.n>4194304){throw "image size limit";}
-        let c=Read.fromBuffer(b);
-        Read.space(c);
-        let p=Read.peek(c)==91?Decode.image(Read.image(c)):JsonImage.read(JSON.parse(c));
+    function selection(name:string):string[] {
+        let names:string[]=[];
+        if(name!=""){names.push(name);}
+        return names;
+    }
+    function verified(s:Source,names:string[]):Program {
+        let p=Demand.read(s,names);
         try{Verify.program(p);}
         catch(e){throw "image bytecode verification: "+e;}
         return p;
     }
-    function file(path:string):Program {return this.buffer(IO.load(path,4194304));}
-    function embedded(address:long):Program {
-        let length=Memory.get64(address);
-        if(length<1 || length>4194304){throw "image size limit";}
-        let b:Buffer={data:address+8,n:bridgeNarrow(length)};
-        return this.buffer(b);
+    function buffer(b:Buffer,name:string=""):Program {
+        return this.verified(ImageRange.source(-1,b.data,b.n),this.selection(name));
+    }
+    function bytes(data:int[],name:string=""):Program {
+        let source=ImageRange.source(-1,0,data.length);
+        source.base=Arena.alloc(data.length);
+        for(i in 0..data.length){
+            if(!bridgeU32Lt(data[i],256)){throw "invalid PGI byte";}
+            Memory.put8(source.base+i,data[i]);
+        }
+        return this.verified(source,this.selection(name));
+    }
+    function file(path:string,name:string=""):Program {
+        return this.entries(path,this.selection(name));
+    }
+    function entries(path:string,names:string[]):Program {
+        let stream=Posix.fopen(Utf.cstr(path),Utf.cstr("rb"));
+        if(stream==0){throw "cannot open "+path;}
+        try{return this.verified(ImageRange.file(Posix.fileno(stream)),names);}
+        finally{Posix.fclose(stream);}
+    }
+    function embedded(address:long,name:string=""):Program {
+        return this.verified(ImageRange.source(-1,address+8,Memory.get64(address)),this.selection(name));
     }
 }
 export {Load}

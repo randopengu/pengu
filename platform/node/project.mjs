@@ -39,8 +39,7 @@ export function project(base,compiler){
   return {
     base,get compiler(){return module();},compile,
     bytes(path,bytecode=false){
-      const data=compile(path,bytecode?'bytecode':'wasm');
-      return bytecode?Buffer.from(JSON.stringify(data)+'\n'):data;
+      return compile(path,bytecode?'bytecode':'wasm');
     },
     schema(path){
       const text=readFileSync(inside(base,path),'utf8');

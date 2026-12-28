@@ -70,7 +70,7 @@ to `map` and `parallelMapReduce`.
 
 | Target | Execution |
 | --- | --- |
-| Native PGW4 | A bounded pool of OS threads per invocation. Each worker uses an isolated VM or LLVM context. |
+| Native PGI | A bounded pool of OS threads per invocation. Each worker uses an isolated VM or LLVM context. |
 | Node | Generated loader, `node:worker_threads`, one private Wasm instance per worker. The pool grows on demand and is released when the exported call returns. |
 | Browser in an isolated dedicated worker | Nested Web Workers use private Wasm instances. The loader starts the pool before returning. Release it with `dispose()`. |
 | Browser window or non-isolated context | Ordered loop in the generated Wasm. The window never waits on an atomic operation. |

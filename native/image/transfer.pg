@@ -14,7 +14,7 @@ component Transfer {
         }
     }
     function arrayOp(a:Stack,t:int,k:int):void {
-        if(!bridgeU32Lt(k,7)){throw "invalid PGW1 array method";}
+        if(!bridgeU32Lt(k,7)){throw "invalid PGI array method";}
         let e=t-1000;
         if(k==0){Check.pop(a,e);Check.pop(a,1);Check.push(a,t);return;}
         if((k&1)==1){Check.pop(a,e);}

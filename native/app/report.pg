@@ -1,4 +1,5 @@
 import {TimingBatch,Timings} from "./timings.pg";
+import {ImageLimit} from "../../compiler/image-limit.pg";
 import {Run} from "../vm/state.pg";
 import {Session} from "../vm/runtime.pg";
 import {OSR} from "../vm/osr.pg";
@@ -18,7 +19,11 @@ component Report {
         Out.raw(w,",\"ok\":true,\"ownership\":");Out.boolValue(w,p.strict);Out.byte(w,125);
     }
     function inspect(p:Program,mode:string,ns:long):void {
-        let w=Out.make(4194304);
+        let w=Out.make(ImageLimit.packetBytes());
+        if(mode=="--image-summary"){
+            Out.raw(w,"{\"ownership\":");Out.boolValue(w,p.strict);
+            Describe.entries(w,p);Out.byte(w,125);Out.send(w,1);return;
+        }
         if(mode=="--describe-image"){Describe.image(w,p);Out.send(w,1);return;}
         if(mode=="--emit-ir"){Describe.program(w,p);}
         else if(mode=="--list"){Out.strings(w,p.entries);}
@@ -73,6 +78,14 @@ component Report {
         this.number(w,"vm_plan_bytes",p.tapeBytes);
         this.number(w,"vm_plan_methods",p.tapeMethods);
         this.number(w,"vm_total_methods",p.methods.length);
+        if(p.sections>0){
+            this.number(w,"image_sections",p.sections);
+            this.number(w,"image_sections_loaded",p.loaded);
+            this.number(w,"image_methods_decoded",p.decoded);
+            this.number(w,"image_bytes",p.fileBytes);
+            this.number(w,"image_index_bytes",p.indexBytes);
+            this.number(w,"image_bytes_read",p.readBytes);
+        }
     }
     function runtime(w:Writer,rt:Session):void {
         let c=rt.counters;

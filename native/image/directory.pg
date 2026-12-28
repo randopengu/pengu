@@ -1,0 +1,66 @@
+import {ImageLimit} from "../../compiler/image-limit.pg";
+import {Program} from "./model.pg";
+import {Decode} from "./decode.pg";
+import {Source,ImageRange} from "./range.pg";
+import {Words,Word} from "./words.pg";
+
+struct Section {offset:int,bytes:int,words:int,data:int[]}
+struct Directory {
+    image:Program, sections:Section[], ids:int[], starts:int[], widths:int[],
+    names:int, ops:int, total:int, end:int
+}
+component Index {
+    function method(r:Words,d:Directory,prefix:string,start:int):int {
+        let suffix=Word.name(r);
+        let size=prefix.length+suffix.length;
+        if(size>ImageLimit.names()-d.names){throw "expanded PGI name budget";}
+        d.names+=size;
+        let f=Decode.signature(r,prefix+suffix);
+        let width=Word.index(r);
+        let tail=Word.index(r);
+        let n=Word.index(r);
+        if(n<1 || n>8192 || width<n || width>ImageLimit.block()-start){throw "invalid PGI method size";}
+        d.ops+=n;
+        if(d.ops>4000000){throw "program instruction budget";}
+        f.deferred=n;
+        let at=r.at;
+        Decode.declare(r,d.image,f);
+        if(r.at-at!=tail){throw "invalid PGI signature length";}
+        d.ids.push(d.sections.length);
+        d.starts.push(start);d.widths.push(width);
+        return start+width;
+    }
+    function section(r:Words,d:Directory,left:int):int {
+        let count=Word.count(r,ImageLimit.methods());
+        if(count==0 || count>left){throw "invalid PGI method count";}
+        let words=Word.index(r);
+        let bytes=Word.index(r);
+        ImageRange.span(words,bytes,ImageLimit.block());
+        if(words>ImageLimit.total()-d.total){throw "PGI total word budget";}
+        let prefix=Word.name(r);
+        let offset=0;
+        for(i in 0..count){offset=this.method(r,d,prefix,offset);}
+        if(offset!=words){throw "PGI section length mismatch";}
+        let block:Section={offset:d.end,bytes:bytes,words:words,data:[]};
+        d.sections.push(block);
+        d.total+=words;d.end+=bytes;
+        return left-count;
+    }
+    function read(s:Source):Directory {
+        let data=ImageRange.directory(s);
+        let r:Words={data:data,at:0};
+        let p=Decode.preamble(r);
+        p.indexBytes=s.read;p.fileBytes=s.size;
+        let d:Directory={image:p,sections:[],ids:[],starts:[],widths:[],
+            names:0,ops:0,total:data.length,end:p.indexBytes};
+        let left=Word.count(r,16384);
+        if(left==0){throw "empty PGI method table";}
+        while(left>0){left=this.section(r,d,left);}
+        Decode.metadata(r,p);
+        if(r.at!=data.length){throw "trailing PGI index data";}
+        if(d.end!=s.size){throw "PGI image length mismatch";}
+        p.sections=d.sections.length;
+        return d;
+    }
+}
+export {Index,Directory,Section}

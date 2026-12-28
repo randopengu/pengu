@@ -1,0 +1,77 @@
+import {Posix} from "../sys/io.pg";
+import {Arena,Memory,Region} from "../sys/memory.pg";
+import {ImageLimit} from "../../compiler/image-limit.pg";
+
+struct Source {fd:int,base:long,size:int,read:int,scratch:Region}
+struct Span {at:long,end:long}
+component ImageRange {
+    function source(fd:int,base:long,n:long):Source {
+        if(n<12){throw "invalid PGI header";}
+        if(n>ImageLimit.bytes()){throw "image size limit";}
+        let s:Source={fd:fd,base:base,size:bridgeNarrow(n),read:0,scratch:Arena.empty()};
+        return s;
+    }
+    function file(fd:int):Source {return this.source(fd,0,Posix.lseek(fd,0,2));}
+    function get(s:Source,start:int,size:int):long {
+        if(start<0 || size<0 || size>s.size-start){throw "invalid PGI byte range";}
+        s.read+=size;
+        if(s.fd<0){return s.base+start;}
+        let data=Arena.alloc(size);
+        let n=0;
+        while(n<size){
+            let got=Posix.pread(s.fd,data+n,size-n,start+n);
+            if(got<=0){throw "short image read";}
+            n+=bridgeNarrow(got);
+        }
+        return data;
+    }
+    function fixed(p:long):int {
+        return Memory.get8(p)|(Memory.get8(p+1)<<8)|(Memory.get8(p+2)<<16)|(Memory.get8(p+3)<<24);
+    }
+    function span(n:int,bytes:int,limit:int):void {
+        if(n<1 || n>limit || bytes<n || bytes>5*n){throw "invalid PGI span";}
+    }
+    function word(c:Span):int {
+        let value=0;
+        for(i in 0..5){
+            if(c.at>=c.end){throw "truncated PGI word";}
+            let b=Memory.get8(c.at++);
+            if(i==4 && b>15){throw "PGI word overflow";}
+            value=value|((b&127)<<(i*7));
+            if(b<128){
+                if(i>0 && b==0){throw "noncanonical PGI word";}
+                return value;
+            }
+        }
+        throw "invalid PGI word";
+    }
+    // Decoded methods and strings live in the caller's arena. Only the
+    // temporary directory and opcode words go into this short-lived region.
+    function storage(s:Source,n:int):int[] {
+        Arena.exchange(s.scratch);
+        try{return arrayFill(n,0);}
+        finally{Arena.exchange(s.scratch);}
+    }
+    function values(s:Source,offset:int,bytes:int,n:int):int[] {
+        if(offset<0 || bytes>s.size-offset){throw "invalid PGI byte range";}
+        let words=this.storage(s,n);
+        let mark=Arena.mark();
+        let p=this.get(s,offset,bytes);
+        let c:Span={at:p,end:p+bytes};
+        for(i in 0..n){words[i]=this.word(c);}
+        if(c.at!=c.end){throw "invalid PGI range length";}
+        Arena.release(mark);
+        return words;
+    }
+    function directory(s:Source):int[] {
+        let p=this.get(s,0,12);
+        if(Memory.get8(p)!=80 || Memory.get8(p+1)!=71 || Memory.get8(p+2)!=73 || Memory.get8(p+3)!=5){
+            throw "invalid PGI header";
+        }
+        let bytes=this.fixed(p+4);
+        let n=this.fixed(p+8);
+        this.span(n,bytes,ImageLimit.index());
+        return this.values(s,12,bytes,n);
+    }
+}
+export {Source,ImageRange}

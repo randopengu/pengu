@@ -4,7 +4,7 @@
 through LLVM and as a standalone WebAssembly module. There is one language
 implementation. Selecting a target changes the emitter and external ABI.
 See [updates, iteration, slices and binary32](SYNTAX.md) for the language
-examples and PGW4 runtime requirements.
+examples and [binary program images](IMAGES.md) for the runtime format.
 
 1. [Lexer](../compiler/lexer.pg) and [Imports](../compiler/imports.pg) read
    UTF-16 input. [Projects](../compiler/projects.pg) requests one file at a time,
@@ -15,8 +15,11 @@ examples and PGW4 runtime requirements.
 3. [Emit](../compiler/emit.pg) checks functions and emits typed instructions.
    [Ownership](../compiler/ownership/check.pg) checks moves and borrows when
    enabled. Contracts and runtime checks travel with the program.
-4. `Compiler.compile` returns a PGW4 word image. The VM and LLVM consume it
-   through the [Pengu verifier](../native/image/verify.pg). `Compiler.web` uses the same typed instructions,
+4. `Compiler.compile` returns the bytes of a PGI image. The
+   [linker](../compiler/sections.pg) groups methods into sections and the
+   [encoder](../compiler/image-bytes.pg) writes the directory and bodies.
+   The VM and LLVM share a [verifier](../native/image/verify.pg).
+   `Compiler.web` uses the same typed instructions,
    structured control-flow marks and [Pengu runtime modules](../compiler/runtime)
    to [write the WebAssembly binary](../compiler/wasm/module.pg) directly.
 
@@ -37,8 +40,9 @@ executes images, while the [CLI](../integration/cli.pg) handles paths and
 invokes the compiler. It uses a separate input allowance for the compiler's
 source graph. When emitting WebAssembly, the frontend explicitly requests
 a [larger integer-array result](../native/README.md). A single result can
-carry up to 1,048,575 bytes of Wasm. This setting leaves normal user
-arguments, results and persistent state limits unchanged.
+carry up to 1,048,575 bytes of Wasm. The image compiler has a separate
+allowance for the binary output, source maps and incremental data. Ordinary
+argument, result and persistent state limits stay the same.
 
 For requests of 65,536 code units or more, [Invoke](../frontend/invoke.pg)
 writes JSON to a private temporary directory. The child reads the file
@@ -52,18 +56,17 @@ build. The CLI removes the request file when the process returns.
 Choose a new directory. Add `--install` to replace the installed images after
 verification. Use both checks to install both formats.
 
-* [The pinned seed](../bootstrap/seed.pgi) is a previous Pengu compiler image.
+* [The pinned seed](../bootstrap/seed.pgi) is a binary image of the compiler core.
   The build checks its SHA-256 before use. It compiles the [compiler
-  core](../compiler/engine.pg) with its array interface into stage 0. This
-  keeps operations introduced after the seed out of the first step.
+  core](../compiler/engine.pg) with its array interface into stage 0.
 * Stage 0 builds the [full compiler](../compiler/main.pg), including the
   in-memory file loader, as stage 1. Stages 1 and 2 repeat the compilation. The driver
   compares the actual bytes of stages 1, 2 and 3. With `--jit-check` LLVM
   performs the final compilation. The result must compile a program returning
   42 on both native execution tiers.
 * With `--wasm-check`, stage 3 generates compiler.wasm. Node instantiates it
-  with **zero imports**. It must reproduce stage3.pgi word for word and
-  compiler.wasm byte for byte. See [the cross-check](../frontend/selfcheck.pg).
+  with **zero imports**. It must reproduce both `stage3.pgi` and
+  `compiler.wasm` byte for byte. See [the cross-check](../frontend/selfcheck.pg).
 * report.json gives the hashes, module counts, compiled function counts and
   actual execution tiers. The installed files are `bin/pengu-compiler.pgi`
   and `bin/pengu-compiler.wasm`.
@@ -82,7 +85,8 @@ The caller supplies the modules in compiler/runtime under the names
 import {compileProject} from './platform/web/compiler.mjs'
 const compiler = await WebAssembly.compile(compilerBytes)
 const files = {'main.pg': 'component A {function main():int {return 6*7;}}'}
-const words = compileProject(compiler, files, 'main.pg', {target:'bytecode'})
+const image = compileProject(compiler, files, 'main.pg', {target:'bytecode'})
+console.log(image.slice(0, 4)) // Uint8Array [80, 71, 73, 5]
 const wasm = compileProject(compiler, {...files, ...runtimeFiles}, 'main.pg')
 const {instance} = await WebAssembly.instantiate(wasm)
 console.log(instance.exports.A_main())
@@ -103,12 +107,10 @@ combined compiler and backend. Relative imports stay within the source root set 
 The loader also recognizes `pengu:media` and confined package imports.
 Standard collections use [typed arrays](../language/README.md).
 
-The portable and native compilers share a limit of 524,288 words per PGW
-image. The loader also enforces a 4 MiB file limit. Fully qualified names
-can take more space in the image than in the source. If the image exceeds
-the word limit, `PGB401` reports the required and available counts.
-Compiler requests use a separate result budget so a large program can
-pass through the CLI without raising the I/O limits of ordinary programs.
+The portable and native compilers generate identical [binary images](IMAGES.md).
+The linker splits large programs automatically and stores the shared part
+of each section's method names once. The whole file can occupy up to
+16 MiB. Section, directory and decoded size budgets apply independently.
 
 The CLI handles paths, processes, publication and cache storage.
 The [diagnostic formatter](../compiler/diagnostics.pg) is shared by the

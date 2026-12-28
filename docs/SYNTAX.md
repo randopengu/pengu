@@ -171,10 +171,9 @@ numbers. Non-finite results use the same strings as `decimal`.
 ## Compatibility and checks
 
 The compiler remains written in Pengu and builds from the pinned seed.
-PGW4 keeps its existing number assignments. New images can use type 8
+[PGI images](IMAGES.md) use type 8
 (`f32`), array method 6 (`slice`), instruction 45 (floating-point conversion)
 and instruction 46 (read while retaining a checked update address).
-Rebuild the native engines before running images that use these extensions.
 The native proof checker still covers its [documented subset](CONTRACTS.md).
 
     bin/pengu node tests/parity.pg --root .

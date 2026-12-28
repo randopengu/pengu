@@ -68,7 +68,7 @@ component WindowRunner {
     }
     function run(d:MediaSession,tier:string):void {
         IO.err("Image "+Sys.basename(d.assets.image));
-        let p=Load.file(d.assets.image);
+        let p=Load.entries(d.assets.image,["enter","pump"]);
         let enter=Model.resolve(p,"enter");let pump=Model.resolve(p,"pump");
         let s=Runtime.open(p,2,tier=="llvm"?1:0,0,16,Address.pengu_media(),Pointer.address(d));
         try{

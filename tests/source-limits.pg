@@ -76,6 +76,8 @@ component SourceLimits {
         this.integerResult(file,262144,["--compiler-output"],"requires --compiler-input");
         this.integerResult(file,1048575,extended,"");
         this.integerResult(file,1048576,extended,"wire value budget");
+        this.integerResult(file,1,["--compiler-image"],"requires --compiler-output");
+        this.integerResult(file,1048576,extended.concat(["--compiler-image"]),"");
         IO.print("Ordinary and compiler response budgets passed.");
     }
     function main():void {this.graph();this.complexity();this.responses();ProgramSize.main();}

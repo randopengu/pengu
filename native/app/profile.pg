@@ -17,14 +17,14 @@ component ProfileReport {
         Profiler.open(r,lines);
     }
     function load(p:Program,file:string,debug:bool=false):void {
-        let data=Read.image(Read.fromBuffer(IO.load(file,4194304)));
-        let w:Words={data:data,at:0,version:4};
+        let data=Read.lineMap(Read.fromBuffer(IO.load(file,4194304)));
+        let w:Words={data:data,at:0};
         for(f of p.methods){
             let count=Word.index(w);
             f.lines=[];
             for(i in 0..count){
                 let pc=Word.index(w);let line=Word.index(w);
-                if(pc>f.code.length || line==0){throw "invalid profile location";}
+                if(pc>f.code.length+f.deferred || line==0){throw "invalid profile location";}
                 f.lines.push(pc);f.lines.push(line);
             }
             if(debug){

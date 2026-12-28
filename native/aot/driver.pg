@@ -1,3 +1,4 @@
+import {ImageLimit} from "../../compiler/image-limit.pg";
 import {Compiler} from "./main.pg";
 import {BundleAPI} from "./graph.pg";
 import {IO} from "../sys/io.pg";
@@ -19,8 +20,9 @@ component Driver {
         let name=StringUtils.substring(spec,0,at);
         this.resourceName(name);
         let path=StringUtils.substring(spec,at+1,spec.length);
-        let b=IO.load(path,4194304);
-        if(b.n>4194304){throw "Embedded resource size limit";}
+        let limit=StringUtils.endsWith(path,".pgi")?ImageLimit.bytes():4194304;
+        let b=IO.load(path,limit);
+        if(b.n>limit){throw "Embedded resource size limit";}
         let bytes=arrayFill(b.n,0);
         for(i in 0..b.n){bytes[i]=Memory.get8(b.data+i);}
         return Compiler.embed(BundleAPI.units(name),bytes);

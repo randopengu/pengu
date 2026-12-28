@@ -2,7 +2,7 @@ import {Arena,Memory} from "../sys/memory.pg";
 import {Model,Program,Op,Closure,Signature} from "../image/model.pg";
 import {Verify,Budget} from "../image/verify.pg";
 import {Graph,GraphBudget} from "../image/graph.pg";
-import {Decode} from "../image/decode.pg";
+import {Load} from "../image/load.pg";
 import {Run,State} from "../vm/state.pg";
 import {Check,Fixture} from "./check.pg";
 import {Source} from "./source.pg";
@@ -126,36 +126,23 @@ component VerifyTests {
         catch(e){Check.ok(StringUtils.contains(e,"graph analysis budget"),"graph budget");return;}
         throw "graph scan with no budget";
     }
-    function malformed(words:int[]):void {
+    function malformed(bytes:int[]):void {
         let m=Arena.mark();
-        try{Verify.program(Decode.image(words));}
+        try{Load.bytes(bytes);}
         catch(e){Check.ok(e!="","silent image failure");Arena.release(m);return;}
-        throw "accepted malformed PGW image";
-    }
-    function words(version:int):int[] {
-        let data=[80117731,version];
-        if(version>=3){data.push(0);}
-        data.push(0);
-        if(version>=2){data.push(0);}
-        for(v of [1,7,97,58,58,109,97,105,110,1,1,0,1,0,0,2,1,42,21,0]){data.push(v);}
-        if(version>=2){data.push(0);}
-        if(version>=4){for(i in 0..9){data.push(0);}}
-        return data;
+        throw "accepted malformed binary image";
     }
     function versions():void {
-        for(v in 1..5){
-            let words=this.words(v);
-            let p=Decode.image(words);Verify.program(p);
-            Check.tiers(p,"main","42");
-            for(i in 0..words.length){this.malformed(words.slice(0,i));}
-            words.push(1);this.malformed(words);
-        }
-        this.malformed(this.words(5));
+        let bytes=Source.words("function main():int{return 42;}");
+        Check.tiers(Load.bytes(bytes),"main","42");
+        for(i in 0..bytes.length){this.malformed(bytes.slice(0,i));}
+        for(v of [0,1,2,3,4,6,255]){bytes[3]=v;this.malformed(bytes);}
+        bytes[3]=5;bytes.push(1);this.malformed(bytes);
+        this.malformed([91,56,48,49,49,55,55,51,49,44,52,93]);
         let strict=Source.words("function main():int{return 42;}",true);
         let p=Source.image(strict);
         Check.ok(p.strict,"missing ownership flag");
-        let index=strict.length-2;
-        strict[index]=1;this.malformed(strict);
+        strict[strict.length-1]=127;this.malformed(strict);
     }
     function run():void {
         let m=Arena.mark();

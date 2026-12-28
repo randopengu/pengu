@@ -1,0 +1,15 @@
+// Every image has a bounded directory and independent code sections.
+component ImageLimit {
+    function methods():int {return 128;}
+    function target():int {return 32768;}
+    function block():int {return 524288;}
+    function index():int {return 2097152;}
+    function total():int {return 8388608;}
+    function names():int {return 16777216;}
+    function bytes():int {return 16777216;}
+    // An incremental response can also carry a source map or cache ranges.
+    function packet():int {return this.bytes()+this.index();}
+    function packetBytes():int {return 115343360;}
+    function arenaMiB():int {return 384;}
+}
+export {ImageLimit}

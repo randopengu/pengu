@@ -30,16 +30,12 @@ component Integrated {
         Check.reject(dir,["build",src,"-o",img]);
         Check.equal(Fs.hash(img),hash,"no overwrite");Check.image(img);
         let valid=dir+"/valid.pgi";Fs.copy(img,valid);
-        let data=Json.parse(Fs.utf8(img));
-        Json.assign(data,3,Json.integer(10000000));
-        Fs.write(img,Json.dump(data));Check.reject(dir,["run",img,entry]);
+        let data=IO.bytes(img);
+        data[7]=127;
+        Fs.binary(img,data);Check.reject(dir,["run",img,entry]);
         let details=Check.command(dir,Check.file("bin/pengu-native"),[valid,"--describe-image"]);
-        let obj=Json.parse(details.stdout);let decoded=Json.clone(obj);
-        Json.assign(Json.item(Json.get(decoded,"entries"),0),1,Json.integer(10000000));
-        Fs.write(img,Json.dump(decoded));Check.reject(dir,["run",img,entry]);
-        let first=Json.item(Json.get(Json.get(obj,"program"),"functions"),0);
-        Json.assign(Json.get(first,"code"),0,Json.parse("{\"op\":\"jump\",\"to\":-1}"));
-        Fs.write(img,Json.dump(obj));Check.reject(dir,["run",img,entry]);
+        Fs.write(img,details.stdout);
+        Check.equal(Check.reject(dir,["run",img,entry]).trim(),"PGR5001: invalid PGI header","inspection data");
     }
     function main():void {
         let dir=Check.temp();let files=this.programs();

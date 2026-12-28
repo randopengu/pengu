@@ -130,7 +130,10 @@ are included, regardless of `--top`.
 | `arena_bytes` | Bytes claimed from the guest arena after argument setup. Includes headers, copies and backing arrays. Excludes host memory, RSS and retained state from earlier calls |
 | `vm_plan_bytes` | Payload of the VM dispatch tables created during verification, in bytes. Excludes page overhead and per-method pointers |
 | `vm_plan_methods` | Number of methods with a dispatch table, including methods that did not run |
-| `vm_total_methods` | Method count of the loaded program |
+| `vm_total_methods` | All methods in the program directory, including deferred methods |
+| `image_sections`, `image_sections_loaded` | Total code sections in the image and distinct sections fetched for this entry |
+| `image_methods_decoded` | Method bodies decoded for verification, including statically reachable branches |
+| `image_bytes`, `image_index_bytes`, `image_bytes_read` | File size, header plus directory size and bytes read by the image loader, including the index |
 | `last_llvm_ir_bytes` | LLVM IR bytes emitted for the last main entry compilation including probes, zero in VM mode |
 | `llvm_ir_limit_bytes` | Configured IR byte limit per compilation |
 | `jit_prepare_ns` | Main entry compilation outside LLVM optimization and code generation, including IR generation, parsing and verification |

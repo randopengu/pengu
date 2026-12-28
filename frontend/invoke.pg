@@ -1,5 +1,6 @@
 import {System,Process,Result,Json,Fs} from "packages/node";
 import {Tools} from "../integration/common.pg";
+import {ImageLimit} from "../compiler/image-limit.pg";
 
 struct Response {words:int[],stats:int}
 
@@ -18,7 +19,9 @@ component Invoke {
         // The compiler returns int[] for images, maps, token streams and Wasm.
         args.push("--compiler-output");
         if(tier=="jit"){args.push("--jit-ir-mib");args.push("32");}
-        args.push("--arena-mib");args.push("32");args.push("--failure-site");
+        let program=method.startsWith("compile") || method=="incremental";
+        if(program){args.push("--compiler-image");}
+        args.push("--arena-mib");args.push(program?""+ImageLimit.arenaMiB():"32");args.push("--failure-site");
         if(metrics){args.push("--stats");}
         let p=this.request(Tools.native(),args,Json.dump(input));
         if(p.status!=0){System.fail("Pengu compiler failed: "+Tools.trim(p.stderr));}
@@ -29,17 +32,17 @@ component Invoke {
         let args=Json.array();Json.push(args,Json.words(src));
         return this.call(image,method,args).words;
     }
-    function verify(path:string,owned:bool):int {
-        let p=Process.run(Tools.native(),[path,"--describe-image"],"",25000);
+    function verify(path:string,owned:bool,summary:bool=false):int {
+        let p=Process.run(Tools.native(),[path,summary?"--image-summary":"--describe-image"],"",25000);
         if(p.stderr!=""){System.error(p.stderr);}
         if(p.status!=0){System.exit(p.status);}
         let image=Json.parse(p.stdout);
         if(owned && !Json.yes(image,"ownership")){System.fail("missing ownership check in emitted program");}
         return image;
     }
-    function emit(path:string,words:int,owned:bool):int {
-        Fs.createLines(path,[Json.dump(words)]);
-        return this.verify(path,owned);
+    function emit(path:string,bytes:int[],owned:bool,summary:bool=false):int {
+        Fs.binary(path,bytes);
+        return this.verify(path,owned,summary);
     }
 }
 export {Invoke,Response}

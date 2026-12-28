@@ -43,7 +43,8 @@ component Trace {
             let pc=f.lines[i];
             if(pc<n){points[pc]=f.lines[i+1];}
         }
-        if(points[0]==0){points[0]=f.line;}
+        // A directory-only method keeps its ID but has no executable PC.
+        if(n>0 && points[0]==0){points[0]=f.line;}
         r.points.push(points);
         s.files.push(this.filename(f.name));
         s.breaks.push(arrayFill(n,false));s.counts.push(arrayFill(n,0));

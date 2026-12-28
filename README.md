@@ -92,6 +92,11 @@ bin/pengu build tests/programs/hello.pg -o hello.pgi
 bin/pengu run hello.pgi main --jit
 ```
 
+The compiler puts a program and its imports in one binary
+[Pengu image](docs/IMAGES.md) (`.pgi`). Both execution modes read the same
+file. `pengu run` selects code sections from the entry point. Use
+`pengu check hello.pgi` to verify every method in the file.
+
 The [native runtime](native/README.md) includes the verifier, VM and JIT.
 The [bootstrap](docs/BOOTSTRAP.md) starts from
 a checked-in seed. The [CLI](integration/cli.pg), proof checker and development suites are

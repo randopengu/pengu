@@ -1,0 +1,88 @@
+import {C, Context} from "./context.pg";
+import {Write} from "./write.pg";
+import {ImageLimit} from "./image-limit.pg";
+import {ImageBytes} from "./image-bytes.pg";
+
+struct Totals {payload:int,names:int}
+// A section owns consecutive IDs, one qualified prefix and one byte range.
+// Names, types and local layouts precede code so calls keep their global IDs.
+component Sections {
+    function boundary(c:C,first:int,id:int,words:int):bool {
+        if(id==first){return true;}
+        let f=c.methods[id];
+        if(f.unit!=c.methods[first].unit || f.owner!=c.methods[first].owner){return true;}
+        return id-first>=ImageLimit.methods() || words>ImageLimit.target();
+    }
+    function open(c:C,id:int):int {
+        let f=c.methods[id];
+        let pos=c.used;
+        Write.word(c,0);Write.word(c,0);Write.word(c,0);
+        Write.word(c,0);
+        Write.data(c,c.paths[f.unit],0,c.paths[f.unit].length);
+        Write.word(c,58);Write.word(c,58);
+        if(f.owner>0){Write.ident(c,f.owner);Write.word(c,46);}
+        c.code[pos+3]=c.used-pos-4;
+        return pos;
+    }
+    function entry(c:C,data:int[],starts:int[],id:int,pos:int,sum:Totals):void {
+        let f=c.methods[id];
+        let start=starts[id];
+        let end=f.slots-1;
+        let words=end-f.ops;
+        let tail=starts[id+1]-end;
+        sum.names=sum.names+c.code[pos+3]+data[start];
+        if(sum.names>ImageLimit.names()){Context.mismatch(c,402,ImageLimit.names(),sum.names);}
+        Write.data(c,data,start,f.ops-1);
+        if(id*4+3<c.ext.ranges.length){c.ext.ranges[id*4+2]=c.used;}
+        Write.word(c,words);Write.word(c,tail);Write.word(c,f.size);
+        Write.data(c,data,end,starts[id+1]);
+        let bytes=ImageBytes.size(data,f.ops,end);
+        sum.payload=sum.payload+bytes;
+        c.code[pos]=c.code[pos]+1;
+        c.code[pos+1]=c.code[pos+1]+words;
+        c.code[pos+2]=c.code[pos+2]+bytes;
+    }
+    function directory(c:C,data:int[],starts:int[]):int {
+        let first=0;
+        let pos=0;
+        let i=0;
+        let sum:Totals={payload:0,names:0};
+        while(i<c.methods.length){
+            let f=c.methods[i];
+            let words=f.slots-1-f.ops;
+            if(words>ImageLimit.block()){Context.mismatch(c,401,ImageLimit.block(),words);}
+            if(this.boundary(c,first,i,c.code[pos+1]+words)){
+                first=i;pos=this.open(c,i);
+            }
+            this.entry(c,data,starts,i,pos,sum);
+            i=i+1;
+        }
+        return sum.payload;
+    }
+    function pack(c:C,starts:int[]):void {
+        let data=c.code;
+        let old=c.used;
+        c.used=0;
+        let estimate=old+c.methods.length*7+4;
+        c.code=arrayFill(estimate<ImageLimit.total()?estimate:ImageLimit.total(),0);
+        Write.word(c,0);Write.word(c,0);Write.word(c,0);
+        Write.data(c,data,0,starts[0]);
+        let payload=this.directory(c,data,starts);
+        Write.data(c,data,starts[c.methods.length],old);
+        let n=c.used-3;
+        if(n>ImageLimit.index()){Context.mismatch(c,401,ImageLimit.index(),n);}
+        c.code[0]=n;
+        c.code[1]=ImageBytes.size(c.code,3,c.used);
+        c.code[2]=payload;
+        let bytes=12+c.code[1]+payload;
+        if(bytes>ImageLimit.bytes()){Context.mismatch(c,403,ImageLimit.bytes(),bytes);}
+        let i=0;
+        while(i<c.methods.length){
+            let f=c.methods[i];
+            if(i*4+3<c.ext.ranges.length){c.ext.ranges[i*4+3]=c.used;}
+            Write.data(c,data,f.ops,f.slots-1);
+            i=i+1;
+        }
+    }
+}
+export {Sections}

@@ -23,8 +23,14 @@ component Problems {
         if(ty>=30000 && ty<31000){return "union";}
         return "type #"+ty;
     }
+    function budget(code:int,want:int,got:int):string {
+        if(code==401){return " (requires at least "+got+" words, limit "+want+")";}
+        if(code==402){return " (requires "+got+" name units, limit "+want+")";}
+        if(code==403){return " (requires "+got+" bytes, limit "+want+")";}
+        return "";
+    }
     function detail(code:int,want:int,got:int,src:int[]):string {
-        if(code==401){return " (requires "+got+" words, limit "+want+")";}
+        if(code>=401 && code<=403){return this.budget(code,want,got);}
         if(code==397){return " ("+this.effect(want,got,src)+")";}
         if(code==393){return " (selected "+this.typeName(want)+")";}
         if(code==394){return " (cannot return "+this.typeName(got)+" as "+this.typeName(want)+")";}

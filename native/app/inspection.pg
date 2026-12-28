@@ -43,7 +43,8 @@ component Inspection {
         return result;
     }
     function open(image:string,path:string,count:int,jit:bool):Inspector {
-        let rt=Runtime.open(Load.file(image),8,jit?1:0,0,12);
+        let p=Load.entries(image,["Inspect.configure","Inspect.json"]);
+        let rt=Runtime.open(p,8,jit?1:0,0,12);
         try{return this.configure(rt,path,count);}
         catch(reason){Runtime.close(rt);throw reason;}
     }

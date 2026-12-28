@@ -1,4 +1,3 @@
-import {SourceBudget} from "../../compiler/limits.pg";
 import {Memory} from "./memory.pg";
 import {Utf} from "./utf8.pg";
 import {Parse} from "./parse.pg";
@@ -43,25 +42,25 @@ component Read {
         let neg=this.peek(c)==45;
         if(neg){c.i++;}
         let x:long=this.take(c)-48;
-        if(x<0 || x>9){throw "expected PGW word";}
+        if(x<0 || x>9){throw "expected line map word";}
         if(x==0){return 0;}
         let max=neg?8:7;
         while(Parse.digit(this.peek(c))){
             let d=this.take(c)-48;
             x=x*10+d;
-            if(x>2147483640+bridgeSignExtend(max)){throw "PGW word overflow";}
+            if(x>2147483640+bridgeSignExtend(max)){throw "line map word overflow";}
         }
         return bridgeNarrow(neg?-x:x);
     }
-    function image(c:Cursor):int[] {
+    function lineMap(c:Cursor):int[] {
         this.need(c,91);
         // Each word needs at least one digit and one separator or closing bracket.
-        let limit=SourceBudget.imageWords();
+        let limit=524288;
         let size=(c.n-c.i)/2+1;
         let values:int[]=arrayFill(size<limit?size:limit,0);
         let n=0;
         while(true){
-            if(n==values.length){throw "PGW1 word budget exceeded (limit "+limit+")";}
+            if(n==values.length){throw "line map word budget exceeded (limit "+limit+")";}
             values[n++]=this.word(c);
             if(this.eat(c,93)){break;}
             this.need(c,44);

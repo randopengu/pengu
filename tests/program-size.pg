@@ -1,5 +1,5 @@
 import {Fs,IO} from "packages/node";
-import {SourceBudget} from "../compiler/limits.pg";
+import {SectionTests} from "./sections.pg";
 import {Check} from "./check.pg";
 
 component ProgramSize {
@@ -37,37 +37,23 @@ component ProgramSize {
             Fs.write(dir+"/"+path,"component "+name+" {\n"+body+"}\nexport {"+name+"}");
             source+="import {"+name+"} from \"./"+path+"\";\n";
         }
-        Fs.write(dir+"/main.pg",source+"function main():int{return 42;}");
+        let last="P"+(count-1)+suffix;
+        Fs.write(dir+"/main.pg",source+"function main():int{return "+last+".step127(41);}");
     }
     function library(dir:string):void {
         let build=["build","main.pg","-o","build.pgi"];
         let portable=["bytecode","main.pg","portable.pgi"];
-        this.moduleSet(dir,6);
+        // The old flat representation expanded these names beyond 4M words.
+        this.moduleSet(dir,75);
         Check.run(dir,build);Check.run(dir,portable);
         Check.expect(Fs.same(dir+"/build.pgi",dir+"/portable.pgi"),"large program images");
-        this.run(dir,"build.pgi","main","--vm","[]","42");
-        this.moduleSet(dir,12);
-        for(cmd of [build,portable]){
-            let message=Check.reject(dir,cmd,"PGB401");
-            Check.expect(message.includes("requires ") && message.includes("limit "+SourceBudget.imageWords()),message);
-        }
-        Check.expect(Fs.same(dir+"/build.pgi",dir+"/portable.pgi"),"no partial output");
-    }
-    function reader(dir:string):void {
-        let words=arrayFill(SourceBudget.imageWords(),"0").join(",");
-        let runner=Check.file("bin/pengu-native");
-        let args=["invalid.pgi","--check"];
-        Fs.write(dir+"/invalid.pgi","["+words+"]");
-        let malformed=Check.command(dir,runner,args,-1);
-        Check.expect(malformed.stderr.includes("invalid PGW1 header"),malformed.stderr);
-        Fs.write(dir+"/invalid.pgi","["+words+",0]");
-        let large=Check.command(dir,runner,args,-1);
-        Check.expect(large.stderr.includes("PGW1 word budget"),large.stderr);
+        Check.image(dir+"/build.pgi");
+        for(tier of Check.tiers()){SectionTests.measure(dir,"build.pgi",tier,2);}
     }
     function main():void {
         let dir=Check.temp();
-        this.groups(dir);this.library(dir);this.reader(dir);
-        IO.print("Grouped expressions, large images and the PGW word limit passed.");
+        this.groups(dir);this.library(dir);SectionTests.run();
+        IO.print("Grouped expressions, binary PGI, on-demand sections and full verification passed.");
     }
 }
 export {ProgramSize}

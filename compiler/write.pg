@@ -1,15 +1,16 @@
 import {C, Context} from "./context.pg";
 import {SourceBudget} from "./limits.pg";
+import {ImageLimit} from "./image-limit.pg";
 import {Chars} from "./chars.pg";
 component Write {
     function physical(ty:int):int {
         if(ty>=10000 && ty<20000){return 1001;}
         return ty;
     }
-    // Fully qualified method names can fill the initial source-based estimate.
-    // Keep the same ceiling as a maximum-size module graph.
+    // PGI can hold many bounded sections. Keep the web emitter independent.
     function grow(c:C):void {
-        let limit=SourceBudget.units(false)*2+2048;
+        let limit=c.web?SourceBudget.units(false)*2+2048:ImageLimit.total();
+        if(!c.web && c.used>=limit){Context.mismatch(c,401,limit,c.used+1);}
         if(c.code.length>=limit){Context.fail(c,118);}
         let size=c.code.length*2;
         c.code.resize(size<limit?size:limit,0);

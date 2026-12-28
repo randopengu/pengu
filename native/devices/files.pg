@@ -6,9 +6,7 @@ import {Utf} from "../sys/utf8.pg";
 import {FileWire,Files} from "./file-wire.pg";
 
 component FileIO {
-    host function pread(fd:int,data:long,size:long,offset:long):long;
     host function pwrite(fd:int,data:long,size:long,offset:long):long;
-    host function lseek(fd:int,offset:long,whence:int):long;
 }
 
 component LocalFiles {
@@ -34,7 +32,7 @@ component LocalFiles {
     function read(fd:int,req:Port):int {
         let n=req.n-4;
         let p=Arena.alloc(n+1);
-        let count=FileIO.pread(fd,p,n,FileWire.offset(req));
+        let count=Posix.pread(fd,p,n,FileWire.offset(req));
         if(count<0){throw "Cannot read file";}
         return Wire.write(p,req.x+32,bridgeNarrow(count));
     }
@@ -57,7 +55,7 @@ component LocalFiles {
         let fd=Posix.fileno(f.handles[slot]);
         if(op==2){return this.read(fd,req);}
         if(op==3){return this.write(fd,req);}
-        if(op==4){FileWire.size(req,FileIO.lseek(fd,0,2));return 0;}
+        if(op==4){FileWire.size(req,Posix.lseek(fd,0,2));return 0;}
         throw "Invalid file operation";
     }
     function request(f:Files,req:Port):long {

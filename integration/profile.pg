@@ -33,7 +33,7 @@ component Profile {
         let end=packet[0]+1;
         System.require(end>1 && end<=packet.length,"invalid profile packet");
         let path=dir+"/program.pgi";
-        Fs.createLines(path,[Json.dump(Json.words(packet.slice(1,end)))]);
+        Fs.binary(path,packet.slice(1,end));
         Fs.createLines(dir+"/lines.json",[Json.dump(Json.words(packet.slice(end,packet.length)))]);
         if(debug){
             let sources=Json.object();let start=0;

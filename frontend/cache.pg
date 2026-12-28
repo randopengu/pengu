@@ -9,7 +9,7 @@ struct Store {
 
 component Cache {
     function open(folder:string,compiler:string):Store {
-        let dir=folder==""?"":folder+"/pengu-v4/"+Fs.hash(compiler);
+        let dir=folder==""?"":folder+"/pengu-v5/"+Fs.hash(compiler);
         let storage:Store={dir:dir,digests:[],streams:Json.array(),stats:Json.object(),
                            parsed:0,reused:0,discarded:0,failures:0};
         return storage;

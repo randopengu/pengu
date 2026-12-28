@@ -3,6 +3,8 @@ import {Utf} from "./utf8.pg";
 struct Buffer { data:long, n:int }
 component Posix {
     host function read(fd:int,data:long,size:long):long;
+    host function pread(fd:int,data:long,size:long,offset:long):long;
+    host function lseek(fd:int,offset:long,whence:int):long;
     host function write(fd:int,data:long,size:long):long;
     host function fopen(path:long,mode:long):long;
     host function fileno(stream:long):int;

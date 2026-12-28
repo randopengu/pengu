@@ -78,15 +78,19 @@ component TaskCheck {
         }
         if(submitted==0){throw "async coordinator requires a task submission";}
     }
-    function validate(p:Program):void {
+    function bounds(p:Program):void {
         for(f of p.methods){
+            if(f.deferred!=0){continue;}
             if(!f.tasks && !f.kernel){continue;}
             this.signature(f);
             if(f.kernel && f.tasks){throw "invalid nested async kernel";}
             if(f.kernel){f.bound=this.bound(f);}
-            }
+        }
+    }
+    function validate(p:Program):void {
+        this.bounds(p);
         for(f of p.methods){
-            if(f.tasks){this.coordinator(p,f);}
+            if(f.tasks && f.deferred==0){this.coordinator(p,f);}
         }
     }
 }

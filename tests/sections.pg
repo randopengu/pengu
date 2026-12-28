@@ -1,0 +1,82 @@
+import {Fs,Json,IO} from "packages/node";
+import {Check} from "./check.pg";
+
+component SectionTests {
+    function measure(dir:string,file:string,tier:string,methods:int):int {
+        let cmd=[file,"main",tier,"--stats","--repeat","3"];
+        let result=Check.command(dir,Check.file("bin/pengu-native"),cmd);
+        Check.equal(result.stdout.trim(),"42",file+" "+tier);
+        let all=Json.parse(result.stderr);let r=Json.get(all,"runtime");
+        Check.equal(Json.str(all,"last_execution_tier"),tier=="--vm"?"vm":"llvm","execution tier");
+        Check.expect(Json.num(r,"image_sections_loaded")==2,"two sections, read once");
+        Check.expect(Json.num(r,"image_sections")>2,"cold sections present");
+        Check.expect(Json.num(r,"image_methods_decoded")==methods,"only reachable methods");
+        Check.expect(Json.num(r,"image_bytes")==Fs.size(dir+"/"+file),"actual byte count");
+        let count=Json.num(r,"image_bytes_read");
+        Check.expect(count>Json.num(r,"image_index_bytes") && count<Json.num(r,"image_bytes"),"bounded reads");
+        return count;
+    }
+    function large():void {
+        // Generic expansion puts several million words in method bodies alone.
+        let dir=Check.temp();let records="";let calls="";
+        for(i in 0..85){
+            records+="struct T"+i+" {x:int}\n";
+            calls+="function root"+i+"():int{let a:T"+i+"={x:"+i+"};return this.measure(a);}\n";
+        }
+        let literal=StringUtils.fromUnits(arrayFill(56000,97));
+        Fs.write(dir+"/main.pg",records+"component Large {\nfunction measure<T>(a:T):int{return \""+
+            literal+"\".length;}\n"+calls+"function main():int{return this.root84()-55958;}\n}\nexport {Large}\n");
+        Check.run(dir,["bytecode","main.pg","portable.pgi"]);
+        Check.run(dir,["build","main.pg","-o","app.pgi"]);
+        Check.expect(Fs.same(dir+"/app.pgi",dir+"/portable.pgi"),"binary image reproducibility");
+        Check.expect(Fs.size(dir+"/app.pgi")>4194304,"exceeds the old complete file limit");
+        for(tier of Check.tiers()){
+            let bytes=this.measure(dir,"app.pgi",tier,3);
+            Check.expect(bytes<200000,"cold literals should not be read");
+        }
+    }
+    function invalid(dir:string,bytes:int[],reason:string):void {
+        Fs.binary(dir+"/bad.pgi",bytes);
+        Check.reject(dir,["check","bad.pgi"],reason);
+    }
+    function reader():void {
+        let dir=Check.temp();
+        let text="component Entry {function main():int{return Hot.step(41);}}\n"+
+            "component Hot {function step(x:int):int{return x+1;}}\n"+
+            "component Cold {function unused():int{return 9;}}\nexport {Entry,Hot,Cold}";
+        Fs.write(dir+"/main.pg",text);
+        Check.run(dir,["build","main.pg","-o","program.pgi"]);
+        let path=dir+"/program.pgi";
+        let bytes=IO.bytes(path);
+        Check.image(path);
+        let good=bytes.slice();
+        bytes[bytes.length-1]=0;
+        this.invalid(dir,bytes,"opcode");
+        // An unused body is not read. The same bytes must fail before they run.
+        for(tier of Check.tiers()){
+            this.measure(dir,"bad.pgi",tier,2);
+            Check.reject(dir,["run","bad.pgi","unused",tier],"opcode");
+        }
+        this.invalid(dir,good.slice(0,-1),"length");
+        this.invalid(dir,good.concat([0]),"length");
+        bytes=good.slice();bytes[3]=4;
+        this.invalid(dir,bytes,"invalid PGI header");
+        bytes=good.slice();bytes[12]=128;bytes[13]=0;
+        this.invalid(dir,bytes,"noncanonical");
+        bytes=good.slice();
+        for(i in 12..17){bytes[i]=255;}
+        this.invalid(dir,bytes,"overflow");
+        bytes=good.slice();bytes[7]=127;
+        this.invalid(dir,bytes,"span");
+        for(data of ["","[80117731,4,0,0]","unrelated binary data"]){
+            Fs.write(dir+"/bad.pgi",data);
+            let failure=Check.call(dir,["run","bad.pgi"],-1);
+            Check.equal(failure.stdout,"","no output on invalid header");
+            Check.equal(failure.stderr.trim(),"PGR5001: invalid PGI header","header diagnostic");
+        }
+        let d=Check.report(dir,["debug","main.pg","main","--json"]);
+        Check.equal(Json.str(d,"stdout").trim(),"42","debug with deferred code");
+    }
+    function run():void {this.reader();this.large();}
+}
+export {SectionTests}

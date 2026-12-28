@@ -1,8 +1,6 @@
 // The trusted system build combines compiler and native backend sources.
 // Both paths keep token offsets below the range used for synthetic symbols.
 component SourceBudget {
-    // Maximum words in one serialized program, independent of guest I/O.
-    function imageWords():int {return 524288;}
     function units(system:bool):int {return system?900000:524288;}
 }
 export {SourceBudget}

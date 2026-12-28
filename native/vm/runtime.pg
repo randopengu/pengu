@@ -72,6 +72,7 @@ component Runtime {
         stats.optimizeNs+=e.optimizeNs;stats.codegenNs+=e.codegenNs;
     }
     function invoke(rt:Session,id:int):long {
+        if(rt.r.p.methods[id].deferred!=0){throw "entry is outside the loaded program";}
         rt.hits[id]++;
         let e=rt.engines[id];let r=rt.r;
         if(rt.threshold!=0 && rt.hits[id]>=rt.threshold && e.code==0){this.promote(rt,id);}

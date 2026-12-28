@@ -9,7 +9,7 @@ component SelfhostTest {
         Check.expect(Json.yes(info,"ok") && Json.str(info,"frontend")=="pengu","source compiler");
         let hash=Json.str(info,"image_sha256");
         Check.equal(Fs.hash(img),hash,"digest of installed image");
-        let words=Json.ints(Json.parse(Fs.utf8(img)));
+        let bytes=IO.bytes(img);
         let other=dir+"/default"+index+".pgi";
         Check.run(dir,["build",src,"-o",other]);
         Check.expect(Fs.same(img,other),"explicit and default builds of "+src);
@@ -21,7 +21,7 @@ component SelfhostTest {
         }
         Check.reject(dir,["build",src,"--frontend=pengu","-o",img]);
         Check.equal(Fs.hash(img),hash,"no replacement");
-        Fs.write(img,Json.dump(Json.words(words.slice(0,-10))));
+        Fs.binary(img,bytes.slice(0,-10));
         Check.reject(dir,["run",img,entry,"--vm"]);
     }
     function boundaries(dir:string):void {

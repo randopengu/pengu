@@ -100,7 +100,8 @@ component Schema {
         if(m.hidden[t]){throw "opaque instance at public ABI";}
     }
     function method(p:Program,m:Layouts,f:Func):void {
-        if(f.code.length==0 || f.code.length>8192){throw "function bytecode limit";}
+        let n=f.code.length+f.deferred;
+        if(n==0 || n>8192){throw "function bytecode limit";}
         this.arity(f);
         if(!Ty.known(p,f.result)){throw "invalid result type";}
         this.checkTypes(p,f.locals);
@@ -162,7 +163,7 @@ component Schema {
         for(f of p.methods){
             Unique.add(names,f.name);
             this.method(p,m,f);
-            total+=f.code.length;
+            total+=f.code.length+f.deferred;
         }
         if(total>4000000){throw "program instruction budget";}
         this.signatures(p,m);this.lifecycle(p);

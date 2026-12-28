@@ -26,7 +26,7 @@ component Check {
         for(let i=n;i>0;i--){this.pop(a,types[i-1]);}
     }
     function text(a:Stack,id:int):void {
-        if(!bridgeU32Lt(id,18)){throw "invalid PGW1 string operation";}
+        if(!bridgeU32Lt(id,18)){throw "invalid PGI string operation";}
         if(id==4){this.pop(a,1);}
         if(id==5){this.pop(a,1);this.pop(a,1);}
         if(id==6 || id==7){this.pop(a,4);this.pop(a,4);}

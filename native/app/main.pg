@@ -1,4 +1,5 @@
 import {Timings} from "./timings.pg";
+import {ImageLimit} from "../../compiler/image-limit.pg";
 import {Devices} from "../devices/cli.pg";
 import {JSON} from "../sys/json.pg";
 import {IO} from "../sys/io.pg";
@@ -26,7 +27,7 @@ component Runner {
         let r=rt.r;
         let f=r.p.methods[id];
         Runtime.begin(rt,o.fuel);
-        Wire.arguments(r,f,o.args,o.compilerInput);
+        Wire.arguments(r,f,o.args,o.compilerInput,o.compilerImage);
         let value=Runtime.invoke(rt,id);
         this.debug(o,rt);
         if(r.status!=0){
@@ -36,7 +37,7 @@ component Runner {
             if(o.diagnose){Report.failure(r,message);}
             throw "PGR5002: "+message;
         }
-        let w=Out.make(16777216);
+        let w=Out.make(o.compilerImage?ImageLimit.packetBytes():16777216);
         r.wire=this.outputLimit(o,f.result);
         if(f.result!=3){Wire.write(w,r,f.result,value);}
         Runtime.commit(rt);
@@ -46,7 +47,7 @@ component Runner {
     function outputLimit(o:Options,result:int):int {
         if(!o.compilerOutput){return 262144;}
         if(result!=1001){throw "--compiler-output requires int[]";}
-        return JSON.compilerValues();
+        return o.compilerImage?ImageLimit.packet()+1:JSON.compilerValues();
     }
     function execute(o:Options):int {
         let context=Devices.open(o.sqlite,o.files,o.stdio);
@@ -66,7 +67,7 @@ component Runner {
     }
     function withDevice(o:Options,service:long,context:long):int {
         let start=IO.nanos();
-        let p=Load.file(o.file);
+        let p=Load.file(o.file,o.mode=="" && !o.graph?o.name:"");
         let ns=IO.nanos()-start;
         if(o.mode!=""){Report.inspect(p,o.mode,ns);return 0;}
         let rt=Runtime.open(p,o.arena,o.threshold,o.osr,o.irLimit,service,context);

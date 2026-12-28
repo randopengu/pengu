@@ -4,8 +4,7 @@ import {Compiler} from "../../compiler/engine.pg";
 import {Runtime,Session} from "../vm/runtime.pg";
 import {Reload} from "../vm/reload.pg";
 import {Program} from "../image/model.pg";
-import {Decode} from "../image/decode.pg";
-import {Verify} from "../image/verify.pg";
+import {Load} from "../image/load.pg";
 import {Check} from "./check.pg";
 import {Arena} from "../sys/memory.pg";
 
@@ -35,9 +34,7 @@ component Source {
     }
     function image(words:int[]):Program {
         if(words[0]== -1){throw "source diagnostic "+words[1]+" at "+words[3];}
-        let p=Decode.image(words);
-        Verify.program(p);
-        return p;
+        return Load.bytes(words);
     }
     function compile(text:string,strict:bool=false):Program {
         try{return this.image(this.words(text,strict));}

@@ -4,11 +4,11 @@ import {Invoke,Response} from "./invoke.pg";
 
 component Build {
     function compile(compiler:string,source:string,output:string,root:string="",owned:bool=false,
-                     tier:string="vm",stats:int=0):int {
+                     tier:string="vm",stats:int=0,summary:bool=false):int {
         let g=Graph.load(compiler,source,root);
         let method=owned?"compileOwned":"compile";
         let result=Graph.invoke(g,method,Graph.args(g),tier);
-        let image=Invoke.emit(output,Json.words(result.words),owned);
+        let image=Invoke.emit(output,result.words,owned,summary && stats==0);
         if(stats!=0){this.details(stats,g,output,image,result);}
         return image;
     }
@@ -16,7 +16,7 @@ component Build {
         Json.set(info,"compiler_sha256",Fs.hash(g.compiler));
         Json.set(info,"image_sha256",Fs.hash(output));
         Json.setInt(info,"source_units",g.src.length);
-        Json.setInt(info,"modules",g.paths.length);Json.setInt(info,"words",r.words.length);
+        Json.setInt(info,"modules",g.paths.length);Json.setInt(info,"image_bytes",r.words.length);
         Json.setInt(info,"functions",Json.count(Json.get(Json.get(image,"program"),"functions")));
         Json.set(info,"tier",Json.str(r.stats,"last_execution_tier"));
         let runtime=Json.get(r.stats,"runtime");

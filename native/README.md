@@ -61,7 +61,19 @@ limits ordinary arguments and results to 262,144 wire values each. With
 metadata. The frontend sets `--compiler-output` for compiler responses.
 It allows an `int[]` of at most 1,048,575 elements plus its array header.
 This option requires `--compiler-input`. The 16 MiB result byte cap and
-persistent state limits still apply.
+persistent state limits still apply to these calls.
+
+Image compilation additionally sets `--compiler-image` with
+`--compiler-output --compiler-input --args-stdin`. It raises the transfer
+allowance to carry the image and optional metadata, and allows a temporary
+compiler arena of up to 384 MiB. [ImageLimit](../compiler/image-limit.pg)
+defines these budgets separately from the limits for an ordinary guest.
+
+The [PGI loader](../docs/IMAGES.md) supports one entry with `Load.file`
+or several with `Load.entries`. Name every entry that the host will call.
+An empty selection requests full verification. Both `--check` and
+`--image-summary` verify every body. The latter returns entry and ownership
+metadata for builds that do not need a full JSON dump of the program.
 
 Use the build command to link a standalone streaming runner.
 
@@ -75,7 +87,9 @@ entry. The driver restricts imports to that directory and the standard system
 sources. See the [chat build](../demos/qwen-chat/build.pg).
 
 Extra `NAME=PATH` arguments embed assets as a byte count followed by the file
-contents. Set `PENGU_LINK_LLVM=0` only for hosts without a JIT dependency.
+contents. Embedded `.pgi` files have the 16 MiB program image limit.
+Other resources are limited to 4 MiB each.
+Set `PENGU_LINK_LLVM=0` only for hosts without a JIT dependency.
 Build recipes pass compiler flags and libraries to `NativeBuild.compile` as
 separate string arrays.
 

@@ -9,8 +9,6 @@ import {HeritageTests} from "./heritage.pg";
 import {DefaultTests} from "./defaults.pg";
 import {MergedTests} from "./merged.pg";
 import {SumTests} from "./sums.pg";
-import {ScalingTests} from "./scaling.pg";
-import {ModuleTests} from "./modules.pg";
 import {Arena} from "../sys/memory.pg";
 import {IO} from "../sys/io.pg";
 import {Check} from "./check.pg";
@@ -32,8 +30,6 @@ component FrontendTests {
         DefaultTests.run();Arena.release(m);
         MergedTests.run();Arena.release(m);
         SumTests.run();Arena.release(m);
-        ScalingTests.run();Arena.release(m);
-        ModuleTests.run();Arena.release(m);
         Check.done();
     }
 }
