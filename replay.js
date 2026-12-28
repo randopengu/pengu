@@ -1,48 +1,36 @@
-import { loadPenguSession } from './session.js'
+// Verification worker for the exact same client.wasm as the embedded demo.
+import {loadPenguSession} from './session.js';
+import {bindPengu} from './abi.js';
 
-async function fetchFile(path, format) {
-  const response = await fetch(path)
-  if (!response.ok) throw Error(path + ' returned ' + response.status)
-  return response[format]()
+async function read(path,method='arrayBuffer'){
+  const response=await fetch(path);
+  if(!response.ok)throw Error(path+' returned '+response.status);
+  return response[method]();
 }
-
-async function load(module, _, { imports }) {
-  const { exports } = await WebAssembly.instantiate(module, { env: imports })
-  return { exports, memory: exports.memory }
+async function load(module,_,{imports}){
+  const {exports}=await WebAssembly.instantiate(module,{env:imports});
+  return {exports,memory:exports.memory};
 }
-
-async function run(module, inputs, records) {
-  const session = await loadPenguSession(load, module)
-  session.reset()
-  for (const [index, input] of inputs.entries()) {
-    session.step(...input)
-    records.set(session.words(), index * session.frameSize())
+async function verify(){
+  const [client,driver,text,expected]=await Promise.all([
+    read('client.wasm').then(WebAssembly.compile),read('replay.wasm').then(WebAssembly.compile),
+    read('mission.trace','text'),read('expected.json','json')
+  ]);
+  let session,records;
+  const {call,mem}=bindPengu(driver,()=>({
+    Recorder_step:(i,...args)=>{session.step(...args);records.set(session.words(),i*session.frameSize());}
+  }));
+  const frames=call('Replay_load',text),runs=[];
+  for(let i=0;i<call('Replay_runs');i++){
+    session=await loadPenguSession(load,client);session.reset();
+    records??=new Int32Array(frames*session.frameSize());
+    call('Replay_record',i);
+    const digest=await crypto.subtle.digest('SHA-256',records);
+    const sha256=Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('');
+    runs.push({z:call('Replay_position',mem.array(session.words())),mode:session.currentMode(),sha256});
   }
-  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', records))
-  return {
-    // Frame begins with eight fields, followed by Player.x, Player.y, Player.z.
-    z: session.words()[10],
-    mode: session.currentMode(),
-    sha256: Array.from(digest, byte => byte.toString(16).padStart(2, '0')).join('')
-  }
+  const strings=arr=>mem.array(arr.map(mem.encode));
+  const match=!!call('Replay_equal',strings(expected),strings(runs.map(r=>r.sha256)));
+  postMessage({runs,frames,expected,match});
 }
-
-async function compare() {
-  const [bytes, text, expected] = await Promise.all([
-    fetchFile('client.wasm', 'arrayBuffer'),
-    fetchFile('mission.trace', 'text'),
-    fetchFile('expected.json', 'json')
-  ])
-  const inputs = text.trim().split(/\r?\n/).map(line => line.split(/\s+/).slice(0, 3).map(Number))
-  if (inputs.length !== 2184 || inputs[2147][0] !== 65) throw Error('Unrecognized input recording')
-  const module = await WebAssembly.compile(bytes)
-  const frameSize = (await loadPenguSession(load, module)).frameSize()
-  const records = new Int32Array(inputs.length * frameSize)
-  const original = await run(module, inputs, records)
-  inputs[2147][0] = 64
-  const late = await run(module, inputs, records)
-  const runs = [original, late]
-  postMessage({ runs, frames: inputs.length, expected, match: runs.every((r, i) => r.sha256 === expected[i]) })
-}
-
-compare().catch(error => postMessage({ error: error.message }))
+verify().catch(error=>postMessage({error:error.message}));

@@ -38,33 +38,31 @@
     <a href="../four.mp4">Download the recording</a>
   </video>
   <div class="links" role="group" aria-label="Jump to a moment" hidden>
-    <button data-tick="1">Start</button>
-    <button data-tick="338">First core</button>
-    <button data-tick="1060">Warden</button>
-    <button data-tick="1460">Demo excerpt</button>
-    <button data-tick="1937">First jump</button>
-    <button data-tick="2095">Second jump</button>
-    <button data-tick="2184">Finish</button>
+    <button data-tick="1" data-time="0.00833" data-action="play">Start</button>
+    <button data-tick="338" data-time="5.62500" data-action="play">First core</button>
+    <button data-tick="1060" data-time="17.65833" data-action="play">Warden</button>
+    <button data-tick="1460" data-time="24.32500" data-action="play">Demo excerpt</button>
+    <button data-tick="1937" data-time="32.27500" data-action="play">First jump</button>
+    <button data-tick="2095" data-time="34.90833" data-action="play">Second jump</button>
+    <button data-tick="2184" data-time="36.39167" data-action="pause">Finish</button>
   </div>
-  <p>We gave all four games the same sequence of key presses and mouse movements. The counter shows which line of the <a href="https://github.com/randopengu/pengu/blob/main/games/frostline/tests/mission.trace">input file</a> each game has reached.</p>
+  <p>We gave all four games the same sequence of key presses and mouse movements. The counter shows which line of the <a href="https://github.com/randopengu/pengu/blob/main/demos/frostline/tests/mission.trace">input file</a> each game has reached.</p>
   <p>Edge on Windows 11 and Chrome on macOS run WebAssembly. The two desktop windows use the LLVM JIT on macOS and the Pengu VM on Linux. We captured each frame separately and aligned the four recordings at 60 ticks per second. The machines took different amounts of time to render them.</p>
 </main>
 <footer>
-  <span>Pengu · <a href="https://github.com/randopengu/pengu/blob/main/evidence/README.md">Test results</a></span>
-  <a href="https://github.com/randopengu/pengu/tree/main/games/frostline">Game source</a>
+  <span>Pengu · <a href="https://github.com/randopengu/pengu/blob/main/demos/evidence/README.md">Test results</a></span>
+  <a href="https://github.com/randopengu/pengu/tree/main/demos/frostline">Game source</a>
   <a href="../four.mp4" download>Download MP4</a>
 </footer>
-<script>
-  const video = document.querySelector('video')
-  const controls = document.querySelector('.links')
-  controls.addEventListener('click', event => {
-    const tick = Number(event.target.dataset.tick)
-    if (!tick) return
-    video.currentTime = (tick - 0.5) / 60
-    if (tick === 2184) video.pause()
-    else video.play().catch(() => video.focus())
-  })
-  controls.hidden = false
+<script>const video = document.querySelector('video')
+const controls = document.querySelector('.links')
+for (const button of controls.querySelectorAll('button[data-time]')) {
+  button.onclick = () => {
+    video.currentTime = Number(button.dataset.time)
+    video[button.dataset.action]()?.catch(() => video.focus())
+  }
+}
+controls.hidden = false
 </script>
 </body>
 </html>
