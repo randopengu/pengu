@@ -1,0 +1,83 @@
+import {Counted} from "./counted.pg";
+import {Func,Op} from "../image/model.pg";
+
+// Fresh direct arrays in a private frame. No call, resize, field write
+// or other operation that can change a header through an alias.
+component FillViews {
+    function safe(q:Op):bool {
+        let k=q.tag;
+        if(k==6){return q.y==0;}
+        if(k==46){return q.y<0;}
+        return (k>=7 && k<=9) || (k==34 && q.x==0) || Counted.scalar(k);
+    }
+    function back(q:Op,pc:int):bool {return (q.tag==18 || q.tag==19) && q.x<=pc;}
+    function head(f:Func):int {
+        let head=f.code.length;let fill=false;
+        for(pc in 0..f.code.length){
+            let q=f.code[pc];
+            if(q.sp<0){continue;}
+            if(!this.safe(q)){return 0;}
+            if(q.tag==6){fill=true;}
+            if(this.back(q,pc) && q.x<head){head=q.x;}
+        }
+        return fill && head<f.code.length?head:0;
+    }
+    // Only accept a direct store in the straight-line prefix before
+    // every loop. The value is one plus the allocation PC. A copy from
+    // another proven local can share it. Reject any later reassignment.
+    function source(f:Func,pc:int,roots:int[]):int {
+        if(pc==0 || f.code[pc].block){return -1;}
+        let prev=f.code[pc-1];
+        if(prev.tag==6){return pc;}
+        if(prev.tag==3 && roots[prev.x]>0){return roots[prev.x];}
+        return -1;
+    }
+    function locals(f:Func,head:int):int[] {
+        let roots=arrayFill(f.locals.length,0);
+        let prefix=true;
+        for(pc in 0..f.code.length){
+            let q=f.code[pc];
+            if(q.sp<0){continue;}
+            if(q.tag==18 || q.tag==19 || pc>=head){prefix=false;}
+            if(q.tag!=4){continue;}
+            if(roots[q.x]>0){return [];}
+            if(prefix && roots[q.x]==0){roots[q.x]=this.source(f,pc,roots);}
+        }
+        return roots;
+    }
+    // Require *all* stores, even outside loops, to target fresh arrays.
+    // An arbitrary input handle might otherwise overlap a header. A
+    // read-update peeks at the receiver and index without popping them.
+    function reset(stack:int[],n:int):void {for(i in 0..n){stack[i]=0;}}
+    function receiver(q:Op,stack:int[],dst:int):int {
+        if(q.tag>=7 && q.tag<=9){return stack[dst];}
+        if(q.tag==46){return stack[dst-2];}
+        return 0;
+    }
+    function origins(f:Func,head:int,roots:int[]):int[] {
+        let uses=arrayFill(f.code.length,0);
+        let stack=arrayFill(257,0);let write=false;
+        for(pc in 0..f.code.length){
+            let q=f.code[pc];
+            if(q.sp<0){continue;}
+            if(q.block){this.reset(stack,q.sp);}
+            let dst=q.sp-q.arity;
+            if(q.tag==9 && stack[dst]<=0){return [];}
+            if(pc>=head){
+                if(q.tag==9){write=true;}
+                uses[pc]=this.receiver(q,stack,dst);
+            }
+            stack[dst]=q.tag==3?roots[q.x]:0;
+        }
+        return write?uses:[];
+    }
+    function resolve(f:Func):int[] {
+        let head=this.head(f);
+        if(head==0){return [];}
+        let roots=this.locals(f,head);
+        if(roots.length==0){return [];}
+        for(i in 0..roots.length){if(roots[i]<0){roots[i]=0;}}
+        return this.origins(f,head,roots);
+    }
+}
+export {FillViews}

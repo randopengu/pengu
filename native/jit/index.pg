@@ -138,6 +138,7 @@ component IndexIR {
     }
     function length(c:Context,h:int):int {
         let view=this.cached(c);
+        if(c.fresh && view!=0){return c.views[view-1];}
         if(view!=0){return IR.expr(c.o,"call i64 @view_size(i64 %run, i64 %v$, %View %v#)",h,view);}
         return IR.expr(c.o,"call i64 @array_size(i64 %run, ptr %data, i64 %v$)",h);
     }
@@ -146,9 +147,9 @@ component IndexIR {
         if(view==0){return IR.expr(c.o,"inttoptr i64 %v$ to ptr",this.address(c,h,index));}
         // An invalid handle produces an empty view. Keep both the charge
         // and the failure on the actual read, even on a conditional path.
-        let n=IR.expr(c.o,"extractvalue %View %v$, 2",view);
+        let n=c.fresh?c.views[view-1]:IR.expr(c.o,"extractvalue %View %v$, 2",view);
         Frame.guard(c,IR.expr(c.o,"icmp uge i64 %v$, %v#",index,n),5);
-        let base=IR.expr(c.o,"extractvalue %View %v$, 1",view);
+        let base=c.fresh?IR.expr(c.o,"add i64 %v$, 1",h):IR.expr(c.o,"extractvalue %View %v$, 1",view);
         let cell=IR.expr(c.o,"add i64 %v$, %v#",base,index);
         return IR.expr(c.o,"getelementptr i64, ptr %data, i64 %v$",cell);
     }

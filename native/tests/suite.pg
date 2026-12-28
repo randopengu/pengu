@@ -1,3 +1,4 @@
+import {FillTests} from "./fills.pg";
 import {ViewTests} from "./views.pg";
 import {ExitTests} from "./exits.pg";
 import {FieldTests} from "./fields.pg";
@@ -28,6 +29,7 @@ component Suite {
         ArrayTests.run();Arena.release(m);
         ExitTests.run();Arena.release(m);
         ViewTests.run();Arena.release(m);
+        FillTests.run();Arena.release(m);
         FieldTests.run();Arena.release(m);
         GatherTests.run();Arena.release(m);
         VerifyTests.run();Arena.release(m);

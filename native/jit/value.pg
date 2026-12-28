@@ -26,6 +26,10 @@ component Value {
         }
         return IndexIR.pointer(c,h,v);
     }
+    function load(c:Context,p:int):int {
+        let fresh=c.fresh && IndexIR.cached(c)!=0;
+        return IR.expr(c.o,fresh?"load i64, ptr %v$, !noalias !0":"load i64, ptr %v$",p);
+    }
     function access(c:Context,q:Op):void {
         let k=q.tag;let index=k==8 || k==9 || (k==46 && q.y<0);
         let first=0;
@@ -36,8 +40,9 @@ component Value {
         else{p=this.fieldPtr(c,h,q.y);}
         if(k==9 || k==14){
             let v=Frame.arg(c,q.arity-1);
-            IR.fmt(c.o,"  store i64 %v$, ptr %v#\n",v,p);
-        }else{Frame.put(c,IR.expr(c.o,"load i64, ptr %v$",p));}
+            if(c.fresh){IR.fmt(c.o,"  store i64 %v$, ptr %v#, !noalias !0\n",v,p);}
+            else{IR.fmt(c.o,"  store i64 %v$, ptr %v#\n",v,p);}
+        }else{Frame.put(c,this.load(c,p));}
     }
     function method(c:Context,q:Op):void {
         let o=c.o;
@@ -53,6 +58,9 @@ component Value {
         else{IR.fmt(o,"call i64 @pg_text(i64 %run, i32 $, ",q.x);}
         IR.fmt(o,"i64 %v$, i64 %v#, i64 %v~)\n",a,b,d);
         Frame.push(c,v);
+        // Successful Arrays.repeat allocated [a, ...] and validated a.
+        // No selected use precedes the allocation or can skip it.
+        if(c.fresh){c.views[c.pc]=a;}
     }
     function aggregate(c:Context,q:Op):void {
         let k=q.tag;

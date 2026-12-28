@@ -1,0 +1,114 @@
+import {FillViews} from "../jit/fills.pg";
+import {Program} from "../image/model.pg";
+import {Verify} from "../image/verify.pg";
+import {Runtime} from "../vm/runtime.pg";
+import {Profiler} from "../vm/profile.pg";
+import {Arena} from "../sys/memory.pg";
+import {Check,Fixture} from "./check.pg";
+import {Source} from "./source.pg";
+import {ViewTests} from "./views.pg";
+
+component FillTests {
+    function cases(p:Program,args:string[],expected:bool):void {
+        let mark=Arena.mark();
+        Check.ok((FillViews.resolve(p.methods[0]).length!=0)==expected,"fresh array selection "+args[0]);
+        let vm=Runtime.open(p,2,0,0,2);let jit=Runtime.open(p,2,1,0,2);
+        try{
+            for(input of args){
+                // All fuel prefixes through 128, including fault PC, method
+                // and live heap bytes after partially successful stores.
+                ViewTests.compare(vm,jit,input);
+                Check.same(Check.call(vm,"main",input),Check.call(jit,"main",input),"full fill "+input);
+            }
+        }finally{Runtime.close(vm);Runtime.close(jit);Arena.release(mark);}
+    }
+    function updates():void {
+        let p=Source.compile("function main(n:int,x:int,end:int):int[]{\nlet a=arrayFill(n,1);let b=a;let j=x;\n"+
+            "while(j!=end){\nb[j]+=2;\na[j]=b[j]*3;\nj++;\n}return a;}");
+        this.cases(p,["[0,0,0]","[0,0,1]","[-1,0,0]","[2147483647,0,0]","[2,0,2]","[2,0,3]",
+            "[3,-1,0]","[1,-2147483648,0]","[1,2147483647,0]"],true);
+        this.modes(p);
+        this.cases(Source.compile("function main(n:int,x:int):int[]{let a=arrayFill(n,1);let b=arrayFill(3,2);"+
+            "let i=x;while(i<a.length){if(i!=1){b[i]=a[i]+i;}a[i]+=b[i];i++;}return a;}"),
+            ["[0,0]","[2,0]","[3,0]","[4,0]","[3,-1]"],true);
+    }
+    function modes(p:Program):void {
+        let vm=Runtime.open(p,2,0,0,2);let jit=Runtime.open(p,2,1,0,2);let osr=Runtime.open(p,2,100000,1,2);
+        try{
+            ViewTests.compare(vm,osr,"[2,0,3]");
+            Check.ok(osr.loops.entries>0,"fresh array OSR entry");
+            let a=Profiler.open(vm.r,true);let b=Profiler.open(jit.r,true);
+            for(input of ["[2,0,2]","[2,0,3]"]){
+                let x=Check.call(vm,"main",input);let y=Check.call(jit,"main",input);
+                Check.same(x,y,"profiled stores");
+                Check.number(y.pc,x.pc,"profiled store PC");
+            }
+            for(i in 0..a.sites.length){Check.number(b.sites[i].hits,a.sites[i].hits,"profiled store visits");}
+        }finally{Runtime.close(vm);Runtime.close(jit);Runtime.close(osr);}
+    }
+    function fallback():void {
+        this.cases(Source.compile("function main(n:int):int[]{let a=arrayFill(n,1);let b=a;let i=0;"+
+            "while(i<3){b.push(2);a[i]++;i++;}return a;}"),["[0]","[2]"],false);
+        this.cases(Source.compile("function main(b:int[]):int[]{let a=arrayFill(2,1);let i=0;"+
+            "while(i<2){a[i]=i;a=b;i++;}return a;}"),["[[]]","[[1,2]]"],false);
+        this.cases(Source.compile("function main(b:int[]):int[]{let a=arrayFill(3,1);let i=0;"+
+            "while(i<3){a[i]=i/ (b[i]-1);i++;}return a;}"),["[[2,1,2]]","[[2]]","[[3,3,3]]"],true);
+    }
+    // The incoming handle is invalid at entry. After allocation it covers
+    // exactly the header of a. A write through it changes a.length to 0.
+    function overlap():void {
+        let p=Source.compile("function main(b:int[]):int{let a=arrayFill(2,1);b[0]=0;let j=0;"+
+            "while(j!=2){a[j]=3;j++;}return a.length;}");
+        Check.number(FillViews.resolve(p.methods[0]).length,0,"foreign write before loop");
+        for(mode in 0..2){
+            let s=Runtime.open(p,2,mode,0,2);
+            try{
+                Runtime.begin(s,500);
+                s.r.used=1;s.r.data[0]=1;s.r.cells[0]=0;
+                Runtime.invoke(s,0);
+                Check.number(s.r.status,5,"overwritten header visible");
+                Check.number(s.r.data[2],1,"failed store stayed out");
+            }finally{Runtime.close(s);}
+        }
+    }
+    // The verifier permits a join at the store immediately after a fill.
+    // On the other incoming edge the receiver is a caller-supplied handle.
+    function joined():void {
+        let p=Fixture.single([Fixture.local(1),Fixture.op(19,4),Fixture.local(0),Fixture.op(18,7),
+            Fixture.intValue(2),Fixture.intValue(1),Fixture.op(6,1001,0),Fixture.store(2),
+            Fixture.intValue(0),Fixture.store(3),Fixture.local(3),Fixture.intValue(2),Fixture.binary(60),
+            Fixture.op(19,23),Fixture.local(2),Fixture.local(3),Fixture.intValue(4),Fixture.op(9,1001),
+            Fixture.local(3),Fixture.intValue(1),Fixture.binary(43),Fixture.store(3),Fixture.op(18,10),
+            Fixture.local(2),Fixture.ret()],1001);
+        p.methods[0].params=2;p.methods[0].locals=[1001,2,1001,1];
+        Verify.program(p);
+        this.cases(p,["[[],true]","[[],false]","[[0],true]","[[0,1],true]"],false);
+    }
+    // A receiver already on the stack survives a new binding of its local.
+    // The first write still uses the original, potentially empty array.
+    function stale():void {
+        let p=Fixture.single([Fixture.local(0),Fixture.store(1),Fixture.local(1),Fixture.intValue(0),
+            Fixture.intValue(2),Fixture.intValue(1),Fixture.op(6,1001,0),Fixture.store(1),
+            Fixture.intValue(7),Fixture.op(9,1001),Fixture.intValue(0),Fixture.store(2),
+            Fixture.local(2),Fixture.intValue(2),Fixture.binary(60),Fixture.op(19,25),
+            Fixture.local(1),Fixture.local(2),Fixture.intValue(4),Fixture.op(9,1001),
+            Fixture.local(2),Fixture.intValue(1),Fixture.binary(43),Fixture.store(2),Fixture.op(18,12),
+            Fixture.local(1),Fixture.ret()],1001);
+        p.methods[0].params=1;p.methods[0].locals=[1001,1001,1];
+        Verify.program(p);
+        this.cases(p,["[[]]","[[1]]"],false);
+        this.cases(Source.compile("function main(b:int[]):int[]{let a=arrayFill(2,b);let i=0;"+
+            "while(i<2){a[i][0]=i;i++;}return b;}"),["[[]]","[[8]]"],false);
+    }
+    function sharedScope():void {
+        Source.run("component Pair {function left(n:int):int{let a=arrayFill(n,1);let i=n;"+
+            "while(i>0){i--;a[i]+=i;}return a[n-1];}"+
+            "function right(n:int):int{let b=arrayFill(n,0);let i=n;"+
+            "while(i>0){i--;b[i]=n-i;}return b[0];}"+
+            "function main():int{return this.left(3)+this.right(4);}}","7");
+    }
+    function run():void {
+        this.updates();this.fallback();this.overlap();this.joined();this.stale();this.sharedScope();
+    }
+}
+export {FillTests}

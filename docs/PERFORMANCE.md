@@ -215,6 +215,16 @@ An untaken branch cannot raise a bounds error. Profiling and entry
 through on-stack replacement retain the ordinary checks. See the
 [loop view tests](../native/tests/views.pg).
 
+A loop that writes through a dynamic index such as `bins[x]++` can reuse
+the length validated by `arrayFill`. Each store must target an array allocated
+in the straight-line prefix or a known copy of that reference. Calls, resizing,
+reassignment of the reference and uncertain store targets prevent reuse.
+The JIT tells LLVM that guest cells and the fuel counter occupy separate
+allocations. Array references may still alias each other. Dynamic accesses
+keep their bounds checks and fuel charges. Profiling and on-stack replacement
+use the original path. The [fill tests](../native/tests/fills.pg) compare
+partial writes and fault positions against the interpreter.
+
 For straight-line integer loops that write contiguous array cells, LLVM can
 process four adjacent indices per iteration. This path requires all of the
 following conditions.

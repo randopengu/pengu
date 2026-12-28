@@ -15,6 +15,14 @@ component Indirect {
     host function enter(address:long,r:Run,base:int):long;
 }
 component JIT {
+    function scope(o:Sink,emitted:bool,fresh:bool):bool {
+        // State.create allocates the guest heap separately from Run.
+        // Only scoped fuel accesses and proven array cells are disjoint.
+        // Two array accesses may always alias one another.
+        if(emitted || !fresh){return emitted;}
+        IR.text(o,"!0 = !{!1}\n!1 = distinct !{!1, !2}\n!2 = distinct !{!2}\n");
+        return true;
+    }
     function emit(e:Engine,p:Program,id:int,osr:int,limit:int,profile:long=0):void {
         let ids=Graph.reachable(p,id);
         let ops=0;
@@ -27,10 +35,10 @@ component JIT {
         o.limit=limit+4096;
         if(profile!=0){API.profile(o);}
         API.declarations(o);IndexIR.declare(o);IntrinsicsIR.declarations(o);
-        let large=ids.length>=64;
+        let large=ids.length>=64;let fuelScope=false;
         for(index of ids){
             let c:Context={points:Profiler.points(profile,index),p:p,f:p.methods[index],id:index,pc:0,o:o,slot:0,live:false,
-                osr:index==id?osr:0,fastEnd:0,induction:0,direct:[],shareExits:false,loopStart:0,loopEnd:p.methods[index].code.length,views:[]};
+                osr:index==id?osr:0,fastEnd:0,induction:0,direct:[],shareExits:false,loopStart:0,loopEnd:p.methods[index].code.length,views:[],fresh:false};
             // In large call graphs, duplicating whole entry points also
             // duplicates their stack, status and fuel checks. Keep calls
             // at those boundaries. Internal runtime helpers can still inline.
@@ -40,6 +48,7 @@ component JIT {
             c.shareExits=large && c.loopEnd<0 && Control.cost(c)<c.f.code.length;
             Frame.start(c,profile!=0,large);
             Control.body(c);
+            fuelScope=this.scope(o,fuelScope,c.fresh);
         }
         IR.text(o,"define i64 @pengu_entry(i64 %run,i32 %base) {\n");
         IR.fmt(o,"  %v = call i64 @f$(i64 %run, i32 %base, i1 true)\n  ret i64 %v\n}\n",id);

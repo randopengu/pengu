@@ -1,9 +1,10 @@
+import {FillViews} from "./fills.pg";
 import {LoopViews} from "./views.pg";
 import {Counted} from "./counted.pg";
 import {IR,Sink} from "../llvm/ir.pg";
 import {Program,Func,Op} from "../image/model.pg";
 struct Context { points:int[],p:Program,f:Func,id:int,pc:int,o:Sink,slot:int,live:bool,
-    osr:int,fastEnd:int,induction:int,direct:int[],shareExits:bool,loopStart:int,loopEnd:int,views:int[] }
+    osr:int,fastEnd:int,induction:int,direct:int[],shareExits:bool,loopStart:int,loopEnd:int,views:int[],fresh:bool }
 // Multi-span methods in large graphs can share failure exits. The entry
 // allocas become SSA values in LLVM. Only the failing edge consumes the
 // PC and status, preserving fuel and the original fault location.
@@ -28,10 +29,10 @@ component Frame {
     }
     function charge(c:Context,n:int):void {
         let o=c.o;
-        let fuel=IR.expr(o,"load i64, ptr %fuel");
+        let fuel=IR.expr(o,c.fresh?"load i64, ptr %fuel, !alias.scope !0":"load i64, ptr %fuel");
         if(c.fastEnd==0){this.checkFuel(c,n,fuel);}
         let left=IR.expr(o,"sub i64 %v$, #",fuel,n);
-        IR.fmt(o,"  store i64 %v$, ptr %fuel\n",left);
+        IR.fmt(o,c.fresh?"  store i64 %v$, ptr %fuel, !alias.scope !0\n":"  store i64 %v$, ptr %fuel\n",left);
     }
     function checkFuel(c:Context,n:int,fuel:int):void {
         let o=c.o;
@@ -136,7 +137,10 @@ component Frame {
         IR.text(o,"  store i64 6, ptr %status\n  ret i64 0\nstart:\n");
     }
     function prepareViews(c:Context,profile:bool,localSlots:bool):void {
-        if(!profile && c.osr==0 && localSlots){c.views=LoopViews.resolve(c.o,c.f);}
+        if(profile || c.osr!=0 || !localSlots){return;}
+        c.views=FillViews.resolve(c.f);
+        c.fresh=c.views.length!=0;
+        if(!c.fresh){c.views=LoopViews.resolve(c.o,c.f);}
     }
     function start(c:Context,profile:bool,keepCalls:bool):void {
         let o=c.o;
