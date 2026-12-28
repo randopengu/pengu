@@ -1,0 +1,56 @@
+import {Json,IO} from "packages/node";
+import {Check} from "./check.pg";
+
+// Exercise the native dispatch paths, including exact budget success
+// and fallback before or during the last pass.
+component NestParity {
+    function compare(dir:string,image:string,entry:string,args:string):void {
+        let exe=Check.file("bin/pengu-native");
+        let expected="";
+        let remaining=0;
+        for(mode of Check.tiers()){
+            let run=Check.command(dir,exe,[image,entry,"--args",args,mode,"--stats","--fuel","1000000"]);
+            let stats=Json.parse(Check.trim(run.stderr));
+            let fuel=Json.number(Json.get(stats,"fuel_left"));
+            Check.equal(Json.str(stats,"last_execution_tier"),mode=="--vm"?"vm":"llvm",entry);
+            if(mode=="--vm"){
+                remaining=fuel;
+                expected=run.stdout;
+            }else{
+                Check.equal(run.stdout,expected,entry);
+                Check.expect(remaining==fuel,entry+" fuel");
+            }
+        }
+        let used=1000000-remaining;
+        let exact=Check.command(dir,exe,[image,entry,"--args",args,"--jit","--stats","--fuel",""+used]);
+        Check.equal(exact.stdout,expected,entry+" at exact fuel");
+        Check.expect(Json.number(Json.get(Json.parse(Check.trim(exact.stderr)),"fuel_left"))==0,entry+" remaining fuel");
+        for(budget of [used/2,used-1]){
+            let low=Check.command(dir,exe,[image,entry,"--args",args,"--jit","--fuel",""+budget],-1);
+            Check.expect(StringUtils.contains(low.stderr,"PGR5002"),entry+" fuel exhaustion");
+        }
+    }
+    function main():void {
+        let dir=Check.temp();
+        let a="[44,51,-1,0,-3,250,8,51,0,123,4,88,7,9,20,36,2,14,5]";
+        let b="[11,10,9,8,7,6,5,4,3,2,1,0,1,2,3,4]";
+        let nests=dir+"/n.pgi";
+        let cycles=dir+"/c.pgi";
+        Check.run(dir,["bytecode",Check.example("array-nests.pg"),nests]);
+        Check.run(dir,["bytecode",Check.example("array-cyclic.pg"),cycles]);
+        for(name of ["weighted","transform","bounded","bitwise"]){
+            this.compare(dir,nests,name,"["+a+",19,-3,11,387]");
+        }
+        for(name of ["external","carried","evolving","neighbors","changedLimit"]){
+            this.compare(dir,nests,name,"["+a+",18,7]");
+        }
+        this.compare(dir,nests,"descending","["+a+",19,-4,7]");
+        this.compare(dir,nests,"adjust","["+a+",18,2147483641,2147483647]");
+        this.compare(dir,cycles,"overlap","["+a+",18,-3,11]");
+        for(name of ["sub","dependent","masked","stride","sparse","resized"]){
+            this.compare(dir,cycles,name,"["+b+","+a+",18,-15,31]");
+        }
+        IO.print("Nested array updates and reductions agree on VM and LLVM, including fuel limits.");
+    }
+}
+export {NestParity}

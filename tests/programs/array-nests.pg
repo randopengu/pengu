@@ -1,0 +1,136 @@
+component ArrayNests {
+    function transform(a:int[],n:int,lo:int,hi:int,scale:int):int[] {
+        for(k in lo..hi){
+            for(i in 0..n){
+                let next=a[i]*scale+k-i;
+                a[i]=next^(next>>(k+3));
+                a[i]+=i<<k;
+            }
+        }
+        return a;
+    }
+    function adjust(a:int[],n:int,start:int,end:int):int[] {
+        for(q in start..end){
+            for(j in 0..n){
+                a[j]+=q+j;
+                a[j]=a[j]*3-1;
+            }
+        }
+        return a;
+    }
+    function weighted(a:int[],n:int,lo:int,hi:int,bias:int):int {
+        let result=0;
+        for(step in lo..hi){
+            let s=0;
+            for(i in 0..n){s+=(a[i]+bias)*(step-i);}
+            result=(result^s)*7+step;
+        }
+        return result;
+    }
+    function rolling(a:int[],n:int,passes:int):int {
+        let score=0;
+        for(round in 0..passes){
+            let stateValue=0;
+            for(i in 0..n){
+                stateValue=stateValue*3+(a[i]^i)+(round<<i);
+            }
+            score=stateValue-score;
+        }
+        return score;
+    }
+    function nonlinear(a:int[],n:int,passes:int):int {
+        let score=0;
+        for(k in 0..passes){
+            let v=0;
+            for(i in 0..n){v=v*k+a[i];}
+            score+=v;
+        }
+        return score;
+    }
+    function evolving(a:int[],n:int,passes:int):int {
+        let result=1;
+        for(k in 0..passes){
+            let value=0;
+            for(i in 0..n){value+=a[i]*(result+k);}
+            result=result^value;
+        }
+        return result;
+    }
+    function carried(a:int[],n:int,passes:int):int[] {
+        let previous=0;
+        for(k in 0..passes){
+            for(i in 0..n){
+                previous+=a[i];
+                a[i]=previous+k;
+            }
+        }
+        return a;
+    }
+    function neighbors(a:int[],n:int,passes:int):int[] {
+        for(k in 0..passes){
+            for(i in 0..n){a[i]=a[i]+a[i+1]+k;}
+        }
+        return a;
+    }
+    function changedLimit(a:int[],n:int,passes:int):int[] {
+        let limit=n;
+        for(k in 0..passes){
+            for(i in 0..limit){
+                limit=i;
+                a[i]=a[i]+k;
+            }
+        }
+        return a;
+    }
+    function affine(a:int[],n:int,lo:int,hi:int,delta:int):int[] {
+        for(k in lo..hi){
+            for(i in 0..n){a[i]=(a[i]*(k+5)+i*delta-(k<<i))&1023;}
+        }
+        return a;
+    }
+    function bounded(a:int[],n:int,lo:int,hi:int,delta:int):int[] {
+        for(k in lo..hi){
+            for(i in 0..n){a[i]=(a[i]*(k+5)+i*delta-(k<<delta))&1023;}
+        }
+        return a;
+    }
+    function unbounded(a:int[],n:int,lo:int,hi:int,delta:int):int[] {
+        for(k in lo..hi){
+            for(i in 0..n){a[i]+=i*(k-delta)+k;}
+        }
+        return a;
+    }
+    function bitwise(a:int[],n:int,lo:int,hi:int,delta:int):int[] {
+        for(k in lo..hi){
+            for(i in 0..n){a[i]=(a[i]*delta-i+k)&1031;}
+        }
+        return a;
+    }
+    function descending(a:int[],n:int,lo:int,hi:int):int[] {
+        for(k in lo..hi){
+            for(let i=n-1;i>=0;i--){a[i]=a[i]+i-k;}
+        }
+        return a;
+    }
+    function external(a:int[],n:int,passes:int):int[] {
+        let alias=a;
+        for(k in 0..passes){
+            for(i in 0..n){a[i]=a[i]*3+k;alias[0]+=a[i];}
+        }
+        return a;
+    }
+    function effects(a:int[],n:int,passes:int):int[] {
+        for(k in 0..passes){
+            for(i in 0..n){a[i]+=k;}
+            a[0]+=1;
+        }
+        return a;
+    }
+    function partial(a:int[],n:int,passes:int):int[] {
+        for(k in 0..passes){
+            for(i in 0..n){a[i]=a[i]+12/(i+2-k);}
+        }
+        return a;
+    }
+}
+export {ArrayNests}

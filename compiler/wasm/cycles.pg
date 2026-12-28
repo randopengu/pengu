@@ -1,0 +1,60 @@
+import {W} from "./bytes.pg";
+import {Rectangles,Rectangle} from "./rectangles.pg";
+import {Affine} from "./affine.pg";
+
+// Prove that the bucket advances by exactly one per outer iteration.
+// There is one read-only source. The signed weight can depend on the
+// selected value, the inner index and immutable scalars, but not the pass.
+component Cycles {
+    function shape(w:W,r:Rectangle):bool {
+        let a=w.c.code;let z=r.at;let u=r.update;
+        if(u<r.start+3 || u+2>=r.end){return false;}
+        let at=z[u];
+        if(a[at+1]!=1001 || a[at+2]!= -1){return false;}
+        let last=z[r.end-1];
+        if(a[last]!=15 || a[last+2]!=1){return false;}
+        r.subtract=a[last+1]==45;
+        return r.subtract || a[last+1]==43;
+    }
+    function period(w:W,r:Rectangle):bool {
+        let a=w.c.code;let z=r.at;let end=z[r.update-1];
+        if(a[end]!=15 || a[end+1]!=38 || a[end+2]!=1){return false;}
+        let m=Rectangles.literal(w,z[r.update-2]);
+        if(m<1 || m>65535 || (m&(m+1))!=0){return false;}
+        r.mask=m;return true;
+    }
+    function combine(s:int[],x:int):bool {
+        if(s.length<2){return false;}
+        let b=s.pop();let a=s.pop();
+        if(x==43){s.push(a+b);return true;}
+        if(x==45){s.push(a-b);return true;}
+        if(x!=42 || a!=0 || b!=0){return false;}
+        s.push(0);return true;
+    }
+    function accept(w:W,r:Rectangle,p:int,s:int[]):bool {
+        let a=w.c.code;let op=a[p];let x=a[p+1];
+        if(op==1 || (op==30 && x==1)){s.push(0);return true;}
+        if(op==15){return a[p+2]==1 && this.combine(s,x);}
+        if(op!=3 || a[w.c.methods[w.method].slots+x]!=1){return false;}
+        if(!Affine.visible(r,x)){return false;}
+        s.push(x==r.pass?1:0);return true;
+    }
+    function proof(w:W,r:Rectangle,start:int,end:int,wanted:int):bool {
+        let s:int[]=[];let i=start;
+        while(i<end){
+            let p=r.at[i];
+            if(Affine.array(w,p,false)){
+                if(i+2>=end || !Affine.cell(w,r,i)){return false;}
+                s.push(0);i=i+2;
+            }else if(!this.accept(w,r,p,s)){return false;}
+            i=i+1;
+        }
+        return s.length==1 && s[0]==wanted;
+    }
+    function allowed(w:W,r:Rectangle):bool {
+        if(!r.ok || r.target<0 || !this.shape(w,r) || !this.period(w,r)){return false;}
+        if(!this.proof(w,r,r.start,r.update-2,1)){return false;}
+        return this.proof(w,r,r.update+1,r.end-1,0) && r.base>=0 && r.base!=r.target;
+    }
+}
+export {Cycles}

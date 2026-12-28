@@ -14,6 +14,14 @@ component TimeCheck {
         Check.expect(min<=first && first<=max && min<=last && last<=max,"endpoints");
         return last;
     }
+    function phases(report:int,jit:bool):void {
+        let rt=Json.get(report,"runtime");
+        for(key of ["jit_prepare_ns","jit_optimize_ns","jit_codegen_ns"]){
+            let ns=Json.num(rt,key);
+            Check.expect(jit?ns>0:ns==0,"compile timing "+key);
+        }
+        Check.expect(Json.num(rt,"compilations")== (jit?1:0),"compile once");
+    }
     function main():void {
         let dir=Check.temp();
         let args=["run",Check.example("array-loops.pg"),"drain","--args","[40,10,3]","--stats"];
@@ -23,6 +31,7 @@ component TimeCheck {
         Check.equal(mixed.stdout,one.stdout,"stats output");
         let a=Json.parse(one.stderr);let b=Json.parse(mixed.stderr);
         Check.expect(this.series(a,"vm",1)==Json.num(a,"exec_ns"),"single execution");
+        this.phases(a,false);this.phases(b,true);
         this.series(b,"vm",2);
         Check.expect(this.series(b,"llvm",7)==Json.num(b,"exec_ns"),"last execution");
         Check.expect(Json.num(a,"fuel_left")==Json.num(b,"fuel_left"),"timings preserve fuel");

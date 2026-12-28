@@ -1,0 +1,118 @@
+import {Span,Spans,View} from "./span.pg";
+import {ScanOps,Scan} from "./window.pg";
+import {IR,Sink} from "../llvm/ir.pg";
+import {Frame,Slots} from "./frame.pg";
+import {Ops} from "./ops.pg";
+
+// Version a short counted loop once on entry. A failed guard, growth,
+// empty pop, out of range index or pending error keeps the ordinary code.
+struct Path { views:View[], guard:int, offset:int, end:int }
+component Loops {
+    function range(o:Sink,s:Scan,i:int,v:View,lo:int,hi:int):int {
+        let first=IR.expr(o,"add i64 %v$, #",lo,s.x.low[i]);
+        let limit=IR.expr(o,"add i64 %v$, #",hi,s.x.high[i]);
+        let ok=IR.expr(o,"icmp sge i64 %v$, 0",first);
+        return Spans.both(o,ok,IR.expr(o,"icmp ule i64 %v$, %v#",limit,v.length));
+    }
+    function capacity(o:Sink,s:Scan,path:Path,v:View,trips:int):int {
+        path.offset=v.length;
+        if(s.pop){
+            path.end=IR.expr(o,"sub i64 %v$, %v#",v.length,trips);
+            return IR.expr(o,"icmp uge i64 %v$, %v#",v.length,trips);
+        }
+        let cap=IR.expr(o,"getelementptr i64, ptr %v$, i64 1",v.pointer);
+        path.end=IR.expr(o,"add i64 %v$, %v#",v.length,trips);
+        let fits=IR.expr(o,"icmp ule i64 %v$, %v#",path.end,Spans.get(o,cap));
+        for(other of path.views){
+            let distinct=IR.expr(o,"icmp ne ptr %v$, %v#",v.pointer,other.pointer);
+            fits=Spans.both(o,fits,distinct);
+        }
+        return fits;
+    }
+    function inspect(o:Sink,s:Scan,first:int,end:int):Path {
+        let path:Path={views:[],guard:-1,offset:-1,end:-1};
+        let lo=first;let hi=end;
+        if(s.x.offset>=0){
+            let x=Spans.signed(o,s.x.offset);
+            lo=IR.expr(o,"add i64 %v$, %v#",lo,x);
+            hi=IR.expr(o,"add i64 %v$, %v#",hi,x);
+        }
+        for(i in 0..s.slots.length){
+            let v=Spans.view(o,s.slots[i]);
+            let ok=0;
+            if(s.mutation>=0 && i==s.ids[s.mutation]){
+                let trips=IR.expr(o,"sub i64 %v$, %v#",end,first);
+                ok=this.capacity(o,s,path,v,trips);
+            }else{ok=this.range(o,s,i,v,lo,hi);}
+            path.guard=i==0?ok:Spans.both(o,path.guard,ok);
+            path.views.push(v);
+        }
+        return path;
+    }
+    function narrow(o:Sink,v:int):int {return IR.expr(o,"trunc i64 %v$ to i32",v);}
+    function array(f:Frame,k:int,v:View):void {
+        let o=f.o;let value=0;
+        if(k==9){value=Slots.pop(f);}
+        let index=f.stack[f.top-1];
+        if(k!=46){f.top-=2;}
+        let p=Spans.cell(o,v,index);
+        if(k==9){Spans.set(o,p,value);}
+        else{Slots.push(f,Spans.get(o,p));}
+    }
+    function stack(f:Frame,s:Scan,v:View,index:int):void {
+        if(s.pop){
+            let pos=IR.expr(f.o,"sub i64 %v$, 1",index);
+            Slots.pop(f);
+            Slots.push(f,Spans.get(f.o,Spans.cell(f.o,v,pos)));
+        }else{
+            let value=Slots.pop(f);Slots.pop(f);
+            Spans.set(f.o,Spans.cell(f.o,v,index),value);
+        }
+    }
+    function jump(o:Sink,label:int):void {
+        IR.fmt(o,"  br label %join$\njoin$:\n",label);
+    }
+    function body(f:Frame,s:Scan,d:Span,path:Path,cursor:int):void {
+        let a=f.c.code;let o=f.o;
+        for(i in 6..d.at.length-5){
+            f.at=d.at[i];let k=a[f.at];
+            if(s.joins[i]){this.jump(o,f.pc+i);}
+            if(k==18){continue;}
+            if(k==19){
+                let test=IR.expr(o,"icmp ne i64 %v$, 0",Slots.pop(f));
+                IR.fmt(o,"  br i1 %v$, label %yes#, label %join~\nyes#:\n",test,f.pc+i,a[f.at+1]);
+            }else if(k==6){this.stack(f,s,path.views[s.ids[i]],cursor);}
+            else if(s.ids[i]>=0){this.array(f,k,path.views[s.ids[i]]);}
+            else{Ops.step(f);}
+        }
+        if(s.joins[d.at.length-5]){this.jump(o,d.exit-5);}
+        f.at=d.at[0];
+    }
+    function emit(f:Frame,s:Scan,d:Span):void {
+        let o=f.o;let h=f.pc;
+        let first=Spans.signed(o,d.counter);let end=Spans.signed(o,d.limit);
+        Spans.begin(o,h,IR.expr(o,"icmp slt i64 %v$, %v#",first,end));
+        let path=this.inspect(o,s,first,end);
+        IR.fmt(o,"  br i1 %v$, label %quick#, label %plain#\nquick#:\n",path.guard,h);
+        let next=IR.id(o);let update=IR.id(o);
+        let i=IR.expr(o,"phi i64 [ %v$, %inspect# ], [ %v~, %advance# ]",first,h,next);
+        let cursor=0;
+        if(s.mutation>=0){cursor=IR.expr(o,"phi i64 [ %v$, %inspect# ], [ %v~, %advance# ]",path.offset,h,update);}
+        Spans.put(o,d.counter,this.narrow(o,i));
+        Spans.put(o,d.copy,this.narrow(o,i));
+        this.body(f,s,d,path,cursor);
+        IR.fmt(o,"  br label %advance$\nadvance$:\n",h);
+        if(s.mutation>=0){IR.fmt(o,"  %v$ = add i64 %v#, ~\n",update,cursor,s.pop?-1:1);}
+        IR.fmt(o,"  %v$ = add i64 %v#, 1\n",next,i);
+        let again=IR.expr(o,"icmp slt i64 %v$, %v#",next,end);
+        IR.fmt(o,"  br i1 %v$, label %quick#, label %finish#\nfinish#:\n",again,h);
+        if(s.mutation>=0){Spans.set(o,path.views[s.ids[s.mutation]].pointer,path.end);}
+        Spans.put(o,d.counter,this.narrow(o,end));
+        IR.fmt(o,"  br label %pc$\nplain#:\n",d.exit,h);
+    }
+    function attempt(f:Frame,d:Span):void {
+        let s=ScanOps.plan(d);
+        if(s.x.active){this.emit(f,s,d);}
+    }
+}
+export {Loops}

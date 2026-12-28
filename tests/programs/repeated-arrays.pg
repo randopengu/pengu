@@ -1,0 +1,91 @@
+component RepeatedArrays {
+    state { visible:int[]=[]; }
+    function item(i:int):int {return this.visible[i];}
+    function checksum(a:int[]):int {
+        let sum=0;
+        for(value of a){sum=sum*97+value;}
+        return sum;
+    }
+    function input(n:int,seed:int):int[] {
+        let a=arrayFill(n,0);
+        for(i in 0..n){a[i]=(seed+i*31)^(seed<<i);}
+        this.visible=a;
+        return a;
+    }
+    function update(n:int,lo:int,hi:int,seed:int):int {
+        let a=this.input(37,seed);
+        for(k in lo..hi){
+            for(j in 0..n){a[j]=(a[j]*(k+3)-seed*k+19)&4095;}
+        }
+        return this.checksum(a);
+    }
+    function plain(n:int,lo:int,hi:int,seed:int):int {
+        let a=this.input(37,seed);
+        for(k in lo..hi){
+            for(j in 0..n){a[j]=a[j]*seed+k+(a[j]-2)*k;}
+        }
+        return this.checksum(a);
+    }
+    function rolling(n:int,lo:int,hi:int,seed:int):int {
+        let a=this.input(37,seed);
+        let result=1;
+        for(k in lo..hi){
+            let s=0;
+            for(i in 0..n){s=(a[i]+i)*s-(i+k)*a[i]+seed;}
+            result=result*5-s+k;
+        }
+        return result;
+    }
+    function invalid(n:int,lo:int,hi:int,seed:int):int {
+        let a=this.input(37,seed);
+        for(k in lo..hi){
+            for(i in 0..n){a[i]=(a[i]*a[i]+k)&1011;}
+        }
+        return this.checksum(a);
+    }
+    function scatter(n:int,lo:int,hi:int,seed:int):int {
+        let a=this.input(37,seed);
+        let bins=arrayFill(21,seed);
+        this.visible=bins;
+        for(k in lo..hi){
+            for(i in 0..n){bins[(i-a[i]+k+3)&15]-=a[i]*3-seed;}
+        }
+        return this.checksum(bins);
+    }
+    function alias(n:int,lo:int,hi:int,seed:int):int {
+        let a=this.input(37,seed);
+        let bins=a;
+        for(k in lo..hi){
+            for(i in 0..n){bins[(i-a[i]+k+3)&15]-=a[i]*3-seed;}
+        }
+        return this.checksum(bins);
+    }
+    function dependent(n:int,lo:int,hi:int,seed:int):int {
+        let a=this.input(37,seed);
+        let result=seed;
+        for(k in lo..hi){
+            let sum=0;
+            for(i in 0..n){sum+=a[i]*(result+k);}
+            result=result*7+sum;
+        }
+        return result;
+    }
+    function captured(n:int,lo:int,hi:int,seed:int):int {
+        let a=this.input(37,seed);
+        for(k in lo..hi){
+            for(i in 0..n){a[i]=a[i]+k;}
+            a[0]+=seed;
+        }
+        return this.checksum(a);
+    }
+    function spill(n:int,lo:int,hi:int,seed:int):int {
+        let a=this.input(37,seed);
+        let bins=arrayFill(7,seed);
+        this.visible=bins;
+        for(k in lo..hi){
+            for(i in 0..n){bins[(a[i]+k)&7]+=3;}
+        }
+        return this.checksum(bins);
+    }
+}
+export {RepeatedArrays}

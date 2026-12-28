@@ -103,6 +103,7 @@ component Compatible {
 component Reload {
     function counters(c:Counters,old:Counters):void {
         c.compileNs=old.compileNs;c.compilations=old.compilations;c.bytes=old.bytes;c.functions=old.functions;
+        c.prepareNs=old.prepareNs;c.optimizeNs=old.optimizeNs;c.codegenNs=old.codegenNs;
         c.vmCalls=old.vmCalls;c.jitCalls=old.jitCalls;
         for(i in 0..old.workers.length){c.workers[i]=old.workers[i];}
         c.reloads=old.reloads+1;c.reused=old.reused;c.invalidated=old.invalidated;

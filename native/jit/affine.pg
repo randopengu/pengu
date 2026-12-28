@@ -1,0 +1,49 @@
+import {Nest} from "./nest.pg";
+import {Func,Op} from "../image/model.pg";
+
+// Track whether a value depends on the variables of an affine form.
+// Addition, subtraction, multiplication by an invariant and left shift
+// by an invariant preserve affinity in the ring of wrapping i32 values.
+component Affine {
+    function combine(op:int,d:int[],at:int):bool {
+        let a=d[at];let b=d[at+1];
+        d[at]=a|b;
+        if((a|b)==0 || op==43 || op==45){return true;}
+        if(op==42){return (a&b)==0;}
+        return op==15420 && b==0;
+    }
+    function mask(q:Op):int {
+        if(q.tag!=1 && q.tag!=30){return -2;}
+        if(q.bits<0 || q.bits>2147483647){return -2;}
+        let m=bridgeNarrow(q.bits);
+        return (m&(m+1))==0?m:-2;
+    }
+    // The only store must be last. Optionally allow a final reduction
+    // modulo 2^p. Composition is still affine modulo that same modulus.
+    // -1 denotes the full i32 ring and -2 rejects the optimization.
+    function map(f:Func,n:Nest):int {
+        if(f.code[n.end-6].tag!=9){return -2;}
+        let locals=arrayFill(f.locals.length,0);
+        locals[f.code[n.inner].x]=1;
+        let stack=arrayFill(257,0);
+        for(i in n.inner+4..n.end-6){
+            let q=f.code[i];
+            let dst=q.sp-q.arity;
+            if(q.tag==15){
+                if(i==n.end-7 && q.x==38){return this.mask(f.code[i-1]);}
+                if(!this.combine(q.x,stack,dst)){return -2;}
+            }else if(!this.value(q,dst,stack,locals)){return -2;}
+        }
+        return -1;
+    }
+    function value(q:Op,dst:int,stack:int[],locals:int[]):bool {
+        let k=q.tag;
+        if(k==9){return false;}
+        if(k==3){stack[dst]=locals[q.x];}
+        if(k==4){locals[q.x]=stack[dst];}
+        if(k==8 || k==46){stack[dst]=1;}
+        if(k==1 || k==30){stack[dst]=0;}
+        return true;
+    }
+}
+export {Affine}

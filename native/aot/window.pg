@@ -1,0 +1,121 @@
+import {Span} from "./span.pg";
+import {Windows,Window} from "../../compiler/wasm/windows.pg";
+
+// Only a direct array local and a proved subscript may be dereferenced.
+// For forward conditionals require empty incoming stacks and dominate
+// every array view with an unconditional access to the same receiver.
+struct Scan {
+    x:Window, slots:int[], dirty:int[], stack:int[], shifts:int[], ids:int[],
+    joins:bool[], branch:bool, mutation:int, pop:bool, write:bool
+}
+component ScanOps {
+    function accepts(a:int[],p:int):bool {
+        let k=a[p];
+        if(k==15){return a[p+1]!=47 && a[p+1]!=37;}
+        if(k==46){return a[p+2]== -1;}
+        return k<=4 || k==6 || k==8 || k==9 || this.extra(k);
+    }
+    function extra(k:int):bool {return k==16 || k==19 || k==20 || k==30;}
+    function prepare(s:Scan,d:Span):bool {
+        let a=d.w.c.code;let z=d.at;
+        for(i in 4..z.length-1){
+            let p=z[i];if(a[p]==18 && a[p+1]==d.exit-z.length+i+1){continue;}
+            if(!this.accepts(a,p)){return false;}
+            if(a[p]==4){s.dirty[a[p+1]]++;}
+        }
+        Windows.begin(s.x,d.w,z[0],z[z.length-5],s.dirty);
+        return s.x.active;
+    }
+    function receiver(s:Scan,id:int):int {
+        if(id<0 || s.dirty[id]!=0){return -1;}
+        for(i in 0..s.slots.length){if(s.slots[i]==id){return i;}}
+        if(s.branch || s.slots.length>=4){return -1;}
+        s.slots.push(id);return s.slots.length-1;
+    }
+    function index(s:Scan,id:int,slot:int,offset:int):bool {
+        if(slot!=s.x.index){return false;}
+        Windows.note(s.x,id,slot,offset);
+        return true;
+    }
+    function access(s:Scan,a:int[],p:int,i:int):bool {
+        let k=a[p];let n=s.stack.length;
+        if(n<2 || s.mutation>=0){return false;}
+        if(k==9){s.stack.pop();s.write=true;n--;}
+        if(n<2){return false;}
+        let id=this.receiver(s,s.stack[n-2]);
+        if(id<0 || !this.index(s,id,s.stack[n-1],s.shifts[n-1])){return false;}
+        s.ids[i]=id;
+        if(k!=46){s.stack.pop();s.stack.pop();}
+        if(k!=9){s.stack.push(-1);}
+        return true;
+    }
+    function ends(s:Scan,a:int[],p:int,i:int):bool {
+        if(s.branch || s.mutation>=0 || s.write){return false;}
+        let kind=a[p+2];s.pop=kind==2;
+        if(kind!=1 && kind!=2){return false;}
+        if(s.pop && s.slots.length!=0){return false;}
+        return this.stackReceiver(s,i);
+    }
+    function stackReceiver(s:Scan,i:int):bool {
+        if(!s.pop){s.stack.pop();}
+        if(s.stack.length<1){return false;}
+        let before=s.slots.length;let id=this.receiver(s,s.stack.pop());
+        if(id!=before){return false;}
+        s.ids[i]=id;s.mutation=i;
+        if(s.pop){s.stack.push(-1);}
+        return true;
+    }
+    function test(s:Scan,d:Span,i:int):bool {
+        let to=d.w.c.code[d.at[i]+1]-d.exit+d.at.length;
+        if(s.stack.length!=1 || s.mutation>=0 || to<=i || to>d.at.length-5){return false;}
+        s.stack.pop();s.branch=true;s.joins[to]=true;
+        return true;
+    }
+    function binary(s:Scan,d:Span,i:int):bool {
+        if(s.stack.length<2){return false;}
+        let op=d.w.c.code[d.at[i]+1];
+        s.stack.pop();let slot=s.stack.pop();let pos=s.stack.length;
+        if(slot==s.x.index && s.shifts[pos]==0 && (op==43 || op==45)){
+            let n=Windows.literal(d.w,d.at[i-1]);
+            if(n>0 && n<=65535){
+                s.stack.push(slot);s.shifts[pos]=op==43?n:-n;
+                return true;
+            }
+        }
+        s.stack.push(-1);
+        return true;
+    }
+    function scalar(s:Scan,a:int[],p:int):bool {
+        let k=a[p];
+        if(k==4 || k==20 || k==16){
+            if(s.stack.length==0){return false;}
+            s.stack.pop();
+            if(k!=16){return true;}
+        }
+        s.shifts[s.stack.length]=0;
+        s.stack.push(k==3?a[p+1]:-1);
+        return true;
+    }
+    function take(s:Scan,d:Span,i:int):bool {
+        let a=d.w.c.code;let p=d.at[i];let k=a[p];
+        if(s.joins[i] && s.stack.length!=0){return false;}
+        if(k==18){return true;}
+        if(k==19){return this.test(s,d,i);}
+        if(k==15){return this.binary(s,d,i);}
+        if(k==8 || k==9 || k==46){return this.access(s,a,p,i);}
+        if(k==6){return this.ends(s,a,p,i);}
+        return this.scalar(s,a,p);
+    }
+    function plan(d:Span):Scan {
+        let n=d.at.length;
+        let s:Scan={x:Windows.empty(),slots:[],dirty:arrayFill(d.w.local,0),stack:[],shifts:arrayFill(n,0),
+            ids:arrayFill(n,-1),joins:arrayFill(n,false),branch:false,mutation:-1,pop:false,write:false};
+        if(!this.prepare(s,d)){return s;}
+        for(i in 6..n-5){
+            if(!this.take(s,d,i)){s.x.active=false;return s;}
+        }
+        s.x.active=s.stack.length==0 && s.slots.length>0;
+        return s;
+    }
+}
+export {Scan,ScanOps}

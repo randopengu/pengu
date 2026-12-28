@@ -1,0 +1,71 @@
+import {Frame} from "./frame.pg";
+import {IR,Sink} from "../llvm/ir.pg";
+import {Instructions} from "../../compiler/instructions.pg";
+import {W} from "../../compiler/wasm/bytes.pg";
+import {Windows} from "../../compiler/wasm/windows.pg";
+
+// The systems heap stores [length,capacity,data] and 64-bit cells.
+// No header is read on a zero-trip path or while an exception is pending.
+struct Span { w:W, at:int[], counter:int, limit:int, copy:int, exit:int }
+struct View { handle:int, pointer:int, length:int, data:int }
+component Spans {
+    function header(s:Frame):bool {
+        let a=s.c.code;let p=s.at;
+        if(!s.live || s.top!=0 || s.labels[s.pc]==0 || s.pc+12>=s.f.size){return false;}
+        return Windows.starts(a,p) && a[p+8]>s.pc+12 && a[p+8]<=s.pc+128 && a[p+8]<s.f.size;
+    }
+    function context(s:Frame):W {
+        let w=s.plan;
+        w.method=s.c.current;w.local=s.c.code[s.f.slots-1];
+        return w;
+    }
+    function open(s:Frame,w:W):Span {
+        let p=s.at;let a=s.c.code;
+        let x:Span={w:w,at:[],counter:a[p+1],limit:a[p+3],copy:a[p+12],exit:a[p+8]};
+        for(i in s.pc..x.exit){x.at.push(p);p=Instructions.next(s.c,p);}
+        return x;
+    }
+    function tail(s:Frame,x:Span,i:int,end:int):bool {
+        let a=s.c.code;let p=x.at[i];let t=x.at[end-5];
+        if(x.at[i+6]!=p+13 || !Windows.starts(a,p) || a[p+8]!=end+s.pc){return false;}
+        if(x.at[end-1]!=t+9 || !Windows.ends(a,t,a[p+1])){return false;}
+        return a[t+9]==18 && a[t+10]==s.pc+i;
+    }
+    function word(o:Sink,id:int):int {return IR.expr(o,"load i64, ptr %l$",id);}
+    function signed(o:Sink,id:int):int {
+        let v=IR.expr(o,"load i32, ptr %l$",id);
+        return IR.expr(o,"sext i32 %v$ to i64",v);
+    }
+    function put(o:Sink,id:int,bits:int):void {
+        let v=IR.expr(o,"zext i32 %v$ to i64",bits);
+        IR.fmt(o,"  store i64 %v$, ptr %l#\n",v,id);
+    }
+    function both(o:Sink,a:int,b:int):int {return IR.expr(o,"and i1 %v$, %v#",a,b);}
+    function begin(o:Sink,h:int,valid:int):void {
+        let error=IR.expr(o,"load i64, ptr @pg_error");
+        let ok=IR.expr(o,"icmp eq i64 %v$, 0",error);
+        IR.fmt(o,"  br i1 %v$, label %inspect#, label %plain#\ninspect#:\n",this.both(o,ok,valid),h);
+    }
+    function view(o:Sink,id:int):View {
+        let h=this.word(o,id);
+        let ptr=IR.expr(o,"inttoptr i64 %v$ to ptr",h);
+        let n=IR.expr(o,"load i32, ptr %v$, align 1",ptr);
+        let size=IR.expr(o,"zext i32 %v$ to i64",n);
+        let address=IR.expr(o,"getelementptr i64, ptr %v$, i64 2",ptr);
+        let base=IR.expr(o,"load ptr, ptr %v$, align 1",address);
+        let v:View={handle:h,pointer:ptr,length:size,data:base};return v;
+    }
+    function cell(o:Sink,v:View,index:int):int {
+        return IR.expr(o,"getelementptr i64, ptr %v$, i64 %v#",v.data,index);
+    }
+    function get(o:Sink,p:int):int {return IR.expr(o,"load i64, ptr %v$, align 1",p);}
+    function set(o:Sink,p:int,v:int):void {IR.fmt(o,"  store i64 %v$, ptr %v#, align 1\n",v,p);}
+    function separate(o:Sink,a:View,b:View):int {
+        let ea=this.cell(o,a,a.length);
+        let eb=this.cell(o,b,b.length);
+        let before=IR.expr(o,"icmp ule ptr %v$, %v#",ea,b.data);
+        let after=IR.expr(o,"icmp ule ptr %v$, %v#",eb,a.data);
+        return IR.expr(o,"or i1 %v$, %v#",before,after);
+    }
+}
+export {Span,View,Spans}

@@ -1,4 +1,5 @@
 import {Json,System,MathLib} from "packages/node";
+import {Compilation} from "../tools/profile-view/phases.pg";
 import {ProfileData} from "./profile_data.pg";
 
 component ProfileText {
@@ -87,7 +88,7 @@ component ProfileText {
         let summary="Pengu "+Json.str(report,"tier")+" profile | "+Json.str(report,"entry");
         summary+=" | "+Json.num(report,"runs")+" runs | "+Json.dump(Json.get(report,"duration_ns"))+" ns";
         summary+=" | "+Json.dump(Json.get(report,"arena_bytes"))+" arena bytes | depth "+Json.num(report,"max_depth");
-        System.error(summary+"\n");
+        System.error(summary+"\n"+Compilation.summary(report));
         this.notes(report);
         let byId=ProfileData.index(report);
         for(group of ["functions","lines","files","stacks","changes"]){this.group(report,byId,group,n,order);}

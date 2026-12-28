@@ -132,4 +132,4 @@ component Lanes {
         IR.fmt(o,"  br i1 %v$, label %four#, label %b~\n",more,head,head+8192);
     }
 }
-export {Lanes}
+export {Lanes,LanesState}

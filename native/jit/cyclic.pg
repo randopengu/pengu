@@ -1,0 +1,188 @@
+import {Nests,Nest,Domain} from "./nest.pg";
+import {Affine} from "./affine.pg";
+import {Counted} from "./counted.pg";
+import {Lanes,LanesState} from "./lanes.pg";
+import {Func,Op} from "../image/model.pg";
+import {IR,Sink} from "../llvm/ir.pg";
+
+// A periodic scatter-add can be evaluated by summing differences at
+// interval boundaries. The index must advance by exactly one per pass,
+// wrap modulo a power of two, and have a pass-independent increment.
+// Source and target must be disjoint. No intermediate observer is allowed.
+struct Cycle { target:int, mask:int, update:int, subtract:bool }
+component Cyclic {
+    function attempt(o:Sink,f:Func,n:Nest):void {
+        let c:Cycle={target:-1,mask:-1,update:-1,subtract:false};
+        if(!this.shape(f,n,c) || !this.prove(f,n,c)){return;}
+        let dest=this.view(o,c.target);
+        let source=this.view(o,n.array);
+        let cells=IR.expr(o,"extractvalue %View %v$, 2",dest);
+        let offset=IR.expr(o,"extractvalue %View %v$, 1",dest);
+        let data=IR.expr(o,"getelementptr i64, ptr %data, i64 %v$",offset);
+        let enough=IR.expr(o,"icmp ugt i64 %v$, #",cells,c.mask);
+        let distinct=this.separate(o,source,offset,cells);
+        let valid=IR.expr(o,"and i1 %v$, %v#",enough,distinct);
+        let d=Nests.open(o,n,f,valid,c.mask);
+        this.differences(o,n.head,data,c.mask);
+        let carry=this.scatter(o,n,d,c,f,data);
+        this.restore(o,n.head,data,c.mask,carry);
+        Nests.close(o,n,d);
+    }
+    function shape(f:Func,n:Nest,c:Cycle):bool {
+        let code=f.code;let m=n.plan.slots.length;
+        if(m<19 || m>48 || code[n.end-6].tag!=9){return false;}
+        let a=code[n.inner+4];let b=code[n.inner+5];
+        if(a.tag!=3 || a.x!=code[n.inner].x || b.tag!=4){return false;}
+        let combine=code[n.end-7];
+        c.subtract=Counted.binary(combine,45);
+        c.target=n.plan.slots[m-6];c.mask=n.plan.bounds[m-6].mask;
+        return code[n.end-6].x==1001 && combine.sp==4 && (c.subtract || Counted.binary(combine,43));
+    }
+    function input(n:Nest,i:int,q:Op):bool {
+        if(q.x!=1001){return false;}
+        let slot=n.plan.slots[i];let b=n.plan.bounds[i];
+        if(slot<0 || b.mask>=0 || b.term>=0 || b.shift!=0){return false;}
+        if(n.array<0){n.array=slot;}
+        return n.array==slot;
+    }
+    function boundary(f:Func,n:Nest,c:Cycle,i:int,slope:int):bool {
+        if(slope!=1){return false;}
+        if(c.update>=0 || f.code[n.inner+i].x!=1001 || f.code[n.inner+i].sp!=2 || n.plan.slots[i]!=c.target){return false;}
+        if(c.mask<=0 || c.mask>=2147483647){return false;}
+        let pc=n.inner+i;
+        if(!Counted.binary(f.code[pc-1],38) || Affine.mask(f.code[pc-2])!=c.mask){return false;}
+        c.update=i;
+        return true;
+    }
+    function prove(f:Func,n:Nest,c:Cycle):bool {
+        let slopes=arrayFill(257,0);
+        for(i in 6..n.plan.slots.length-7){
+            let q=f.code[n.inner+i];let dst=q.sp-q.arity;
+            if(c.update>=0 && dst<3){return false;}
+            if(q.tag==46){
+                if(!this.boundary(f,n,c,i,slopes[1])){return false;}
+            }else if(q.tag==8){
+                if(!this.input(n,i,q)){return false;}
+                slopes[dst]=0;
+            }else if(!this.scalar(f,n,c,i,slopes)){return false;}
+        }
+        return this.complete(n,c);
+    }
+    function complete(n:Nest,c:Cycle):bool {
+        return c.update>=0 && n.array>=0 && n.array!=c.target;
+    }
+    function local(f:Func,n:Nest,c:Cycle,q:Op,d:int[]):bool {
+        let pass=q.x==n.counter || q.x==n.copy;
+        if(c.update>=0 && pass){return false;}
+        d[q.sp]=pass?1:0;
+        return f.locals[q.x]==1 || f.locals[q.x]==1001;
+    }
+    function scalar(f:Func,n:Nest,c:Cycle,i:int,d:int[]):bool {
+        let q=f.code[n.inner+i];
+        let dst=q.sp-q.arity;
+        if(q.tag==3){return this.local(f,n,c,q,d);}
+        if(!Lanes.pure(q)){return false;}
+        if(q.tag==15){return this.combine(d,dst,q.x,f.code[n.inner+i+1].tag==46);}
+        if(q.tag==16){d[dst]=q.x==45?-d[dst]:d[dst];}
+        else{d[dst]=0;}
+        return true;
+    }
+    function combine(d:int[],at:int,op:int,last:bool):bool {
+        let a=d[at];let b=d[at+1];
+        if(a==0 && b==0){return true;}
+        if(op==43){d[at]=a+b;return true;}
+        if(op==45){d[at]=a-b;return true;}
+        return last && op==38 && at==1 && b==0;
+    }
+    function view(o:Sink,slot:int):int {
+        let h=IR.expr(o,"load i64, ptr %l$",slot);
+        return IR.expr(o,"call %View @storage(ptr %r, ptr %data, i64 %v$)",h);
+    }
+    function separate(o:Sink,source:int,dest:int,length:int):int {
+        let a=IR.expr(o,"extractvalue %View %v$, 1",source);
+        let size=IR.expr(o,"extractvalue %View %v$, 2",source);
+        let after=IR.expr(o,"add i64 %v$, %v#",a,size);
+        let last=IR.expr(o,"add i64 %v$, %v#",dest,length);
+        let before=IR.expr(o,"icmp ule i64 %v$, %v#",after,dest);
+        let beyond=IR.expr(o,"icmp ule i64 %v$, %v#",last,a);
+        return IR.expr(o,"or i1 %v$, %v#",before,beyond);
+    }
+    function load(o:Sink,p:int):int {
+        let bits=IR.expr(o,"load i64, ptr %v$, align 4",p);
+        return IR.expr(o,"trunc i64 %v$ to i32",bits);
+    }
+    function store(o:Sink,p:int,v:int):void {
+        let bits=IR.expr(o,"zext i32 %v$ to i64",v);
+        IR.fmt(o,"  store i64 %v$, ptr %v#, align 4\n",bits,p);
+    }
+    function differences(o:Sink,h:int,data:int,mask:int):void {
+        IR.fmt(o,"  br label %diff$\ndiff$:\n",h);
+        let prev=IR.id(o);
+        let i=IR.expr(o,"phi i64 [ #, %nest$ ], [ %v~, %diff$ ]",h,mask,prev);
+        let p=IR.expr(o,"getelementptr i64, ptr %v$, i64 %v#",data,i);
+        let q=IR.expr(o,"getelementptr i64, ptr %v$, i64 -1",p);
+        this.store(o,p,IR.expr(o,"sub i32 %v$, %v#",this.load(o,p),this.load(o,q)));
+        IR.fmt(o,"  %v$ = sub i64 %v#, 1\n",prev,i);
+        let more=IR.expr(o,"icmp ne i64 %v$, 0",prev);
+        IR.fmt(o,"  br i1 %v$, label %diff#, label %turns#\nturns#:\n",more,h);
+    }
+    function items(o:Sink,f:Func,n:Nest,d:Domain,at:int):int[] {
+        let s:LanesState={stack:arrayFill(257,-1),locals:arrayFill(f.locals.length,-1),bases:n.plan.slots,induction:at};
+        let k=Lanes.broadcast(o,IR.expr(o,"trunc i64 %v$ to i32",d.start));
+        s.locals[n.counter]=k;s.locals[n.copy]=k;
+        s.locals[f.code[n.inner].x]=Lanes.broadcast(o,IR.expr(o,"trunc i64 %v$ to i32",at));
+        s.locals[f.code[n.inner+1].x]=Lanes.broadcast(o,IR.expr(o,"trunc i64 %v$ to i32",d.count));
+        let cell=IR.expr(o,"getelementptr i64, ptr %v$, i64 %v#",d.data,at);
+        let input=Lanes.broadcast(o,this.load(o,cell));
+        for(i in 4..n.plan.slots.length-7){
+            if(n.plan.slots[i]<0){Lanes.emitOp(o,f,s,n.inner,i);}
+            else{
+                let q=f.code[n.inner+i];
+                if(q.tag==8){s.stack[q.sp-q.arity]=input;}
+            }
+        }
+        return s.stack;
+    }
+    function change(o:Sink,data:int,i:int,value:int):void {
+        let index=IR.expr(o,"zext i32 %v$ to i64",i);
+        let p=IR.expr(o,"getelementptr i64, ptr %v$, i64 %v#",data,index);
+        this.store(o,p,IR.expr(o,"add i32 %v$, %v#",this.load(o,p),value));
+    }
+    function scatter(o:Sink,n:Nest,d:Domain,c:Cycle,f:Func,data:int):int {
+        let length=IR.expr(o,"sub i64 %v$, %v#",d.last,d.start);
+        let width=IR.expr(o,"trunc i64 %v$ to i32",length);
+        let turns=IR.expr(o,"udiv i32 %v$, #",width,c.mask+1);
+        IR.fmt(o,"  br label %scatter$\nscatter$:\n",n.head);
+        let next=IR.id(o);let carry=IR.id(o);
+        let i=IR.expr(o,"phi i64 [ 0, %turns$ ], [ %v#, %scatter$ ]",n.head,next);
+        let base=IR.expr(o,"phi i32 [ 0, %turns$ ], [ %v#, %scatter$ ]",n.head,carry);
+        let items=this.items(o,f,n,d,i);
+        let first=IR.expr(o,"extractelement <4 x i32> %v$, i32 0",items[1]);
+        let weight=IR.expr(o,"extractelement <4 x i32> %v$, i32 0",items[3]);
+        if(c.subtract){weight=IR.expr(o,"sub i32 0, %v$",weight);}
+        let last=IR.expr(o,"and i32 %v$, #",IR.expr(o,"add i32 %v$, %v#",first,width),c.mask);
+        this.change(o,data,first,weight);
+        this.change(o,data,last,IR.expr(o,"sub i32 0, %v$",weight));
+        let wraps=IR.expr(o,"icmp ult i32 %v$, %v#",last,first);
+        let times=IR.expr(o,"add i32 %v$, %v#",turns,IR.expr(o,"zext i1 %v$ to i32",wraps));
+        let add=IR.expr(o,"mul i32 %v$, %v#",weight,times);
+        IR.fmt(o,"  %v$ = add i32 %v#, %v~\n",carry,base,add);
+        IR.fmt(o,"  %v$ = add i64 %v#, 1\n",next,i);
+        let more=IR.expr(o,"icmp ult i64 %v$, %v#",next,d.count);
+        IR.fmt(o,"  br i1 %v$, label %scatter#, label %sum#\nsum#:\n",more,n.head);
+        return carry;
+    }
+    function restore(o:Sink,h:int,data:int,mask:int,carry:int):void {
+        IR.fmt(o,"  br label %prefix$\nprefix$:\n",h);
+        let next=IR.id(o);let value=IR.id(o);
+        let i=IR.expr(o,"phi i64 [ 0, %sum$ ], [ %v#, %prefix$ ]",h,next);
+        let running=IR.expr(o,"phi i32 [ %v$, %sum# ], [ %v~, %prefix# ]",carry,h,value);
+        let p=IR.expr(o,"getelementptr i64, ptr %v$, i64 %v#",data,i);
+        IR.fmt(o,"  %v$ = add i32 %v#, %v~\n",value,running,this.load(o,p));
+        this.store(o,p,value);
+        IR.fmt(o,"  %v$ = add i64 %v#, 1\n",next,i);
+        let more=IR.expr(o,"icmp ult i64 %v$, #",i,mask);
+        IR.fmt(o,"  br i1 %v$, label %prefix#, label %restored#\nrestored#:\n",more,h);
+    }
+}
+export {Cyclic}

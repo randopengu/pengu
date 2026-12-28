@@ -99,9 +99,10 @@ component Frame {
         IR.text(o,"  call void @pg_profile_leave(i64 %run)\n  ret i64 %answer\n}\n");
         IR.fmt(o,"define internal i64 @body$(i64 %run, i32 %base, i1 %resume) {\n",c.id);
     }
-    function start(c:Context,profile:bool):void {
+    function start(c:Context,profile:bool,keepCalls:bool):void {
         let o=c.o;
-        IR.fmt(o,"define internal i64 @f$(i64 %run, i32 %base, i1 %resume) {\n",c.id);
+        let hint=keepCalls?" noinline":"";
+        IR.fmt(o,"define internal i64 @f$(i64 %run, i32 %base, i1 %resume)"+hint+" {\n",c.id);
         if(profile){this.wrapper(c);}
         IR.text(o,"  %r = inttoptr i64 %run to ptr\n  %fuel = getelementptr i64, ptr %r, i32 3\n");
         IR.text(o,"  %status = getelementptr i64, ptr %r, i32 4\n  %limit = getelementptr i64, ptr %r, i32 5\n");

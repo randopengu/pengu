@@ -10,6 +10,8 @@ component ProfilePage {
         Browser.wait(id,".detail:visible");
         Assert.includes(Browser.text(id,".identity"),"A <frame> & B");
         Assert.equal(Browser.count(id,"script"),0);
+        Assert.equal(Browser.count(id,".phases .track i"),3);
+        Assert.includes(Browser.text(id,".phases"),"LLVM optimization");
         Assert.equal(Browser.count(id,".function-row"),2);
         Browser.click(id,".col-head label:has(#by-count)");
         Assert.equal(Browser.count(id,"#by-count:checked"),1);
@@ -19,6 +21,7 @@ component ProfilePage {
         Assert.equal(Browser.count(id,".by-file:visible"),1);
         Assert.equal(Browser.count(id,".flame:visible"),0);
         Browser.viewport(id,360,800);
+        Assert.includes(Browser.text(id,".phases"),"Machine code");
         Browser.click(id,".function-row:has-text('Rules.fib')");
         Assert.includes(Browser.text(id,".detail:visible h3"),"Rules.fib");
         Browser.clean(id);
@@ -27,8 +30,9 @@ component ProfilePage {
     function main():void {
         let dir=Fs.temp("");let file=dir+"/profile report.html";
         let r=Process.run(System.sdk()+"/bin/pengu",["profile","tests/programs/world/main.pg",
-            "recursion","--args","[8]","--html",file,"--label","A <frame> & B"]);
+            "recursion","--jit","--args","[8]","--html",file,"--label","A <frame> & B"]);
         Assert.equal(r.status,0,r.stderr);
+        Assert.includes(r.stderr,"JIT compilation");
         let suite=TestRunner.suite("Offline profile");
         TestRunner.test(suite,"label, sort, file view and source selection",()=>{this.inspect(file);});
         TestRunner.finish(suite);

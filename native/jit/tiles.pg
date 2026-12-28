@@ -1,0 +1,155 @@
+import {Cyclic} from "./cyclic.pg";
+import {Affine} from "./affine.pg";
+import {Nests,Nest,Domain} from "./nest.pg";
+import {Counted} from "./counted.pg";
+import {Ranges} from "./ranges.pg";
+import {Lanes,LanesState} from "./lanes.pg";
+import {Func} from "../image/model.pg";
+import {IR,Sink} from "../llvm/ir.pg";
+
+// Repeated pointwise maps commute across distinct elements. Work on
+// sixteen elements at a time and carry the four vectors across passes.
+// There are no intermediate calls, faults or reads of neighboring cells.
+component Tiles {
+    function attempt(o:Sink,f:Func,h:int,osr:int):void {
+        if(!Nests.outer(f,h)){return;}
+        let inner=h+10;
+        let stop=f.code[h+3].x;
+        let end=Counted.proof(f,inner,osr);
+        if(end==0 || end+5!=stop){return;}
+        let n:Nest={head:h,inner:inner,end:end,stop:stop,counter:f.code[h].x,copy:f.code[h+5].x,
+            length:f.code[inner-2].x,array:-1,plan:Ranges.plan(f,inner,end)};
+        if(!Nests.structure(f,n,osr) || !Nests.closed(f,n)){return;}
+        if(n.plan.groups.length!=1){Cyclic.attempt(o,f,n);return;}
+        if(!Nests.contiguous(n)){return;}
+        let mask=Affine.map(f,n);
+        if(mask>= -1){this.compose(o,f,n,mask);}
+        else{this.emit(o,f,n);}
+    }
+    // Compose the per-pass affine transformations in registers. Lanes
+    // (x,index) = (0,0), (1,0), (0,1) recover the constant, coefficient
+    // of the original element and coefficient of the subscript.
+    function compose(o:Sink,f:Func,n:Nest,mask:int):void {
+        let d=Nests.open(o,n,f);
+        IR.fmt(o,"  br label %compose$\ncompose$:\n",n.head);
+        let inc=IR.id(o);let next=IR.id(o);
+        let pass=IR.expr(o,"phi i64 [ %v$, %nest# ], [ %v~, %compose# ]",d.start,n.head,inc);
+        let basis=IR.expr(o,"phi <4 x i32> [ <i32 0, i32 1, i32 0, i32 0>, %nest$ ], [ %v#, %compose$ ]",n.head,next);
+        let k=Lanes.broadcast(o,IR.expr(o,"trunc i64 %v$ to i32",pass));
+        let index=IR.expr(o,"add <4 x i32> zeroinitializer, <i32 0, i32 0, i32 1, i32 0>");
+        let value=this.apply(o,f,n,basis,index,k);
+        IR.fmt(o,"  %v$ = add <4 x i32> %v#, zeroinitializer\n",next,value);
+        IR.fmt(o,"  %v$ = add i64 %v#, 1\n",inc,pass);
+        let more=IR.expr(o,"icmp slt i64 %v$, %v#",inc,d.last);
+        IR.fmt(o,"  br i1 %v$, label %compose#, label %form#\nform#:\n",more,n.head);
+        this.transform(o,n,d,next,mask);
+        Nests.close(o,n,d);
+    }
+    function transform(o:Sink,n:Nest,d:Domain,form:int,mask:int):void {
+        let bias=IR.expr(o,"extractelement <4 x i32> %v$, i32 0",form);
+        let a=IR.expr(o,"extractelement <4 x i32> %v$, i32 1",form);
+        let b=IR.expr(o,"extractelement <4 x i32> %v$, i32 2",form);
+        let scale=IR.expr(o,"sub i32 %v$, %v#",a,bias);
+        let slope=IR.expr(o,"sub i32 %v$, %v#",b,bias);
+        IR.fmt(o,"  br label %map$\nmap$:\n",n.head);
+        let inc=IR.id(o);
+        let index=IR.expr(o,"phi i64 [ 0, %form$ ], [ %v#, %map$ ]",n.head,inc);
+        let cell=IR.expr(o,"getelementptr i64, ptr %v$, i64 %v#",d.data,index);
+        let x=IR.expr(o,"trunc i64 %v$ to i32",IR.expr(o,"load i64, ptr %v$, align 4",cell));
+        let y=IR.expr(o,"mul i32 %v$, %v#",x,scale);
+        let z=IR.expr(o,"mul i32 %v$, %v#",IR.expr(o,"trunc i64 %v$ to i32",index),slope);
+        let sum=IR.expr(o,"add i32 %v$, %v#",IR.expr(o,"add i32 %v$, %v#",y,z),bias);
+        if(mask>=0){sum=IR.expr(o,"and i32 %v$, #",sum,mask);}
+        let bits=IR.expr(o,"zext i32 %v$ to i64",sum);
+        IR.fmt(o,"  store i64 %v$, ptr %v#, align 4\n",bits,cell);
+        IR.fmt(o,"  %v$ = add i64 %v#, 1\n",inc,index);
+        let more=IR.expr(o,"icmp ult i64 %v$, %v#",inc,d.count);
+        IR.fmt(o,"  br i1 %v$, label %map#, label %mapped#\nmapped#:\n",more,n.head);
+    }
+    function emit(o:Sink,f:Func,n:Nest):void {
+        let d=Nests.open(o,n,f);
+        let full=IR.expr(o,"and i64 %v$, -16",d.count);
+        let zero=IR.expr(o,"add i64 0, 0");
+        IR.fmt(o,"  br label %tile$\n",n.head);
+        this.chunk(o,f,n,d,zero,full,true);
+        let done=IR.expr(o,"icmp eq i64 %v$, %v#",full,d.count);
+        IR.fmt(o,"  br i1 %v$, label %commit#, label %tile~\n",done,n.head,n.head+8192);
+        this.chunk(o,f,n,d,full,d.count,false);
+        IR.fmt(o,"  br label %commit$\ncommit$:\n",n.head);
+        Nests.close(o,n,d);
+    }
+    function load(o:Sink,cell:int,wide:bool):int {
+        if(wide){
+            let raw=IR.expr(o,"load <4 x i64>, ptr %v$, align 4",cell);
+            return IR.expr(o,"trunc <4 x i64> %v$ to <4 x i32>",raw);
+        }
+        let one=IR.expr(o,"load i64, ptr %v$, align 4",cell);
+        return Lanes.broadcast(o,IR.expr(o,"trunc i64 %v$ to i32",one));
+    }
+    function save(o:Sink,cell:int,value:int,wide:bool):void {
+        if(wide){
+            let raw=IR.expr(o,"zext <4 x i32> %v$ to <4 x i64>",value);
+            IR.fmt(o,"  store <4 x i64> %v$, ptr %v#, align 4\n",raw,cell);
+        }else{
+            let item=IR.expr(o,"extractelement <4 x i32> %v$, i32 0",value);
+            let bits=IR.expr(o,"zext i32 %v$ to i64",item);
+            IR.fmt(o,"  store i64 %v$, ptr %v#, align 4\n",bits,cell);
+        }
+    }
+    function chunk(o:Sink,f:Func,n:Nest,d:Domain,first:int,limit:int,wide:bool):void {
+        let label=wide?n.head:n.head+8192;
+        IR.fmt(o,"tile$:\n",label);
+        let next=IR.id(o);
+        let at=IR.assign(o);
+        if(wide){IR.fmt(o,"phi i64 [ %v$, %nest# ], [ %v~, %flush# ]\n",first,label,next);}
+        else{IR.fmt(o,"phi i64 [ %v$, %rest# ], [ %v~, %flush",first,n.head,next);IR.fmt(o,"$ ]\n",label);}
+        let cells:int[]=[];let initial:int[]=[];let indices:int[]=[];
+        let size=wide?4:1;
+        for(i in 0..size){
+            let index=IR.expr(o,"add i64 %v$, #",at,i*4);
+            let cell=IR.expr(o,"getelementptr i64, ptr %v$, i64 %v#",d.data,index);
+            cells.push(cell);initial.push(this.load(o,cell,wide));
+            let origin=Lanes.broadcast(o,IR.expr(o,"trunc i64 %v$ to i32",index));
+            indices.push(IR.expr(o,"add <4 x i32> %v$, <i32 0, i32 1, i32 2, i32 3>",origin));
+        }
+        let values=this.repeat(o,f,n,d,label,initial,indices);
+        for(j in 0..size){this.save(o,cells[j],values[j],wide);}
+        IR.fmt(o,"  %v$ = add i64 %v#, ~\n",next,at,wide?16:1);
+        let more=IR.expr(o,"icmp ult i64 %v$, %v#",next,limit);
+        IR.fmt(o,"  br i1 %v$, label %tile#, label %rest#\nrest#:\n",more,label);
+    }
+    function repeat(o:Sink,f:Func,n:Nest,d:Domain,label:int,initial:int[],indices:int[]):int[] {
+        IR.fmt(o,"  br label %again$\nagain$:\n",label);
+        let inc=IR.id(o);
+        let pass=IR.expr(o,"phi i64 [ %v$, %tile# ], [ %v~, %again# ]",d.start,label,inc);
+        let values:int[]=[];let inputs:int[]=[];
+        for(v of initial){
+            let out=IR.id(o);values.push(out);
+            inputs.push(IR.expr(o,"phi <4 x i32> [ %v$, %tile# ], [ %v~, %again# ]",v,label,out));
+        }
+        let k=Lanes.broadcast(o,IR.expr(o,"trunc i64 %v$ to i32",pass));
+        for(i in 0..inputs.length){
+            let value=this.apply(o,f,n,inputs[i],indices[i],k);
+            IR.fmt(o,"  %v$ = add <4 x i32> %v#, zeroinitializer\n",values[i],value);
+        }
+        IR.fmt(o,"  %v$ = add i64 %v#, 1\n",inc,pass);
+        let more=IR.expr(o,"icmp slt i64 %v$, %v#",inc,d.last);
+        IR.fmt(o,"  br i1 %v$, label %again#, label %flush#\nflush#:\n",more,label);
+        return values;
+    }
+    function apply(o:Sink,f:Func,n:Nest,input:int,index:int,k:int):int {
+        let s:LanesState={stack:arrayFill(257,-1),locals:arrayFill(f.locals.length,-1),bases:n.plan.slots,induction:0};
+        s.locals[n.counter]=k;s.locals[n.copy]=k;
+        s.locals[f.code[n.inner].x]=index;
+        s.locals[f.code[n.inner+1].x]=Lanes.broadcast(o,IR.expr(o,"load i32, ptr %l$",n.length));
+        let value=input;
+        for(i in 4..n.plan.slots.length-5){
+            if(n.plan.slots[i]<0){Lanes.emitOp(o,f,s,n.inner,i);continue;}
+            let q=f.code[n.inner+i];let dst=q.sp-q.arity;
+            if(q.tag==9){value=s.stack[dst+2];}
+            else{s.stack[dst]=value;}
+        }
+        return value;
+    }
+}
+export {Tiles}

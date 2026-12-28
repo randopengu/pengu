@@ -1,0 +1,133 @@
+import {Affine} from "./affine.pg";
+import {Nests,Nest,Domain} from "./nest.pg";
+import {Counted} from "./counted.pg";
+import {Ranges} from "./ranges.pg";
+import {Lanes,LanesState} from "./lanes.pg";
+import {Func,Op} from "../image/model.pg";
+import {Context} from "./frame.pg";
+import {Value} from "./value.pg";
+import {IR,Sink} from "../llvm/ir.pg";
+
+// A read-only fold starting from zero can be affine in the outer loop
+// index k. In wrapping i32 arithmetic the whole fold is then exactly
+// S(0) + k * (S(1) - S(0)). Evaluate both coefficients together, and
+// preserve the order of the original outer updates.
+component Folds {
+    function prefix(f:Func,h:int):bool {
+        return Nests.outer(f,h) && Nests.zero(f.code[h+6]) && f.code[h+7].tag==4;
+    }
+    function attempt(c:Context,h:int):void {
+        let f=c.f;let inner=h+12;
+        if(!this.prefix(f,h)){return;}
+        let end=Counted.proof(f,inner,c.osr);
+        if(end==0 || Ranges.header(f,inner)!=4){return;}
+        let stop=f.code[h+3].x;
+        if(end+5>=stop || stop-end>32){return;}
+        let n:Nest={head:h,inner:inner,end:end,stop:stop,counter:f.code[h].x,copy:f.code[h+5].x,
+            length:f.code[inner-2].x,array:-1,plan:Ranges.plan(f,inner,end)};
+        if(!Nests.structure(f,n,c.osr) || !Nests.closed(f,n) || !Nests.contiguous(n)){return;}
+        let acc=f.code[h+7].x;
+        if(!this.prove(f,n,acc)){return;}
+        this.emit(c,n,acc);
+    }
+    function prove(f:Func,n:Nest,acc:int):bool {
+        if(Nests.reserved(f,n,acc) || f.locals[acc]!=1){return false;}
+        let a=f.code[n.inner+4];let b=f.code[n.inner+5];
+        if(a.tag!=3 || a.x!=f.code[n.inner].x || b.tag!=4 || b.x==acc){return false;}
+        return this.body(f,n,acc,b.x);
+    }
+    function body(f:Func,n:Nest,acc:int,index:int):bool {
+        let reads=arrayFill(f.locals.length,0);
+        let degree=arrayFill(257,0);
+        for(i in n.inner+6..n.end-5){
+            let q=f.code[i];
+            if(q.tag==3){
+                if(f.locals[q.x]!=1 && f.locals[q.x]!=1001){return false;}
+                reads[q.x]=1;
+            }
+            if(!this.affine(n,q,acc,degree)){return false;}
+        }
+        return this.suffix(f,n,reads,index);
+    }
+    // Mark the accumulator dependent even before its first update.
+    // This proves closure under arbitrarily many inner iterations.
+    function dependent(n:Nest,x:int,acc:int):int {return x==acc || x==n.counter || x==n.copy?1:0;}
+    function affine(n:Nest,q:Op,acc:int,degree:int[]):bool {
+        let k=q.tag;let dst=q.sp-q.arity;
+        if(k==4){return q.x==acc;}
+        if(k==3){
+            degree[dst]=this.dependent(n,q.x,acc);
+            return true;
+        }
+        if(k==8){degree[dst]=0;return q.x==1001;}
+        if(!Lanes.pure(q)){return false;}
+        if(k==15){return Affine.combine(q.x,degree,dst);}
+        if(k==1 || k==30){degree[dst]=0;}
+        return true;
+    }
+    function visible(f:Func,x:int,i:int,limit:int,index:int):bool {return x!=i && x!=limit && x!=index && f.locals[x]==1;}
+    function suffix(f:Func,n:Nest,reads:int[],index:int):bool {
+        let i=f.code[n.inner].x;let limit=f.code[n.inner+1].x;
+        for(pc in n.end..n.stop-5){
+            let q=f.code[pc];let x=q.x;
+            if(q.tag==3){
+                if(!this.visible(f,x,i,limit,index)){return false;}
+            }else if(q.tag==4){
+                if(Nests.reserved(f,n,x) || reads[x]!=0 || f.locals[x]!=1){return false;}
+            }else if(!Lanes.pure(q)){return false;}
+        }
+        return true;
+    }
+    function reduce(o:Sink,f:Func,n:Nest,d:Domain,acc:int):int {
+        IR.fmt(o,"  br label %fold$\nfold$:\n",n.head);
+        let inc=IR.id(o);let next=IR.id(o);
+        let at=IR.expr(o,"phi i64 [ 0, %nest$ ], [ %v#, %fold$ ]",n.head,inc);
+        let initial=IR.expr(o,"phi <4 x i32> [ zeroinitializer, %nest$ ], [ %v#, %fold$ ]",n.head,next);
+        let s:LanesState={stack:arrayFill(257,-1),locals:arrayFill(f.locals.length,-1),bases:n.plan.slots,induction:at};
+        let k=IR.expr(o,"add <4 x i32> zeroinitializer, <i32 0, i32 1, i32 2, i32 3>");
+        s.locals[n.counter]=k;s.locals[n.copy]=k;s.locals[acc]=initial;
+        s.locals[f.code[n.inner].x]=Lanes.broadcast(o,IR.expr(o,"trunc i64 %v$ to i32",at));
+        s.locals[f.code[n.inner+1].x]=Lanes.broadcast(o,IR.expr(o,"trunc i64 %v$ to i32",d.count));
+        let cell=IR.expr(o,"getelementptr i64, ptr %v$, i64 %v#",d.data,at);
+        let raw=IR.expr(o,"load i64, ptr %v$, align 4",cell);
+        let input=Lanes.broadcast(o,IR.expr(o,"trunc i64 %v$ to i32",raw));
+        for(i in 4..n.plan.slots.length-5){
+            if(n.plan.slots[i]<0){Lanes.emitOp(o,f,s,n.inner,i);}
+            else{let q=f.code[n.inner+i];s.stack[q.sp-q.arity]=input;}
+        }
+        IR.fmt(o,"  %v$ = add <4 x i32> %v#, zeroinitializer\n",next,s.locals[acc]);
+        IR.fmt(o,"  %v$ = add i64 %v#, 1\n",inc,at);
+        let more=IR.expr(o,"icmp ult i64 %v$, %v#",inc,d.count);
+        IR.fmt(o,"  br i1 %v$, label %fold#, label %coeff#\ncoeff#:\n",more,n.head);
+        return next;
+    }
+    function store(o:Sink,slot:int,value:int):void {
+        let bits=IR.expr(o,"zext i32 %v$ to i64",value);
+        IR.fmt(o,"  store i64 %v$, ptr %l#\n",bits,slot);
+    }
+    function emit(c:Context,n:Nest,acc:int):void {
+        let o=c.o;
+        let d=Nests.open(o,n,c.f);
+        let result=this.reduce(o,c.f,n,d,acc);
+        let base=IR.expr(o,"extractelement <4 x i32> %v$, i32 0",result);
+        let one=IR.expr(o,"extractelement <4 x i32> %v$, i32 1",result);
+        let slope=IR.expr(o,"sub i32 %v$, %v#",one,base);
+        IR.fmt(o,"  br label %combine$\ncombine$:\n",n.head);
+        let inc=IR.id(o);
+        let index=IR.expr(o,"phi i64 [ %v$, %coeff# ], [ %v~, %combine# ]",d.start,n.head,inc);
+        let k=IR.expr(o,"trunc i64 %v$ to i32",index);
+        let term=IR.expr(o,"mul i32 %v$, %v#",k,slope);
+        this.store(o,acc,IR.expr(o,"add i32 %v$, %v#",base,term));
+        this.store(o,n.counter,k);this.store(o,n.copy,k);
+        for(i in n.end..n.stop-5){
+            let q=c.f.code[i];c.pc=i;c.slot=q.sp-q.arity;
+            if(q.tag!=20){Value.emit(c,q);}
+        }
+        c.pc=n.head;c.slot=0;
+        IR.fmt(o,"  %v$ = add i64 %v#, 1\n",inc,index);
+        let again=IR.expr(o,"icmp slt i64 %v$, %v#",inc,d.last);
+        IR.fmt(o,"  br i1 %v$, label %combine#, label %finish#\nfinish#:\n",again,n.head);
+        Nests.close(o,n,d);
+    }
+}
+export {Folds}

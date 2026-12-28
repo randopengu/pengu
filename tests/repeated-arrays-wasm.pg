@@ -1,0 +1,96 @@
+import {Check} from "./check.pg";
+import {RepeatedArrays} from "./programs/repeated-arrays.pg";
+import {Wasm} from "packages/test/wasm.pg";
+import {IO} from "packages/node";
+
+// Independent scalar loops are deliberately written with while. Each
+// optimized candidate runs in a separate Wasm instance with its own state.
+component ArrayPassCheck {
+    function maps(id:int,n:int,lo:int,hi:int,seed:int):void {
+        let masked=RepeatedArrays.input(37,seed);
+        let plain=RepeatedArrays.input(37,seed);
+        let nonlinear=RepeatedArrays.input(37,seed);
+        let captured=RepeatedArrays.input(37,seed);
+        let k=lo;
+        while(k<hi){
+            let i=0;
+            while(i<n){
+                masked[i]=((k+3)*masked[i]+19-seed*k)&4095;
+                plain[i]=plain[i]*seed+k+(plain[i]-2)*k;
+                nonlinear[i]=(nonlinear[i]*nonlinear[i]+k)&1011;
+                captured[i]+=k;
+                i++;
+            }
+            captured[0]+=seed;
+            k++;
+        }
+        let args=[n,lo,hi,seed];
+        Wasm.expect(id,"RepeatedArrays_plain",args,RepeatedArrays.checksum(plain));
+        Wasm.expect(id,"RepeatedArrays_update",args,RepeatedArrays.checksum(masked));
+        Wasm.expect(id,"RepeatedArrays_invalid",args,RepeatedArrays.checksum(nonlinear));
+        Wasm.expect(id,"RepeatedArrays_captured",args,RepeatedArrays.checksum(captured));
+    }
+    function folds(id:int,n:int,lo:int,hi:int,seed:int):void {
+        let a=RepeatedArrays.input(37,seed);
+        let x=1;let y=seed;let k=lo;
+        while(k<hi){
+            let s=0;let t=0;let i=0;
+            while(i<n){
+                s=(a[i]+i)*s-(i+k)*a[i]+seed;
+                t+=a[i]*(y+k);
+                i++;
+            }
+            x=x*5-s+k;y=y*7+t;k++;
+        }
+        Wasm.expect(id,"RepeatedArrays_rolling",[n,lo,hi,seed],x);
+        Wasm.expect(id,"RepeatedArrays_dependent",[n,lo,hi,seed],y);
+    }
+    function scatter(id:int,n:int,lo:int,hi:int,seed:int):void {
+        let a=RepeatedArrays.input(37,seed);
+        let alias=RepeatedArrays.input(37,seed);
+        let bins=arrayFill(21,seed);
+        let k=lo;
+        while(k<hi){
+            let i=0;
+            while(i<n){
+                bins[(i-a[i]+k+3)&15]-=a[i]*3-seed;
+                alias[(i-alias[i]+k+3)&15]-=alias[i]*3-seed;
+                i++;
+            }
+            k++;
+        }
+        Wasm.expect(id,"RepeatedArrays_scatter",[n,lo,hi,seed],RepeatedArrays.checksum(bins));
+        Wasm.expect(id,"RepeatedArrays_alias",[n,lo,hi,seed],RepeatedArrays.checksum(alias));
+    }
+    function partial(id:int):void {
+        Wasm.rejects(id,"RepeatedArrays_update",[38,3,17,31],"RuntimeError");
+        let a=RepeatedArrays.input(37,31);
+        for(i of [0,1,7,24,36]){
+            Wasm.expect(id,"RepeatedArrays_item",[i],(a[i]*6-31*3+19)&4095);
+        }
+        Wasm.rejects(id,"RepeatedArrays_spill",[37,0,22,0],"RuntimeError");
+        // For seed 0 the indices begin with 0 and 7, so only bin zero changes.
+        Wasm.expect(id,"RepeatedArrays_item",[0],3);
+        Wasm.expect(id,"RepeatedArrays_item",[6],0);
+    }
+    function main():void {
+        let dir=Check.temp();let file=dir+"/batches.wasm";
+        Check.report(dir,["build",Check.example("repeated-arrays.pg"),"--target=node","-o",file]);
+        let id=Wasm.standalone(file);
+        for(n of [0,7,8,16,17,37]){
+            for(start of [-2,0,9,2147483626]){
+                let end=start+21;
+                let seed=start*991-123456789;
+                this.maps(id,n,start,end,seed);
+                this.folds(id,n,start,end,seed);
+                this.scatter(id,n,start,end,seed);
+            }
+        }
+        this.maps(id,17,9,6,88);
+        this.scatter(id,37,1,18,2147483647);
+        this.partial(id);
+        Wasm.close(id);
+        IO.print("Repeated maps, folds, periodic updates and checked fallbacks passed.");
+    }
+}
+export {ArrayPassCheck}

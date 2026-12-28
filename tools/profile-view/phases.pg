@@ -1,0 +1,44 @@
+import {Json} from "packages/node";
+import {Bind,Binding} from "packages/pgx";
+import {Metric} from "./format.pg";
+import {Fragments} from "./fragments.pg";
+
+component Compilation {
+    function keys():string[] {return ["jit_prepare_ns","jit_optimize_ns","jit_codegen_ns"];}
+    function time(doc:int):decimal {
+        let elapsed=0.0;
+        for(key of this.keys()){elapsed+=Metric.number(doc,key);}
+        return elapsed;
+    }
+    function visible(doc:int):bool {
+        if(Json.str(doc,"tier")!="llvm" || Metric.number(doc,"compile_ns")<=0.0){return false;}
+        for(key of this.keys()){
+            if(Json.get(doc,key)==0){return false;}
+        }
+        return this.time(doc)>0.0;
+    }
+    function summary(doc:int):string {
+        if(!this.visible(doc)){return "";}
+        let line="Entry JIT compilation "+Metric.span(this.time(doc));
+        let labels=["Preparation","LLVM optimization","Machine code"];
+        let keys=this.keys();
+        for(i in 0..keys.length){
+            line+=" | "+labels[i]+" "+Metric.span(Metric.number(doc,keys[i]));
+        }
+        return line+"\n";
+    }
+    function fields(doc:int):Binding[] {
+        let total=this.time(doc);
+        let fields=[Bind.text("total",Metric.span(total))];
+        let names=["prepare","optimize","generate"];
+        let keys=this.keys();
+        for(i in 0..keys.length){
+            let value=Metric.number(doc,keys[i]);let name=names[i];
+            fields.push(Bind.text(name,Metric.span(value)));
+            fields.push(Bind.text(name+"Pct",Metric.percent(value,total)));
+            fields.push(Bind.text(name+"Width","--w:"+Metric.digits(Metric.share(value,total),2)+"%"));
+        }
+        return fields;
+    }
+}
+export {Compilation}

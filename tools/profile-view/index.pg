@@ -1,5 +1,6 @@
 import {Json} from "packages/node";
 import {Bind,Binding} from "packages/pgx";
+import {Compilation} from "./phases.pg";
 import {Metric} from "./format.pg";
 import {ProfileData,Overview} from "./data.pg";
 import {HotList} from "./methods.pg";
@@ -14,6 +15,7 @@ component ProfileView {
         let elapsed=view.elapsed;
         let label=Json.get(doc,"label")==0?"":Json.str(doc,"label");
         let build=Metric.number(doc,"compile_ns");
+        let legacy=tier=="llvm" && !Compilation.visible(doc);
         return [
             Bind.text("entry",Metric.method(entry)),Bind.text("symbol",entry),
             Bind.text("tier",tier=="llvm"?"LLVM JIT":"VM"),
@@ -21,7 +23,7 @@ component ProfileView {
             Bind.text("runs",Metric.count(runs)+(runs==1?" run":" runs")),
             Bind.text("time",Metric.span(elapsed)),Bind.text("average",Metric.span(elapsed/runs)),
             Bind.text("calls",Metric.count(view.calls)),Bind.text("bytes",Metric.bytes(Metric.number(doc,"arena_bytes"))),
-            Bind.text("compile",Metric.span(build)),Bind.flag("noCompile",tier!="llvm"),
+            Bind.text("compile",Metric.span(build)),Bind.flag("noCompile",!legacy),
             Bind.text("hash",Json.str(doc,"image_sha256").slice(0,12))
         ];
     }
@@ -37,7 +39,13 @@ component ProfileView {
         let table=Fragments.page(Fragments.read("table"),[
             Bind.text("count",""+view.methods.length),Bind.markup("methods",HotList.render(view))
         ]);
-        fields.push(Bind.markup("moreStyles",plot.css+"\n"+table.css));
+        let css=plot.css+"\n"+table.css;let phases="";
+        if(Compilation.visible(report)){
+            let panel=Fragments.page(Fragments.read("phases"),Compilation.fields(report));
+            css+="\n"+panel.css;phases=panel.html;
+        }
+        fields.push(Bind.markup("moreStyles",css));
+        fields.push(Bind.markup("jitPhases",phases));
         fields.push(Bind.markup("graph",plot.html));
         fields.push(Bind.markup("table",table.html));
         fields.push(Bind.flag("complete",Metric.number(report,"omitted_calls")==0.0));

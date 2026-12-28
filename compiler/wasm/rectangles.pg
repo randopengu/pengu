@@ -1,0 +1,113 @@
+import {W} from "./bytes.pg";
+import {Windows} from "./windows.pg";
+import {Instructions} from "../instructions.pg";
+import {Numbers} from "./numbers.pg";
+
+// Two counted loops with a stable inner length. Keep offsets for a bounded
+// interval only. The normal loop remains available for small or unsafe inputs.
+struct Rectangle {
+    ok:bool,fold:bool,at:int[],outer:int,limit:int,pass:int,
+    length:int,inner:int,bound:int,index:int,base:int,
+    acc:int,result:int,start:int,end:int,after:int,commit:int,mask:int,
+    target:int,update:int,subtract:bool
+}
+component Rectangles {
+    function candidate(w:W,pc:int,cursor:int):bool {
+        let m=w.c.marks;
+        if(cursor+31>=m.length || m[cursor+12]!=w.method || m[cursor+14]!=3){return false;}
+        let span=m[cursor+13]-pc;
+        return span==10 || span==12;
+    }
+    function literal(w:W,p:int):int {
+        let a=w.c.code;
+        if(a[p]==1){return a[p+1];}
+        if(a[p]!=30 || a[p+1]!=1){return -1;}
+        return bridgeNarrow(Numbers.integer(w,p+3,a[p+2]));
+    }
+    function header(w:W,r:Rectangle,pc:int,cursor:int,i:int,top:int):bool {
+        let a=w.c.code;let z=r.at;
+        let p=z[i];
+        if(z[i+6]!=p+13 || !Windows.starts(a,p)){return false;}
+        if(!Windows.plainHeader(w,cursor,pc+i,p,top+pc-1)){return false;}
+        let t=z[top-5];
+        if(z[top-1]!=t+9 || !Windows.ends(a,t,a[p+1])){return false;}
+        return a[t+9]==18 && a[t+10]==pc+i;
+    }
+    function locals(w:W,r:Rectangle):bool {
+        let a=w.c.code;let f=w.c.methods[w.method];
+        let vars=[r.outer,r.limit,r.pass,r.length,r.inner,r.bound,r.index];
+        if(r.fold){vars.push(r.acc);vars.push(r.result);}
+        let i=0;
+        while(i<vars.length){
+            let x=vars[i];if(x<0 || x>=w.local || a[f.slots+x]!=1){return false;}
+            let j=0;
+            while(j<i){if(x==vars[j]){return false;}j=j+1;}
+            i=i+1;
+        }
+        return true;
+    }
+    function interval(w:W,r:Rectangle,start:int,pc:int,cursor:int,inner:int):bool {
+        let a=w.c.code;
+        if(start+13>=a.length || !Windows.starts(a,start)){return false;}
+        let span=a[start+8]-pc;
+        if(span<inner+22 || span>112 || pc+span>w.c.methods[w.method].size){return false;}
+        let p=start;
+        while(r.at.length<span){r.at.push(p);p=Instructions.next(w.c,p);}
+        return this.header(w,r,pc,cursor,0,span);
+    }
+    function prefix(w:W,r:Rectangle,i:int):bool {
+        let a=w.c.code;let z=r.at;
+        if(this.literal(w,z[i-4])!=0 || a[z[i-3]]!=4 || a[z[i-3]+1]!=r.inner){return false;}
+        if(a[z[i-2]]!=3 || a[z[i-1]]!=4 || a[z[i-1]+1]!=r.bound){return false;}
+        r.length=a[z[i-2]+1];return true;
+    }
+    function fold(w:W,r:Rectangle):bool {
+        let a=w.c.code;let z=r.at;
+        if(this.literal(w,z[6])!=0 || a[z[7]]!=4 || r.after>=r.commit){return false;}
+        r.acc=a[z[7]+1];
+        if(a[z[r.end]]!=4 || a[z[r.end]+1]!=r.acc || a[z[r.commit]]!=4){return false;}
+        r.result=a[z[r.commit]+1];return true;
+    }
+    function mask(w:W,r:Rectangle):bool {
+        let a=w.c.code;let z=r.at;
+        let p=z[r.end-1];
+        if(a[p]==15 && a[p+1]==38 && a[p+2]==1){
+            let mask=this.literal(w,z[r.end-2]);
+            if(mask<0 || (mask&(mask+1))!=0){return false;}
+            r.mask=mask;r.end=r.end-2;
+        }
+        return true;
+    }
+    function store(w:W,r:Rectangle):bool {
+        let a=w.c.code;let z=r.at;
+        if(r.after!=z.length-5 || a[z[r.end]]!=9 || a[z[r.end]+1]!=1001){return false;}
+        if(a[z[r.start]]!=3){return false;}
+        let id=a[z[r.start]+1];r.start=r.start+1;
+        let i=r.start;
+        while(i<r.end){
+            if(a[z[i]]==46){r.target=id;r.update=i;return true;}
+            i=i+1;
+        }
+        if(a[z[r.start]]!=3 || a[z[r.start]+1]!=r.index){return false;}
+        r.base=id;r.start=r.start+1;
+        return this.mask(w,r);
+    }
+    function define(w:W,r:Rectangle,start:int,pc:int,cursor:int):bool {
+        let inner=w.c.marks[cursor+13]-pc;
+        if(!this.interval(w,r,start,pc,cursor,inner)){return false;}
+        let a=w.c.code;let z=r.at;let h=z[inner];if(!Windows.starts(a,h)){return false;}
+        let exit=a[h+8]-pc;
+        if(exit<inner+15 || exit>z.length-5 || !this.header(w,r,pc,cursor+16,inner,exit)){return false;}
+        r.outer=a[start+1];r.limit=a[start+3];r.pass=a[start+12];
+        r.inner=a[h+1];r.bound=a[h+3];r.index=a[h+12];
+        if(!this.prefix(w,r,inner)){return false;}
+        r.start=inner+6;r.end=exit-6;r.after=exit;r.commit=z.length-6;r.fold=inner==12;
+        return r.fold?this.fold(w,r):this.store(w,r);
+    }
+    function plan(w:W,start:int,pc:int,cursor:int):Rectangle {
+        let r:Rectangle={ok:false,fold:false,at:[],outer:0,limit:0,pass:0,length:0,inner:0,
+            bound:0,index:0,base:-1,acc:-1,result:-1,start:0,end:0,after:0,commit:0,mask:-1,target:-1,update:-1,subtract:false};
+        r.ok=this.define(w,r,start,pc,cursor) && r.end>r.start && this.locals(w,r);return r;
+    }
+}
+export {Rectangle,Rectangles}

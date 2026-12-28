@@ -63,12 +63,19 @@ component Report {
         this.number(w,"persistent_cells",rt.committed.used);
         Out.byte(w,125);
     }
+    function compilation(w:Writer,rt:Session):void {
+        let c=rt.counters;
+        this.number(w,"jit_prepare_ns",c.prepareNs);
+        this.number(w,"jit_optimize_ns",c.optimizeNs);
+        this.number(w,"jit_codegen_ns",c.codegenNs);
+    }
     function runtime(w:Writer,rt:Session):void {
         let c=rt.counters;
         Out.raw(w,"{\"last_llvm_ir_bytes\":");Out.number(w,c.bytes);
         this.number(w,"vm_calls",c.vmCalls);this.number(w,"jit_calls",c.jitCalls);
         this.number(w,"compilations",c.compilations);this.number(w,"compiled_functions",c.functions);
         Out.raw(w,",\"compile_ms\":");Out.real(w,Convert.fromLong(c.compileNs)/1000000.0);
+        this.compilation(w,rt);
         this.number(w,"reloads",c.reloads);this.number(w,"reused_kernels",c.reused);
         this.number(w,"invalidated_kernels",c.invalidated);
         this.number(w,"osr_compilations",rt.loops.compilations);this.number(w,"osr_entries",rt.loops.entries);

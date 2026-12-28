@@ -12,6 +12,7 @@ import {IO} from "../sys/io.pg";
 
 struct Counters {
     compileNs:long,compilations:int,bytes:int,functions:int,vmCalls:int,jitCalls:int,
+    prepareNs:long,optimizeNs:long,codegenNs:long,
     workers:long[],reloads:int,reused:int,invalidated:int
 }
 struct Session {
@@ -21,7 +22,7 @@ struct Session {
 component Runtime {
     function prepare(p:Program,mib:int,threshold:int,osr:int,irLimit:int,service:long,context:long):Session {
         let c:Counters={compileNs:0,compilations:0,bytes:0,functions:0,vmCalls:0,jitCalls:0,
-            workers:arrayFill(12,0),reloads:0,reused:0,invalidated:0};
+            prepareNs:0,optimizeNs:0,codegenNs:0,workers:arrayFill(12,0),reloads:0,reused:0,invalidated:0};
         let r=State.create(p,mib);
         r.service=service;r.request.context=context;
         let loops=OSR.create(r,threshold==0?0:osr);
@@ -65,7 +66,10 @@ component Runtime {
         JIT.compileInto(e,rt.r.p,id,rt.irLimit,0,rt.r.profile);
         stats.bytes=e.bytes;
         stats.compilations++;stats.functions+=e.functions;
-        stats.compileNs+=IO.nanos()-start;
+        let elapsed=IO.nanos()-start;
+        stats.compileNs+=elapsed;
+        stats.prepareNs+=elapsed-e.optimizeNs-e.codegenNs;
+        stats.optimizeNs+=e.optimizeNs;stats.codegenNs+=e.codegenNs;
     }
     function invoke(rt:Session,id:int):long {
         rt.hits[id]++;

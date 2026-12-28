@@ -1,0 +1,116 @@
+import {Counted} from "./counted.pg";
+import {Ranges,AccessPlan} from "./ranges.pg";
+import {Func,Op} from "../image/model.pg";
+import {IR,Sink} from "../llvm/ir.pg";
+
+// Two rectangular counted loops. The outer loop copies its iteration
+// variable, then initializes the inner range from zero to a stable local.
+// Leave one complete pass to reproduce final local values in source order.
+struct Nest {
+    head:int, inner:int, end:int, stop:int, counter:int, copy:int,
+    length:int, array:int, plan:AccessPlan
+}
+struct Domain { start:int, last:int, count:int, data:int }
+component Nests {
+    function zero(q:Op):bool {return (q.tag==1 || q.tag==30) && q.x==1 && q.bits==0;}
+    function outer(f:Func,h:int):bool {
+        if(h+24>=f.code.length || f.code[h].sp!=0){return false;}
+        if(!Counted.header(f,h) || Ranges.header(f,h)!=4){return false;}
+        let a=f.code[h+4];let b=f.code[h+5];
+        return a.tag==3 && a.x==f.code[h].x && b.tag==4;
+    }
+    function prefix(f:Func,i:int):bool {
+        let c=f.code;
+        if(!this.zero(c[i-4]) || c[i-3].tag!=4 || c[i-2].tag!=3 || c[i-1].tag!=4){return false;}
+        if(c[i-3].x!=c[i].x || c[i-1].x!=c[i+1].x){return false;}
+        return c[i-2].x!=c[i-3].x && c[i-2].x!=c[i-1].x;
+    }
+    function reserved(f:Func,n:Nest,slot:int):bool {
+        let c=f.code;
+        return slot==n.counter || slot==n.copy || slot==n.length ||
+            slot==c[n.head+1].x || slot==c[n.inner].x || slot==c[n.inner+1].x;
+    }
+    function structure(f:Func,n:Nest,osr:int):bool {
+        let c=f.code;
+        if(osr>n.head && osr<n.stop){return false;}
+        if(n.stop>=c.length || !Counted.tail(f,n.head,n.stop)){return false;}
+        if(!this.prefix(f,n.inner)){return false;}
+        let special:int[]=[n.counter,n.copy,n.length,c[n.head+1].x,c[n.inner].x,c[n.inner+1].x];
+        for(i in 0..special.length){
+            for(j in 0..i){if(special[i]==special[j]){return false;}}
+        }
+        return true;
+    }
+    function closed(f:Func,n:Nest):bool {
+        // No entry to a partially transformed nest. In particular the
+        // first inner iteration must always see the initial range locals.
+        for(i in 0..f.code.length){
+            if(i>=n.head && i<n.stop){continue;}
+            let to=Counted.target(f.code[i]);
+            if(to>n.head && to<n.stop){return false;}
+        }
+        for(i in n.inner+4..n.end-5){
+            let q=f.code[i];
+            if(q.tag==4 && this.reserved(f,n,q.x)){return false;}
+        }
+        return true;
+    }
+    function contiguous(n:Nest):bool {
+        let p=n.plan;
+        if(p.slots.length==0 || p.slots.length>48){return false;}
+        for(i in 0..p.slots.length){
+            if(p.slots[i]<0){continue;}
+            let b=p.bounds[i];
+            if(b.mask>=0 || b.term>=0 || b.shift!=0){return false;}
+            if(n.array<0){n.array=p.slots[i];}
+            if(n.array!=p.slots[i]){return false;}
+        }
+        return n.array>=0;
+    }
+    function open(o:Sink,n:Nest,f:Func,extra:int= -1,mask:int= -1):Domain {
+        let a=Counted.signed(o,n.counter);let b=Counted.signed(o,f.code[n.head+1].x);
+        let last=IR.expr(o,"sub i64 %v$, 1",b);
+        let passes=IR.expr(o,"sub i64 %v$, %v#",last,a);
+        let raw=IR.expr(o,"load i32, ptr %l$",n.length);
+        let count=IR.expr(o,"zext i32 %v$ to i64",raw);
+        let handle=IR.expr(o,"load i64, ptr %l$",n.array);
+        let view=IR.expr(o,"call %View @storage(ptr %r, ptr %data, i64 %v$)",handle);
+        let length=IR.expr(o,"extractvalue %View %v$, 2",view);
+        let pos=IR.expr(o,"extractvalue %View %v$, 1",view);
+        let data=IR.expr(o,"getelementptr i64, ptr %data, i64 %v$",pos);
+        let fits=IR.expr(o,"icmp ule i64 %v$, %v#",count,length);
+        let longEnough=IR.expr(o,"icmp uge i64 %v$, 16",count);
+        if(extra>=0){
+            let small=IR.expr(o,"icmp ugt i64 %v$, #",count,mask);
+            let guard=IR.expr(o,"and i1 %v$, %v#",extra,small);
+            fits=IR.expr(o,"and i1 %v$, %v#",fits,guard);
+        }
+        let repeat=IR.expr(o,"icmp sge i64 %v$, 2",passes);
+        let ok=IR.expr(o,"and i1 %v$, %v#",fits,longEnough);
+        this.charge(o,n,count,passes,IR.expr(o,"and i1 %v$, %v#",ok,repeat));
+        let d:Domain={start:a,last:last,count:count,data:data};
+        return d;
+    }
+    function charge(o:Sink,n:Nest,count:int,passes:int,valid:int):void {
+        // One extra inner header test for each completed pass. The
+        // single-pass cost fits i64. Divide first so a huge product
+        // cannot wrap into the available budget.
+        let cost=n.end-n.inner;
+        let inner=IR.expr(o,"mul i64 %v$, #",count,cost);
+        let one=IR.expr(o,"add i64 %v$, #",inner,n.stop-n.head-cost+4);
+        let fuel=IR.expr(o,"load i64, ptr %fuel");
+        let max=IR.expr(o,"udiv i64 %v$, %v#",fuel,one);
+        let enough=IR.expr(o,"icmp uge i64 %v$, %v#",max,passes);
+        let ok=IR.expr(o,"and i1 %v$, %v#",valid,enough);
+        IR.fmt(o,"  br i1 %v$, label %nest#, label %original#\nnest#:\n",ok,n.head);
+        let spent=IR.expr(o,"mul i64 %v$, %v#",passes,one);
+        let left=IR.expr(o,"sub i64 %v$, %v#",fuel,spent);
+        IR.fmt(o,"  store i64 %v$, ptr %fuel\n",left);
+    }
+    function close(o:Sink,n:Nest,d:Domain):void {
+        let value=IR.expr(o,"trunc i64 %v$ to i32",d.last);
+        let bits=IR.expr(o,"zext i32 %v$ to i64",value);
+        IR.fmt(o,"  store i64 %v$, ptr %l#\n  br label %original~\noriginal~:\n",bits,n.counter,n.head);
+    }
+}
+export {Nests,Nest,Domain}

@@ -1,0 +1,76 @@
+import {W,Bytes} from "./bytes.pg";
+import {Rectangle} from "./rectangles.pg";
+import {Repeated} from "./repeated.pg";
+import {Affine} from "./affine.pg";
+
+// Write the first differences backwards, add the two endpoints for
+// each interval, then reconstruct the original bins by prefix sum.
+component Scatter {
+    function disjoint(w:W,r:Rectangle,b:int):void {
+        let dest=b+2;
+        Bytes.get(w,r.length);Bytes.val(w,r.mask);w.out.push(75);
+        Bytes.get(w,dest);Bytes.val(w,12);w.out.push(79);w.out.push(113);
+        Bytes.get(w,b+3);Bytes.val(w,r.mask);w.out.push(75);w.out.push(113);
+        Bytes.get(w,dest);Bytes.val(w,4*(r.mask+2));w.out.push(106);Bytes.set(w,w.local);
+        Bytes.get(w,w.local);Bytes.get(w,w.local+6);Bytes.val(w,4);w.out.push(106);
+        w.out.push(77);w.out.push(113);
+        Bytes.get(w,b+5);Bytes.get(w,dest);w.out.push(77);
+        Bytes.get(w,w.local);Bytes.get(w,b);w.out.push(77);w.out.push(114);w.out.push(113);
+        Bytes.arg(w,4,64);
+        Bytes.get(w,w.local);Bytes.set(w,b+5);
+        Bytes.val(w,1);
+        Repeated.descriptor(w,b,r.base,dest);
+        Repeated.descriptor(w,b,r.target,dest);
+        Bytes.arg(w,4,64);
+    }
+    function differences(w:W,r:Rectangle,b:int):void {
+        Repeated.put(w,r.index,r.mask);
+        Bytes.arg(w,3,64);
+        Repeated.address(w,r,b+2);Bytes.arg(w,34,b+4);
+        Bytes.get(w,b+4);Bytes.transfer(w,1,false,4);
+        Bytes.get(w,b+4);Bytes.transfer(w,1,false,0);w.out.push(107);Bytes.transfer(w,1,true,4);
+        Bytes.get(w,r.index);Bytes.val(w,1);w.out.push(107);Bytes.arg(w,34,r.index);
+        Bytes.arg(w,13,0);w.out.push(11);
+    }
+    function add(w:W,b:int,slot:int,sub:bool):void {
+        Bytes.get(w,b+2);Bytes.get(w,slot);Bytes.val(w,2);w.out.push(116);w.out.push(106);
+        Bytes.arg(w,34,b+4);Bytes.get(w,b+4);Bytes.transfer(w,1,false,4);
+        Bytes.get(w,b+5);w.out.push(sub?107:106);Bytes.transfer(w,1,true,4);
+    }
+    function endpoints(w:W,r:Rectangle,b:int):void {
+        Repeated.address(w,r,b);Bytes.transfer(w,1,false,4);Bytes.set(w,b+4);
+        Affine.expression(w,r,r.start,r.update-2,b+4);
+        Bytes.val(w,r.mask);w.out.push(113);Bytes.arg(w,34,b+6);
+        Bytes.get(w,w.local);w.out.push(106);Bytes.val(w,r.mask);w.out.push(113);Bytes.set(w,b+7);
+        Affine.expression(w,r,r.update+1,r.end-1,b+4);Bytes.set(w,b+5);
+        this.add(w,b,b+6,r.subtract);
+        this.add(w,b,b+7,!r.subtract);
+        // Complete revolutions and a possible wrap both raise the base.
+        Bytes.get(w,w.local+1);Bytes.get(w,w.local+2);
+        Bytes.get(w,b+7);Bytes.get(w,b+6);w.out.push(73);w.out.push(106);
+        Bytes.get(w,b+5);w.out.push(108);w.out.push(r.subtract?107:106);Bytes.set(w,w.local+1);
+    }
+    function prefix(w:W,r:Rectangle,b:int):void {
+        Repeated.put(w,r.index,0);Repeated.put(w,b+7,r.mask+1);
+        Bytes.arg(w,3,64);
+        Repeated.address(w,r,b+2);Bytes.arg(w,34,b+4);
+        Bytes.get(w,b+4);Bytes.transfer(w,1,false,4);
+        Bytes.get(w,w.local+1);w.out.push(106);Bytes.arg(w,34,w.local+1);Bytes.transfer(w,1,true,4);
+        Repeated.next(w,r.index,b+7,false);
+    }
+    function emit(w:W,r:Rectangle,b:int):void {
+        Repeated.guard(w,r,b);this.disjoint(w,r,b);
+        this.differences(w,r,b);
+        Bytes.get(w,r.limit);Bytes.val(w,1);w.out.push(107);
+        Bytes.get(w,r.outer);Bytes.arg(w,34,r.pass);w.out.push(107);Bytes.arg(w,34,w.local);
+        Bytes.val(w,r.mask+1);w.out.push(110);Bytes.set(w,w.local+2);
+        Repeated.put(w,w.local+1,0);Repeated.put(w,r.index,0);
+        Bytes.arg(w,3,64);
+        this.endpoints(w,r,b);
+        Repeated.next(w,r.index,r.length,false);
+        this.prefix(w,r,b);
+        Bytes.get(w,r.limit);Bytes.val(w,1);w.out.push(107);Bytes.set(w,r.outer);
+        w.out.push(11);w.out.push(11);w.out.push(11);w.out.push(11);
+    }
+}
+export {Scatter}

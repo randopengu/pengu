@@ -23,8 +23,8 @@ and returns 42 from the test program.
 
 | Artifact | SHA-256 |
 | --- | --- |
-| `bin/pengu-compiler.pgi` | `17c8e11171708c56cc5fb6597c64da8dadeccfeac981e1eb4dd0668f53f32cbc` |
-| `bin/pengu-compiler.wasm` | `5aa75d96f24cc12273e72c2a1e8aeedf75075a4da2e9b041b1ba3a0edd63dd2f` |
+| `bin/pengu-compiler.pgi` | `21687d834f2e81fe61fcaf57b719185cb0458ff2e82c384fd978dfd795293a1f` |
+| `bin/pengu-compiler.wasm` | `92cfc78471de8809a83a26fce1e96744d25c846d9b53ecf057d68e16785ccad9` |
 
 ## Demos
 

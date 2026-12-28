@@ -89,6 +89,7 @@ document ProfileReport {
                             <div title="Allocated in the guest arena across all runs">Arena bytes<b>{bytes}</b></div>
                         </div>
                     </header>
+                    {jitPhases}
                     {graph}
                     <p class="warning" hidden={complete}>Some calls could not be recorded. Stack widths cover recorded work only.</p>
                     {table}

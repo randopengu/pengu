@@ -29,7 +29,10 @@ component JIT {
         API.declarations(o);IndexIR.declare(o);IntrinsicsIR.declarations(o);
         for(index of ids){
             let c:Context={points:Profiler.points(profile,index),p:p,f:p.methods[index],id:index,pc:0,o:o,slot:0,live:false,osr:index==id?osr:0,fastEnd:0,induction:0,direct:[]};
-            Frame.start(c,profile!=0);
+            // In large call graphs, duplicating whole entry points also
+            // duplicates their stack, status and fuel checks. Keep calls
+            // at those boundaries. Internal runtime helpers can still inline.
+            Frame.start(c,profile!=0,ids.length>=64);
             Control.body(c);
         }
         IR.text(o,"define i64 @pengu_entry(i64 %run,i32 %base) {\n");

@@ -1,0 +1,200 @@
+import {Frame} from "./frame.pg";
+import {Span,View,Spans} from "./span.pg";
+import {IR,Sink} from "../llvm/ir.pg";
+import {W} from "../../compiler/wasm/bytes.pg";
+import {Rectangle,Rectangles} from "../../compiler/wasm/rectangles.pg";
+import {Affine} from "../../compiler/wasm/affine.pg";
+import {Cycles} from "../../compiler/wasm/cycles.pg";
+
+// Reuse the frontend's algebraic proofs. AOT has explicit branch targets
+// instead of WASM lexical marks, so verify both loop bounds and backedges.
+struct Run { source:View, start:int, stop:int, size:int, head:int }
+component Batch {
+    function plan(s:Frame,x:Span):Rectangle {
+        let a=s.c.code;let z=x.at;let inner=10;
+        let r:Rectangle={ok:false,fold:false,at:z,outer:x.counter,limit:x.limit,pass:x.copy,
+            length:0,inner:0,bound:0,index:0,base:-1,acc:-1,result:-1,start:0,end:0,
+            after:0,commit:z.length-6,mask:-1,target:-1,update:-1,subtract:false};
+        if(z.length<32){return r;}
+        if(a[z[10]]!=3 || a[z[11]]!=3){inner=12;}
+        let h=z[inner];let end=a[h+8]-s.pc;
+        if(end<inner+15 || end>z.length-5 || !Spans.tail(s,x,inner,end)){return r;}
+        r.inner=a[h+1];r.bound=a[h+3];r.index=a[h+12];r.fold=inner==12;
+        r.start=inner+6;r.end=end-6;r.after=end;
+        return this.finish(x,r,inner);
+    }
+    function finish(x:Span,r:Rectangle,inner:int):Rectangle {
+        if(!Rectangles.prefix(x.w,r,inner)){return r;}
+        let match=r.fold?Rectangles.fold(x.w,r):Rectangles.store(x.w,r);
+        r.ok=match && r.end>r.start && Rectangles.locals(x.w,r);
+        return r;
+    }
+    function attempt(s:Frame,x:Span):void {
+        let r=this.plan(s,x);let w=x.w;
+        if(!Affine.allowed(w,r) && !Cycles.allowed(w,r)){return;}
+        let o=s.o;
+        let start=Spans.signed(o,r.outer);let limit=Spans.signed(o,r.limit);
+        let last=IR.expr(o,"sub i64 %v$, 1",limit);
+        let n=Spans.signed(o,r.length);
+        let count=IR.expr(o,"sub i64 %v$, %v#",last,start);
+        let enough=IR.expr(o,"icmp sge i64 %v$, 2",count);
+        let large=IR.expr(o,"icmp sge i64 %v$, 16",n);
+        Spans.begin(o,s.pc,Spans.both(o,enough,large));
+        let v=Spans.view(o,r.base);
+        let d:Run={source:v,start:start,stop:last,size:n,head:s.pc};
+        let fits=IR.expr(o,"icmp ule i64 %v$, %v#",n,v.length);
+        if(r.target>=0){this.periodic(o,w,r,d,fits,count);}
+        else{
+            this.guard(o,d,fits);
+            if(r.fold){this.fold(o,w,r,d);}else{this.map(o,w,r,d);}
+        }
+        // Execute the final iteration normally, including every local write.
+        Spans.put(o,r.outer,IR.expr(o,"trunc i64 %v$ to i32",last));
+        IR.fmt(o,"  br label %plain$\nplain$:\n",s.pc);
+    }
+    function guard(o:Sink,d:Run,ok:int):void {
+        IR.fmt(o,"  br i1 %v$, label %batch#, label %plain#\nbatch#:\n",ok,d.head);
+    }
+    function binary(o:Sink,k:int,a:int,b:int):int {
+        if(k==42){return IR.expr(o,"mul i32 %v$, %v#",a,b);}
+        if(k==43){return IR.expr(o,"add i32 %v$, %v#",a,b);}
+        return IR.expr(o,"sub i32 %v$, %v#",a,b);
+    }
+    function expr(o:Sink,w:W,r:Rectangle,begin:int,end:int,source:int):int {
+        let stack:int[]=[];let a=w.c.code;
+        let i=begin;while(i<end){
+            let p=r.at[i];let k=a[p];let x=a[p+1];
+            if(k==15){
+                let b=stack.pop();let v=stack.pop();
+                stack.push(this.binary(o,x,v,b));
+            }else if(k==3){
+                if(x==r.base){stack.push(source);i+=2;}
+                else{stack.push(IR.expr(o,"load i32, ptr %l$",x));}
+            }else{stack.push(IR.expr(o,"add i32 0, $",Rectangles.literal(w,p)));}
+            i++;
+        }
+        return stack[0];
+    }
+    function low(o:Sink,x:int):int {return IR.expr(o,"trunc i64 %v$ to i32",x);}
+    function apply(o:Sink,w:W,r:Rectangle,x:int):int {
+        let v=this.expr(o,w,r,r.start,r.end,x);
+        if(r.mask>=0){return IR.expr(o,"and i32 %v$, #",v,r.mask);}
+        return v;
+    }
+    function step(o:Sink,at:int,next:int,limit:int):int {
+        IR.fmt(o,"  %v$ = add i64 %v#, 1\n",next,at);
+        return IR.expr(o,"icmp slt i64 %v$, %v#",next,limit);
+    }
+    function store(o:Sink,p:int,x:int):void {
+        Spans.set(o,p,IR.expr(o,"zext i32 %v$ to i64",x));
+    }
+    function map(o:Sink,w:W,r:Rectangle,d:Run):void {
+        let h=d.head;
+        IR.fmt(o,"  br label %compose$\ncompose$:\n",h);
+        let inc=IR.id(o);let zero=IR.id(o);let one=IR.id(o);
+        let k=IR.expr(o,"phi i64 [ %v$, %batch# ], [ %v~, %compose# ]",d.start,h,inc);
+        let a=IR.expr(o,"phi i32 [ 0, %batch$ ], [ %v#, %compose$ ]",h,zero);
+        let b=IR.expr(o,"phi i32 [ 1, %batch$ ], [ %v#, %compose$ ]",h,one);
+        Spans.put(o,r.pass,this.low(o,k));
+        IR.fmt(o,"  %v$ = add i32 0, %v#\n",zero,this.apply(o,w,r,a));
+        IR.fmt(o,"  %v$ = add i32 0, %v#\n",one,this.apply(o,w,r,b));
+        IR.fmt(o,"  br i1 %v$, label %compose#, label %linear#\nlinear#:\n",this.step(o,k,inc,d.stop),h);
+        let factor=this.binary(o,45,one,zero);
+        IR.fmt(o,"  br label %map$\nmap$:\n",h);
+        let next=IR.id(o);
+        let i=IR.expr(o,"phi i64 [ 0, %linear$ ], [ %v#, %map$ ]",h,next);
+        let p=Spans.cell(o,d.source,i);
+        let cell=this.low(o,Spans.get(o,p));
+        let out=this.binary(o,43,zero,this.binary(o,42,factor,cell));
+        if(r.mask>=0){out=IR.expr(o,"and i32 %v$, #",out,r.mask);}
+        this.store(o,p,out);
+        IR.fmt(o,"  br i1 %v$, label %map#, label %mapped#\nmapped#:\n",this.step(o,i,next,d.size),h);
+    }
+    function sample(o:Sink,w:W,r:Rectangle,sample:int,acc:int,source:int):int {
+        IR.fmt(o,"  store i64 $, ptr %l#\n",sample,r.pass);
+        Spans.put(o,r.acc,acc);
+        return this.apply(o,w,r,source);
+    }
+    function fold(o:Sink,w:W,r:Rectangle,d:Run):void {
+        let h=d.head;
+        IR.fmt(o,"  br label %fold$\nfold$:\n",h);
+        let inc=IR.id(o);let zero=IR.id(o);let one=IR.id(o);
+        let i=IR.expr(o,"phi i64 [ 0, %batch$ ], [ %v#, %fold$ ]",h,inc);
+        let a=IR.expr(o,"phi i32 [ 0, %batch$ ], [ %v#, %fold$ ]",h,zero);
+        let b=IR.expr(o,"phi i32 [ 0, %batch$ ], [ %v#, %fold$ ]",h,one);
+        Spans.put(o,r.index,this.low(o,i));
+        let item=this.low(o,Spans.get(o,Spans.cell(o,d.source,i)));
+        IR.fmt(o,"  %v$ = add i32 0, %v#\n",zero,this.sample(o,w,r,0,a,item));
+        IR.fmt(o,"  %v$ = add i32 0, %v#\n",one,this.sample(o,w,r,1,b,item));
+        IR.fmt(o,"  br i1 %v$, label %fold#, label %coeff#\ncoeff#:\n",this.step(o,i,inc,d.size),h);
+        let slope=this.binary(o,45,one,zero);
+        IR.fmt(o,"  br label %merge$\nmerge$:\n",h);
+        let next=IR.id(o);
+        let k=IR.expr(o,"phi i64 [ %v$, %coeff# ], [ %v~, %merge# ]",d.start,h,next);
+        let pass=this.low(o,k);
+        Spans.put(o,r.pass,pass);
+        Spans.put(o,r.acc,this.binary(o,43,zero,this.binary(o,42,pass,slope)));
+        Spans.put(o,r.result,this.expr(o,w,r,r.after,r.commit,0));
+        IR.fmt(o,"  br i1 %v$, label %merge#, label %merged#\nmerged#:\n",this.step(o,k,next,d.stop),h);
+    }
+    // Convert to first differences, add the changing endpoints of each
+    // interval, then restore normal cells with a prefix sum.
+    function periodic(o:Sink,w:W,r:Rectangle,d:Run,fits:int,count:int):void {
+        let target=Spans.view(o,r.target);
+        let width=IR.expr(o,"icmp ugt i64 %v$, #",target.length,r.mask);
+        let small=IR.expr(o,"icmp ugt i64 %v$, #",d.size,r.mask);
+        let valid=Spans.both(o,Spans.separate(o,target,d.source),fits);
+        this.guard(o,d,Spans.both(o,valid,Spans.both(o,width,small)));
+        let h=d.head;let prev=IR.id(o);
+        IR.fmt(o,"  br label %diff$\ndiff$:\n",h);
+        let j=IR.expr(o,"phi i64 [ #, %batch$ ], [ %v~, %diff$ ]",h,r.mask,prev);
+        let p=Spans.cell(o,target,j);
+        let q=IR.expr(o,"getelementptr i64, ptr %v$, i64 -1",p);
+        this.store(o,p,this.binary(o,45,this.low(o,Spans.get(o,p)),this.low(o,Spans.get(o,q))));
+        IR.fmt(o,"  %v$ = sub i64 %v#, 1\n",prev,j);
+        let more=IR.expr(o,"icmp ne i64 %v$, 0",prev);
+        IR.fmt(o,"  br i1 %v$, label %diff#, label %turn#\nturn#:\n",more,h);
+        let carry=this.scatter(o,w,r,d,target,this.low(o,count));
+        this.restore(o,d,target,carry,r.mask);
+    }
+    function update(o:Sink,v:View,i:int,weight:int,op:int):void {
+        let p=Spans.cell(o,v,IR.expr(o,"zext i32 %v$ to i64",i));
+        this.store(o,p,this.binary(o,op,this.low(o,Spans.get(o,p)),weight));
+    }
+    function scatter(o:Sink,w:W,r:Rectangle,d:Run,target:View,count:int):int {
+        let h=d.head;
+        let turns=IR.expr(o,"udiv i32 %v$, #",count,r.mask+1);
+        Spans.put(o,r.pass,this.low(o,d.start));
+        IR.fmt(o,"  br label %scatter$\nscatter$:\n",h);
+        let next=IR.id(o);let carry=IR.id(o);
+        let i=IR.expr(o,"phi i64 [ 0, %turn$ ], [ %v#, %scatter$ ]",h,next);
+        let base=IR.expr(o,"phi i32 [ 0, %turn$ ], [ %v#, %scatter$ ]",h,carry);
+        Spans.put(o,r.index,this.low(o,i));
+        let input=this.low(o,Spans.get(o,Spans.cell(o,d.source,i)));
+        let raw=this.expr(o,w,r,r.start,r.update-2,input);
+        let first=IR.expr(o,"and i32 %v$, #",raw,r.mask);
+        let last=IR.expr(o,"and i32 %v$, #",this.binary(o,43,first,count),r.mask);
+        let amount=this.expr(o,w,r,r.update+1,r.end-1,input);
+        if(r.subtract){amount=IR.expr(o,"sub i32 0, %v$",amount);}
+        this.update(o,target,first,amount,43);
+        this.update(o,target,last,amount,45);
+        let wrap=IR.expr(o,"icmp ult i32 %v$, %v#",last,first);
+        let total=this.binary(o,43,turns,IR.expr(o,"zext i1 %v$ to i32",wrap));
+        IR.fmt(o,"  %v$ = add i32 %v#, %v~\n",carry,base,this.binary(o,42,total,amount));
+        IR.fmt(o,"  br i1 %v$, label %scatter#, label %sum#\nsum#:\n",this.step(o,i,next,d.size),h);
+        return carry;
+    }
+    function restore(o:Sink,d:Run,v:View,carry:int,mask:int):void {
+        let h=d.head;let next=IR.id(o);let value=IR.id(o);
+        IR.fmt(o,"  br label %prefix$\nprefix$:\n",h);
+        let i=IR.expr(o,"phi i64 [ 0, %sum$ ], [ %v#, %prefix$ ]",h,next);
+        let prev=IR.expr(o,"phi i32 [ %v$, %sum# ], [ %v~, %prefix# ]",carry,h,value);
+        let p=Spans.cell(o,v,i);
+        IR.fmt(o,"  %v$ = add i32 %v#, %v~\n",value,prev,this.low(o,Spans.get(o,p)));
+        this.store(o,p,value);
+        IR.fmt(o,"  %v$ = add i64 %v#, 1\n",next,i);
+        let more=IR.expr(o,"icmp ult i64 %v$, #",i,mask);
+        IR.fmt(o,"  br i1 %v$, label %prefix#, label %restored#\nrestored#:\n",more,h);
+    }
+}
+export {Batch}

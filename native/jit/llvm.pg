@@ -1,3 +1,4 @@
+import {IO} from "../sys/io.pg";
 import {Memory,Arena,Allocator} from "../sys/memory.pg";
 import {Utf} from "../sys/utf8.pg";
 import {Sink} from "../llvm/ir.pg";
@@ -43,16 +44,18 @@ component LLVM {
     host function LLVMGetFunctionAddress(engine:long,name:long):long;
     host function LLVMDisposeExecutionEngine(engine:long):void;
 }
-struct Engine { ctx:long, module:long, handle:long, code:long, functions:int, bytes:int }
+struct Engine { ctx:long, module:long, handle:long, code:long, functions:int, bytes:int, optimizeNs:long, codegenNs:long }
 component EngineAPI {
     function empty():Engine {
-        let e:Engine={ctx:0,module:0,handle:0,code:0,functions:0,bytes:0};return e;
+        let e:Engine={ctx:0,module:0,handle:0,code:0,functions:0,bytes:0,optimizeNs:0,codegenNs:0};return e;
     }
     // Transfer ownership to storage in another allocator region. Native code
     // contains indices into a verified program, never pointers into that region.
     function transfer(dst:Engine,src:Engine):void {
         dst.ctx=src.ctx;dst.module=src.module;dst.handle=src.handle;
         dst.code=src.code;dst.functions=src.functions;dst.bytes=src.bytes;
+        dst.optimizeNs=src.optimizeNs;dst.codegenNs=src.codegenNs;
+        src.optimizeNs=0;src.codegenNs=0;
         src.ctx=0;src.module=0;src.handle=0;src.code=0;src.functions=0;src.bytes=0;
     }
     function close(e:Engine):void {
@@ -146,7 +149,10 @@ component EngineAPI {
         this.verify(e.module);
     }
     function finish(e:Engine):void {
+        let begin=IO.nanos();
         this.configure(e.module);
+        let ready=IO.nanos();
+        e.optimizeNs=ready-begin;
         let engine=this.slot();let err=this.slot();
         // MCJIT takes ownership of the module on entry.
         let module=e.module;e.module=0;
@@ -154,6 +160,7 @@ component EngineAPI {
         e.handle=Memory.get64(engine);
         this.check(status,err,"LLVM MCJIT creation");
         e.code=LLVM.LLVMGetFunctionAddress(e.handle,Utf.cstr("pengu_entry"));
+        e.codegenNs=IO.nanos()-ready;
         if(e.code==0){throw "LLVM JIT function missing";}
     }
 }

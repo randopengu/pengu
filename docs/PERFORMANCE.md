@@ -38,6 +38,39 @@ Node and browser builds share the same scalar optimizations.
   and the previous local. Calls, indexing, division and other potentially
   observable operations keep their conditional evaluation.
 
+## Repeated integer passes
+
+Two counted loops sometimes traverse the same array many times. For example,
+this loop applies a new offset to every element on every pass.
+
+```pg
+for (pass in 0..rounds) {
+    for (i in 0..length) {
+        data[i] = (data[i] * scale + pass) & 255;
+    }
+}
+```
+
+The WebAssembly compiler, native JIT and systems compiler recognize a limited set of these
+loops. They check the operations and dependencies before rewriting them.
+
+- For an affine update such as the one above, compose the multipliers and
+  offsets across passes, then visit the array with the composed update.
+- For a sum or other supported affine reduction that starts from zero each
+  pass, derive the result as a function of the pass number. Run the outer
+  result update in its original order.
+- For a histogram such as `bins[(data[i] + pass) & 255] += weight`, an
+  element visits consecutive buckets with wraparound. Count complete turns
+  and record where each remainder starts and ends. A prefix sum recovers
+  the total change to each bucket. This requires disjoint input and output
+  storage and a weight independent of the pass.
+
+Arithmetic wraps at 32 bits. The generated code checks the lengths and storage
+before processing a batch. The native JIT also checks the remaining instruction
+budget. A failed check runs the original loop, including any stores before the
+first failing access. A final pass in source order preserves loop locals.
+Small arrays and short runs can stay on the ordinary path.
+
 ## Bytecode interpreter
 
 The verifier marks short groups of loads, arithmetic, array operations and
@@ -92,6 +125,27 @@ one to four scalar iterations to produce all final local values. Each
 integer still occupies a 64-bit VM cell. This change affects only native JIT
 code generation.
 
+To limit compilation cost for large programs, the JIT keeps calls between
+guest functions when the entry point reaches at least 64 functions. LLVM
+can still inline runtime helpers. This can trade warm execution speed for
+lower startup time. Measure both on the intended workload.
+
+## Ahead-of-time systems compiler
+
+The SDK builds its own native tools with the systems compiler in
+[`native/aot`](../native/aot). It emits LLVM IR for Clang. This path uses
+the host heap layout and has no bytecode fuel counter.
+
+For simple counted loops, the compiler can check the range of every
+subscript before entering the loop. A push or pop can update the length
+once when the allocation already fits, the number of operations is known
+and no other access can observe an intermediate length. If any condition
+fails, the ordinary operations still check each access. Repeated passes
+share the expression checks used by WebAssembly.
+
+The [AOT loop tests](../native/tests/aot-loops.pg) run as part of the
+native test suite and compare optimized loops with scalar implementations.
+
 ## Measuring a change
 
 Build once, then separate compilation from repeated execution. For example,
@@ -100,6 +154,9 @@ run these commands from the SDK directory with native tools installed.
 ```sh
 bin/pengu test tests/array-loops.test.pg tests/array-stack.test.pg tests/array-lanes.test.pg
 bin/pengu node tests/array-stack-wasm.pg --root .
+bin/pengu test tests/array-nests.test.pg tests/array-cyclic.test.pg
+bin/pengu node tests/array-nests-native.pg --root .
+bin/pengu node tests/repeated-arrays-wasm.pg --root .
 bin/pengu bytecode tests/programs/array-loops.pg .scratch/loops.pgi
 bin/pengu run .scratch/loops.pgi drain --args '[40,10,3]' --jit --repeat 9 --stats
 bin/pengu run .scratch/loops.pgi drain --args '[40,10,3]' --vm --repeat 9 --stats
@@ -109,6 +166,9 @@ Both invocations return `83`. This short example checks semantics. For timing,
 choose representative program inputs and collect multiple independent
 samples. With `--stats`, `exec_ns` measures the last invocation, and
 `runtime.compile_ms` reports accumulated compilation time for that session.
+The `runtime` object also breaks down compilation of the main entry point
+into `jit_prepare_ns`, `jit_optimize_ns` and `jit_codegen_ns`. See
+[the profiler fields](PROFILING.md#json-fields) for their scope.
 The first invocation can be dominated by JIT compilation. A larger optimized
 loop can increase both generated code size and compile time.
 

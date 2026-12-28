@@ -1,3 +1,8 @@
+import {Cycles} from "./cycles.pg";
+import {Scatter} from "./scatter.pg";
+import {Rectangles} from "./rectangles.pg";
+import {Affine} from "./affine.pg";
+import {Repeated} from "./repeated.pg";
 import {Windows,Window} from "./windows.pg";
 import {W,Bytes} from "./bytes.pg";
 import {Instructions} from "../instructions.pg";
@@ -155,9 +160,24 @@ component Views {
     function produces(k:int):bool {
         return k!=4 && k!=9 && k!=18 && k!=19 && k!=20 && k!=23;
     }
+    function batch(w:W,start:int,pc:int,cursor:int):void {
+        if(Rectangles.candidate(w,pc,cursor)){
+            let plan=Rectangles.plan(w,start,pc,cursor);
+            let base=w.local+8+w.c.methods[w.method].futureCount;
+            if(Affine.allowed(w,plan)){
+                this.preload(w,plan.base,base);
+                Repeated.emit(w,plan,base);
+            }else if(Cycles.allowed(w,plan)){
+                this.preload(w,plan.base,base);
+                this.preload(w,plan.target,base+2);
+                Scatter.emit(w,plan,base);
+            }
+        }
+    }
     function loop(w:W,start:int,pc:int,cursor:int):void {
         let p=start;
         if(w.views.length==0){return;}
+        this.batch(w,start,pc,cursor);
         let s:ViewScan={read:false,mutation:-1,pop:false,lengthOp:-1,receiver:-1,width:0,
             window:Windows.empty(),tail:0,shifts:arrayFill(192,0),dirty:arrayFill(w.local,0),
             stack:arrayFill(192,-1),slots:[],cursor:cursor,count:0};

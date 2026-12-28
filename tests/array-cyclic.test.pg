@@ -1,0 +1,60 @@
+import {Assert,TestRunner} from "packages/test";
+import {ArrayCycles} from "./programs/array-cyclic.pg";
+
+component CycleChecks {
+    function source():int[] {
+        let a=arrayFill(31,0);
+        for(i in 0..a.length){a[i]=i*79876543-77;}
+        return a;
+    }
+    function weighted(a:int[],n:int,lo:int,hi:int):int[] {
+        let b=this.source();
+        let k=lo;
+        while(k<hi){
+            let j=n;
+            while(j>0){
+                j--;
+                let index=(j+k-(a[j]^j))&15;
+                b[index]-=a[j]*j-3;
+            }
+            k++;
+        }
+        return b;
+    }
+    function main():void {
+        let suite=TestRunner.suite("Periodic array updates");
+        TestRunner.test(suite,"partial periods, wraparound and unchanged suffix",()=>{
+            let a=this.source();
+            for(stop of [-8,-7,-3,7,8,9,24,53]){
+                let before=this.source();
+                let actual=ArrayCycles.sub(before,a,29,-8,stop);
+                Assert.array(actual,this.weighted(a,29,-8,stop));
+            }
+        });
+        TestRunner.test(suite,"aliasing must preserve reads of earlier writes",()=>{
+            let expected=this.source();
+            let pass=0;
+            while(pass<6){
+                for(i in 0..25){
+                    let index=(expected[i]+pass)&7;
+                    expected[index]+=i+1;
+                }
+                pass++;
+            }
+            Assert.array(ArrayCycles.overlap(this.source(),25,0,6),expected);
+        });
+        TestRunner.test(suite,"sparse masks, changing weights and non-unit strides",()=>{
+            let input=arrayFill(24,0);
+            let a=ArrayCycles.sparse(arrayFill(8,1),input,24,0,8);
+            Assert.array(a,[145,145,1,1,145,145,1,1]);
+            let b=ArrayCycles.dependent(arrayFill(8,0),input,24,0,8);
+            Assert.array(b,[0,24,48,72,96,120,144,168]);
+            let c=ArrayCycles.stride(arrayFill(8,0),input,24,0,8);
+            Assert.array(c,[552,0,552,0,552,0,552,0]);
+            let d=ArrayCycles.masked(arrayFill(8,0),input,24,0,8);
+            Assert.array(d,[552,552,552,552,0,0,0,0]);
+        });
+        TestRunner.finish(suite);
+    }
+}
+export {CycleChecks}

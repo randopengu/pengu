@@ -1,0 +1,137 @@
+import {Arena,Pointer} from "../sys/memory.pg";
+import {IO} from "../sys/io.pg";
+
+// This executable exercises the systems compiler itself. Use the same
+// entry with a driver built before and after enabling loop versioning.
+component ArrayChecks {
+    function source(n:int):int[] {
+        let data=arrayFill(n,0);
+        let j=0;
+        while(j<n){data[j]=j*172900379+9113;j++;}
+        return data;
+    }
+    function same(a:int[],b:int[]):void {
+        if(a.length!=b.length){throw "array length";}
+        let j=a.length;
+        while(j>0){j--;if(a[j]!=b[j]){throw "array element "+j;}}
+    }
+    function map(a:int[],n:int,lo:int,hi:int,scale:int):void {
+        for(k in lo..hi){
+            for(i in 0..n){a[i]=(a[i]*(k+scale)-k)&4095;}
+        }
+    }
+    function fold(a:int[],n:int,lo:int,hi:int):int {
+        let answer=1;
+        for(k in lo..hi){
+            let z=0;
+            for(i in 0..n){z=z*17+(i-k)*a[i];}
+            answer=answer*7-z+k;
+        }
+        return answer;
+    }
+    function scatter(out:int[],a:int[],n:int,lo:int,hi:int):void {
+        for(k in lo..hi){
+            for(i in 0..n){out[(a[i]+k-i)&15]-=a[i]*i+9;}
+        }
+    }
+    function compare(n:int,lo:int,hi:int,alias:bool):void {
+        let a=this.source(n+2);let b=this.source(n+2);
+        let d=this.source(21);let e=this.source(21);
+        this.map(a,n,lo,hi,535167);
+        let k=lo;
+        while(k<hi){
+            let i=0;while(i<n){b[i]=(b[i]*(k+535167)-k)&4095;i++;}
+            k++;
+        }
+        this.same(a,b);
+        if(alias){d=a;e=b;}
+        let result=1;k=lo;
+        while(k<hi){
+            let i=0;let z=0;
+            while(i<n){z=z*17+(i-k)*b[i];i++;}
+            result=result*7-z+k;k++;
+        }
+        if(result!=this.fold(a,n,lo,hi)){throw "fold result";}
+        this.scatter(d,a,n,lo,hi);
+        k=lo;
+        while(k<hi){
+            let i=0;
+            while(i<n){e[(b[i]+k-i)&15]-=b[i]*i+9;i++;}
+            k++;
+        }
+        this.same(d,e);
+    }
+    function shift(a:int[],b:int[],n:int,bias:int):void {
+        for(j in 1..n){
+            let i=bias+j;
+            b[i]=a[i-1]+a[i]+a[i+1];
+        }
+    }
+    function neighbors():void {
+        let a=this.source(36);let b=this.source(36);
+        this.shift(a,a,32,1);
+        let j=2;
+        while(j<33){b[j]=b[j-1]+b[j]+b[j+1];j++;}
+        this.same(a,b);
+        this.shift(Pointer.getInts(0),Pointer.getInts(0),0,1);
+    }
+    function stack(dst:int[],src:int[],n:int):int {
+        let x=0;
+        for(i in 0..n){dst.push(src[i]+31);}
+        for(i in 0..n){x=x*17+dst.pop();}
+        return x;
+    }
+    function coverage():void {
+        let a=this.source(31);let d:int[]=[];
+        let v=0;let i=31;
+        while(i>0){i--;v=v*17+a[i]+31;}
+        if(this.stack(d,a,31)!=v || d.length!=0){throw "growth";}
+        if(this.stack(d,a,31)!=v || d.length!=0){throw "reuse";}
+        a.resize(128,0);a.resize(31,0);
+        if(this.stack(a,a,31)!=v){throw "aliased push";}
+        this.same(a,this.source(31));
+    }
+    function effect(a:int[],k:int,i:int):void {
+        if(k==3 && i==4){throw "stop";}
+        a[i]+=k;
+    }
+    function partial():void {
+        let a=arrayFill(37,0);
+        try{
+            for(k in 0..9){for(i in 0..37){this.effect(a,k,i);}}
+            throw "no exception";
+        }catch(e){if(e!="stop"){throw e;}}
+        if(a[3]!=6 || a[4]!=3 || a[36]!=3){throw "partial writes";}
+    }
+    function run():void {
+        for(n of [0,1,15,16,17,31,33,97]){
+            for(hi of [-4,-3,-2,-1,0,11,13,14,29,55]){
+                this.compare(n,-4,hi,false);
+                if(n>=16){this.compare(n,-4,hi,true);}
+            }
+        }
+        this.compare(41,2147483641,2147483647,false);
+        this.compare(40,-2147483648,-2147483631,false);
+        this.neighbors();this.coverage();this.partial();
+    }
+    // These modes must terminate through the original heap checks.
+    function invalid(kind:string):void {
+        let a=this.source(21);
+        if(kind=="low"){this.shift(a,a,19,-1);}
+        if(kind=="high"){this.map(a,22,1,5,2);}
+        if(kind=="small"){this.scatter(this.source(9),a,21,1,18);}
+        if(kind=="empty"){for(i in 0..22){a.pop();}}
+    }
+}
+component Export {
+    function main(argc:int,argv:long):int {
+        try{
+            let args=IO.args(argc,argv);
+            if(args.length>0){ArrayChecks.invalid(args[0]);return 2;}
+            ArrayChecks.run();
+            IO.out("AOT array loop checks passed");
+            return 0;
+        }catch(e){IO.err(e);return 1;}
+        finally{Arena.release(0);}
+    }
+}

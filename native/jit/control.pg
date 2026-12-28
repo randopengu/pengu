@@ -1,3 +1,5 @@
+import {Folds} from "./folds.pg";
+import {Tiles} from "./tiles.pg";
 import {Drain} from "./drain.pg";
 import {Ends,EndSpan} from "./endspan.pg";
 import {Ranges} from "./ranges.pg";
@@ -125,7 +127,12 @@ component Control {
     function fast(c:Context,head:int):void {
         if(c.points.length!=0){return;}
         let end=Counted.proof(c.f,head,c.osr);
-        if(end==0){Drain.start(c,head);return;}
+        if(end==0){
+            Tiles.attempt(c.o,c.f,head,c.osr);
+            Folds.attempt(c,head);
+            Drain.start(c,head);
+            return;
+        }
         let plan=Ranges.plan(c.f,head,end);
         if(plan.slots.length==0){
             if(Ranges.header(c.f,head)==5){return;}

@@ -24,6 +24,15 @@ component ProfileTests {
         return n;
     }
     function totals(report:int):void {
+        let total=Json.numeric(Json.get(report,"compile_ns"));
+        let compilation=0.0;
+        for(field of ["jit_prepare_ns","jit_optimize_ns","jit_codegen_ns"]){
+            let value=Json.numeric(Json.get(report,field));
+            Assert.isTrue(value>=0.0);
+            compilation+=value;
+        }
+        Assert.isTrue(compilation==total);
+        Assert.isTrue(Json.str(report,"tier")=="llvm"?total>0.0:total==0.0);
         let duration=Json.numeric(Json.get(report,"duration_ns"));
         Assert.isTrue(duration>0.0);
         for(key of ["functions","lines","files","stacks"]){

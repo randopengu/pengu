@@ -1,0 +1,85 @@
+import {Assert,TestRunner} from "packages/test";
+import {ArrayNests} from "./programs/array-nests.pg";
+
+component NestChecks {
+    function reference(i:int,seed:int):int {
+        let value=seed;
+        for(k in -3..9){
+            let next=value*17713+k-i;
+            value=next^(next>>(k+3));
+            value+=i<<k;
+        }
+        return value;
+    }
+    function weighted(a:int[],bias:int):int {
+        let total=0;
+        for(k in -4..7){
+            let s=0;
+            let j=a.length;
+            while(j>0){j--;s+=(a[j]+bias)*(k-j);}
+            total=(total^s)*7+k;
+        }
+        return total;
+    }
+    function main():void {
+        let tests=TestRunner.suite("Nested integer loops");
+        TestRunner.test(tests,"independent updates and final partial groups",()=>{
+            for(n of [0,1,15,16,17,31,32,45]){
+                let data=arrayFill(n+2,2000000000);
+                let alias=ArrayNests.transform(data,n,-3,9,17713);
+                for(i in 0..n){Assert.equal(alias[i],this.reference(i,2000000000));}
+                Assert.equal(data[n],2000000000);
+                Assert.equal(alias[n+1],2000000000);
+            }
+        });
+        TestRunner.test(tests,"multiple updates to each element",()=>{
+            let a=arrayFill(21,4);
+            let b=ArrayNests.adjust(a,21,0,3);
+            for(i in 0..21){
+                let value=4;
+                for(k in 0..3){value=(value+k+i)*3-1;}
+                Assert.equal(b[i],value);
+            }
+        });
+        TestRunner.test(tests,"affine folds wrap in i32 arithmetic",()=>{
+            let a=arrayFill(49,0);
+            for(i in 0..a.length){a[i]=i*91234567+1;}
+            let expected=this.weighted(a,12345);
+            Assert.equal(ArrayNests.weighted(a,49,-4,7,12345),expected);
+        });
+        TestRunner.test(tests,"neighbor reads and loop-carried state",()=>{
+            let source=arrayFill(34,1);
+            let a=ArrayNests.neighbors(source,33,4);
+            Assert.equal(a[0],27);
+            let b=ArrayNests.carried(arrayFill(20,1),20,3);
+            Assert.equal(b[0],254);
+            let changed=ArrayNests.changedLimit(arrayFill(21,0),21,3);
+            Assert.equal(changed[18],3);
+            Assert.equal(changed[19],1);
+            Assert.equal(changed[20],0);
+        });
+        TestRunner.test(tests,"low-bit and sparse masks with signed wraparound",()=>{
+            let a=ArrayNests.bounded(arrayFill(31,99),29,-4,12,37);
+            let b=ArrayNests.bitwise(arrayFill(31,99),29,-4,12,37);
+            for(i in 0..29){
+                let m=99;let v=99;
+                for(k in -4..12){
+                    m=(m*(k+5)+i*37-(k<<37))&1023;
+                    v=(v*37-i+k)&1031;
+                }
+                Assert.equal(a[i],m);
+                Assert.equal(b[i],v);
+            }
+            Assert.equal(a[30],99);
+            Assert.equal(b[30],99);
+        });
+        TestRunner.test(tests,"an update after each pass must remain visible",()=>{
+            let a=ArrayNests.effects(arrayFill(31,1),29,5);
+            Assert.equal(a[0],16);
+            Assert.equal(a[28],11);
+            Assert.equal(a[29],1);
+        });
+        TestRunner.finish(tests);
+    }
+}
+export {NestChecks}

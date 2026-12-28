@@ -1,0 +1,55 @@
+component ArrayCycles {
+    function add(out:int[],input:int[],n:int,lo:int,hi:int):int[] {
+        for(k in lo..hi){
+            for(i in 0..n){out[(input[i]+k)&7]+=3;}
+        }
+        return out;
+    }
+    function sub(out:int[],input:int[],n:int,lo:int,hi:int):int[] {
+        for(k in lo..hi){
+            for(i in 0..n){out[(i+k-(input[i]^i))&15]-=input[i]*i-3;}
+        }
+        return out;
+    }
+    function dependent(out:int[],input:int[],n:int,lo:int,hi:int):int[] {
+        for(k in lo..hi){
+            for(i in 0..n){out[(input[i]+k)&7]+=k;}
+        }
+        return out;
+    }
+    function masked(out:int[],input:int[],n:int,lo:int,hi:int):int[] {
+        for(k in lo..hi){
+            for(i in 0..n){out[(input[i]+(k&3))&7]+=i;}
+        }
+        return out;
+    }
+    function stride(out:int[],input:int[],n:int,lo:int,hi:int):int[] {
+        for(k in lo..hi){
+            for(i in 0..n){out[(input[i]+k+k)&7]+=i;}
+        }
+        return out;
+    }
+    function sparse(out:int[],input:int[],n:int,lo:int,hi:int):int[] {
+        for(k in lo..hi){
+            for(i in 0..n){out[(input[i]+k)&5]+=3;}
+        }
+        return out;
+    }
+    function overlap(out:int[],n:int,lo:int,hi:int):int[] {
+        let alias=out;
+        for(k in lo..hi){
+            for(i in 0..n){out[(alias[i]+k)&7]+=i+1;}
+        }
+        return out;
+    }
+    function resized(out:int[],input:int[],n:int,lo:int,hi:int):int[] {
+        let alias=out;
+        alias.resize(55,101);
+        alias.resize(9,0);
+        for(k in lo..hi){
+            for(i in 0..n){out[(input[i]-i+k)&7]+=input[i]+7;}
+        }
+        return alias;
+    }
+}
+export {ArrayCycles}

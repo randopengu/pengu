@@ -13,7 +13,9 @@ bin/pengu profile tests/programs/names.pg --repeat 100 --speedscope stacks.speed
 bin/pengu test tests/profile.pg
 ```
 
-Open `report.html` locally. HTML can include **source excerpts**. Inspect the
+Open `report.html` locally. Add `--jit` to see a breakdown of preparation,
+LLVM optimization and machine code generation in both the terminal and
+the HTML report. These timings are separate from profiled program time. HTML can include **source excerpts**. Inspect the
 report before sharing it. Import the Speedscope file in a compatible viewer and
 use its left-heavy or sandwich view. Each weighted sample stands for an
 aggregated call path. The order of samples has no timing significance.
@@ -122,6 +124,9 @@ are included, regardless of `--top`.
 | `entry`, `image_sha256`, `tier`, `runs`, `functions_only` | Qualified entry, verified image identity, actual VM or LLVM tier, attempted invocations and probe mode |
 | `duration_ns`, `compile_ns`, `max_depth` | Sum of coordinator self times, separate runtime compilation time and peak stack depth |
 | `arena_bytes` | Bytes claimed from the guest arena after argument setup. Includes headers, copies and backing arrays. Excludes host memory, RSS and retained state from earlier calls |
+| `jit_prepare_ns` | Main entry compilation outside LLVM optimization and code generation, including IR generation, parsing and verification |
+| `jit_optimize_ns` | Target configuration and the LLVM optimization pipeline |
+| `jit_codegen_ns` | MCJIT engine creation and lookup of the executable entry point |
 | `functions` | Method ID, name, file, declaration line, calls, self time, inclusive time and exclusive arena bytes |
 | `lines` | Method ID, file, statement line, visits, self time and exclusive arena bytes |
 | `files` | Calls, self time and exclusive arena bytes grouped by file |
@@ -129,6 +134,10 @@ are included, regardless of `--top`.
 | `omitted_calls` | Calls beyond the 16,383 distinct stack limit. Function and line totals stay complete. Speedscope export requires complete stacks |
 | `error`, `site`, `error_line` | Guest fault, instruction metadata and mapped line when available |
 | `changes`, `delta_ns`, `baseline_sha256` | Per-function deltas, overall time delta and baseline image hash when comparing |
+
+The three JIT times accumulate across main entry compilations. They exclude
+worker and on-stack replacement compilations. They stay zero for VM-only
+runs. The same fields appear under `runtime` in `--stats`.
 
 Sum `self_ns` once per table to recover `duration_ns` (complete stacks only).
 `inclusive_ns` includes all descendants, so adding it across functions or

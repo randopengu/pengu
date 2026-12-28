@@ -1,3 +1,4 @@
+import {W,Bytes} from "../../compiler/wasm/bytes.pg";
 import {C,Context,Method} from "../../compiler/context.pg";
 import {Instructions} from "../../compiler/instructions.pg";
 import {Chars} from "../../compiler/chars.pg";
@@ -5,7 +6,7 @@ import {IR,Sink} from "../llvm/ir.pg";
 
 struct Frame {
     c:C,o:Sink,f:Method,labels:int[],stack:int[],top:int,live:bool,
-    pc:int,at:int,spill:int,names:string[],owners:string[]
+    pc:int,at:int,plan:W,spill:int,names:string[],owners:string[]
 }
 component Slots {
     function ident(c:C,key:int):string {
@@ -18,7 +19,7 @@ component Slots {
     }
     function create(c:C,o:Sink):Frame {
         let s:Frame={c:c,o:o,f:c.methods[0],labels:[],stack:arrayFill(8193,0),top:0,
-            live:true,pc:0,at:0,spill:0,names:[],owners:[]};
+            live:true,pc:0,at:0,plan:Bytes.create(c),spill:0,names:[],owners:[]};
         for(f of c.methods){
             let owner=this.ident(c,f.owner);
             let name=this.ident(c,f.name);

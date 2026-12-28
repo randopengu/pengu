@@ -1,0 +1,97 @@
+import {W,Bytes} from "./bytes.pg";
+import {Rectangle} from "./rectangles.pg";
+import {Affine} from "./affine.pg";
+
+// Fold two independent values of k at once. For a map, compose the
+// transformations on 0 and 1. In either case the two values determine
+// the entire affine function, including signed integer wraparound.
+component Repeated {
+    function put(w:W,x:int,k:int):void {Bytes.val(w,k);Bytes.set(w,x);}
+    function next(w:W,x:int,end:int,omit:bool):void {
+        Bytes.get(w,x);Bytes.val(w,1);w.out.push(106);Bytes.arg(w,34,x);
+        Bytes.get(w,end);
+        if(omit){Bytes.val(w,1);w.out.push(107);}
+        w.out.push(72);Bytes.arg(w,13,0);w.out.push(11);
+    }
+    function address(w:W,r:Rectangle,b:int):void {
+        Bytes.get(w,b);Bytes.get(w,r.index);Bytes.val(w,2);w.out.push(116);w.out.push(106);
+    }
+    function evaluate(w:W,r:Rectangle,b:int,point:int):void {
+        if(r.fold){
+            Bytes.get(w,b+2+point);Bytes.set(w,r.acc);
+            this.put(w,r.pass,point);
+        }
+        Affine.emit(w,r,false,r.fold?b+4:b+2+point);
+        Bytes.set(w,b+2+point);
+    }
+    function slope(w:W,b:int):void {
+        Bytes.get(w,b+3);Bytes.get(w,b+2);w.out.push(107);Bytes.set(w,b+3);
+    }
+    function apply(w:W,b:int):void {
+        Bytes.get(w,b+3);w.out.push(108);Bytes.get(w,b+2);w.out.push(106);
+    }
+    function fold(w:W,r:Rectangle,b:int):void {
+        this.put(w,r.index,0);this.put(w,b+2,0);this.put(w,b+3,0);
+        Bytes.arg(w,3,64);
+        this.address(w,r,b);Bytes.transfer(w,1,false,4);Bytes.set(w,b+4);
+        this.evaluate(w,r,b,0);this.evaluate(w,r,b,1);
+        this.next(w,r.index,r.length,false);
+        this.slope(w,b);
+        Bytes.arg(w,3,64);
+        Bytes.get(w,r.outer);Bytes.arg(w,34,r.pass);this.apply(w,b);Bytes.set(w,r.acc);
+        Affine.emit(w,r,true,b+4);Bytes.set(w,r.result);
+        this.next(w,r.outer,r.limit,true);
+    }
+    function map(w:W,r:Rectangle,b:int):void {
+        this.put(w,b+2,0);this.put(w,b+3,1);
+        Bytes.arg(w,3,64);
+        Bytes.get(w,r.outer);Bytes.set(w,r.pass);
+        this.evaluate(w,r,b,0);this.evaluate(w,r,b,1);
+        this.next(w,r.outer,r.limit,true);
+        this.slope(w,b);
+        this.put(w,r.index,0);
+        Bytes.arg(w,3,64);
+        this.address(w,r,b);Bytes.arg(w,34,b+4);
+        Bytes.get(w,b+4);Bytes.transfer(w,1,false,4);this.apply(w,b);
+        if(r.mask>=0){Bytes.val(w,r.mask);w.out.push(113);}
+        Bytes.transfer(w,1,true,4);
+        this.next(w,r.index,r.length,false);
+    }
+    function outside(w:W,b:int,addr:int,dest:int):void {
+        Bytes.get(w,addr);Bytes.get(w,dest);w.out.push(77);
+        Bytes.get(w,addr);Bytes.get(w,b+5);w.out.push(79);
+        w.out.push(114);w.out.push(113);
+    }
+    function guard(w:W,r:Rectangle,b:int):void {
+        Bytes.get(w,r.outer);Bytes.val(w,0);w.out.push(78);
+        Bytes.get(w,r.limit);Bytes.get(w,r.outer);w.out.push(74);w.out.push(113);
+        Bytes.get(w,r.limit);Bytes.get(w,r.outer);w.out.push(107);
+        Bytes.val(w,4);w.out.push(78);w.out.push(113);
+        Bytes.get(w,r.length);Bytes.val(w,8);w.out.push(78);w.out.push(113);
+        Bytes.get(w,r.length);Bytes.get(w,b+1);w.out.push(77);w.out.push(113);
+        Bytes.get(w,b);Bytes.val(w,12);w.out.push(79);w.out.push(113);
+        Bytes.get(w,r.length);Bytes.get(w,w.local+6);Bytes.get(w,b);w.out.push(107);
+        Bytes.val(w,2);w.out.push(118);w.out.push(77);w.out.push(113);
+        Bytes.arg(w,4,64);
+        // A malformed host reference must not let stores move either
+        // of the words used to resolve the descriptor between passes.
+        Bytes.get(w,b);Bytes.val(w,4);w.out.push(106);Bytes.get(w,r.length);
+        Bytes.val(w,2);w.out.push(116);w.out.push(106);Bytes.set(w,b+5);
+        Bytes.val(w,1);
+        this.descriptor(w,b,r.base,b);
+        Bytes.arg(w,4,64);
+    }
+    function descriptor(w:W,b:int,slot:int,dest:int):void {
+        Bytes.get(w,slot);Bytes.val(w,12);w.out.push(107);Bytes.set(w,b+6);
+        Bytes.get(w,b+6);Bytes.transfer(w,1,false,0);Bytes.set(w,b+7);
+        Bytes.get(w,b+6);Bytes.get(w,b+7);w.out.push(114);Bytes.get(w,dest);w.out.push(114);Bytes.val(w,3);w.out.push(113);w.out.push(69);w.out.push(113);
+        this.outside(w,b,b+6,dest);this.outside(w,b,b+7,dest);
+    }
+    function emit(w:W,r:Rectangle,b:int):void {
+        this.guard(w,r,b);
+        if(r.fold){this.fold(w,r,b);}else{this.map(w,r,b);}
+        // Run the last pass in source order to reestablish every local.
+        w.out.push(11);w.out.push(11);
+    }
+}
+export {Repeated}

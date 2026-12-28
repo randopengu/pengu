@@ -1,3 +1,6 @@
+import {Loops} from "./loops.pg";
+import {Batch} from "./batch.pg";
+import {Spans} from "./span.pg";
 import {Compiler} from "../../compiler/engine.pg";
 import {ValuesIR} from "./values.pg";
 import {Context,C} from "../../compiler/context.pg";
@@ -26,6 +29,10 @@ component Module {
             if(i<f.params.length){IR.fmt(o,"  store i64 %a$, ptr %l$\n",i);}
         }
         while(s.pc<f.size){
+            if(Spans.header(s)){
+                let x=Spans.open(s,Spans.context(s));
+                if(Spans.tail(s,x,0,x.at.length)){Batch.attempt(s,x);Loops.attempt(s,x);}
+            }
             Slots.label(s);
             if(s.live){Ops.step(s);}
             s.at=Instructions.next(s.c,s.at);
