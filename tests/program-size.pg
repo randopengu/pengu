@@ -1,0 +1,73 @@
+import {Fs,IO} from "packages/node";
+import {SourceBudget} from "../compiler/limits.pg";
+import {Check} from "./check.pg";
+
+component ProgramSize {
+    function groups(dir:string):void {
+        let open=StringUtils.fromUnits(arrayFill(64,40));
+        let close=StringUtils.fromUnits(arrayFill(64,41));
+        let src="function value(x:int):int{return "+open+"x"+close+";}\n"+
+            "function read(a:int[],i:int):int{return "+open+
+            "(((i>=0 && i<a.length)?((a)[i]+1):0)*2)"+close+";}";
+        Fs.write(dir+"/g.pg",src);
+        Check.run(dir,["check","g.pg"]);
+        Check.run(dir,["build","g.pg","-o","groups.pgi"]);
+        Check.run(dir,["bytecode","g.pg","portable.pgi"]);
+        Check.expect(Fs.same(dir+"/groups.pgi",dir+"/portable.pgi"),"grouped expressions");
+        for(tier of Check.tiers()){
+            this.run(dir,"groups.pgi","value",tier,"[42]","42");
+            this.run(dir,"groups.pgi","read",tier,"[[20],0]","42");
+            this.run(dir,"groups.pgi","read",tier,"[[],0]","0");
+            this.run(dir,"groups.pgi","read",tier,"[[20],-1]","0");
+        }
+        Fs.write(dir+"/g.pg","function value(x:int):int{return ("+open+"x"+close+";}");
+        Check.reject(dir,["check","g.pg"],"PGB102");
+    }
+    function run(dir:string,file:string,name:string,tier:string,args:string,want:string):void {
+        let p=Check.command(dir,Check.file("bin/pengu-native"),[file,name,tier,"--args",args]);
+        Check.equal(p.stdout.trim(),want,file+" "+name+" "+tier);
+    }
+    function moduleSet(dir:string,count:int):void {
+        // Qualified method names expand in the image. Keep the input compact.
+        let source="";let suffix=StringUtils.fromUnits(arrayFill(402,65));
+        let body="";
+        for(i in 0..128){body+="function step"+i+"(x:int):int{return x+1;}\n";}
+        for(j in 0..count){
+            let path="p"+j+".pg";let name="P"+j+suffix;
+            Fs.write(dir+"/"+path,"component "+name+" {\n"+body+"}\nexport {"+name+"}");
+            source+="import {"+name+"} from \"./"+path+"\";\n";
+        }
+        Fs.write(dir+"/main.pg",source+"function main():int{return 42;}");
+    }
+    function library(dir:string):void {
+        let build=["build","main.pg","-o","build.pgi"];
+        let portable=["bytecode","main.pg","portable.pgi"];
+        this.moduleSet(dir,6);
+        Check.run(dir,build);Check.run(dir,portable);
+        Check.expect(Fs.same(dir+"/build.pgi",dir+"/portable.pgi"),"large program images");
+        this.run(dir,"build.pgi","main","--vm","[]","42");
+        this.moduleSet(dir,12);
+        for(cmd of [build,portable]){
+            let message=Check.reject(dir,cmd,"PGB401");
+            Check.expect(message.includes("requires ") && message.includes("limit "+SourceBudget.imageWords()),message);
+        }
+        Check.expect(Fs.same(dir+"/build.pgi",dir+"/portable.pgi"),"no partial output");
+    }
+    function reader(dir:string):void {
+        let words=arrayFill(SourceBudget.imageWords(),"0").join(",");
+        let runner=Check.file("bin/pengu-native");
+        let args=["invalid.pgi","--check"];
+        Fs.write(dir+"/invalid.pgi","["+words+"]");
+        let malformed=Check.command(dir,runner,args,-1);
+        Check.expect(malformed.stderr.includes("invalid PGW1 header"),malformed.stderr);
+        Fs.write(dir+"/invalid.pgi","["+words+",0]");
+        let large=Check.command(dir,runner,args,-1);
+        Check.expect(large.stderr.includes("PGW1 word budget"),large.stderr);
+    }
+    function main():void {
+        let dir=Check.temp();
+        this.groups(dir);this.library(dir);this.reader(dir);
+        IO.print("Grouped expressions, large images and the PGW word limit passed.");
+    }
+}
+export {ProgramSize}

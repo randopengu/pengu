@@ -38,8 +38,7 @@ component Expr {
     }
     function vector(c:C,want:int):int {
         Context.need(c,91);
-        let el=Construct.element(want);
-        let n=0;
+        let el=Construct.element(want);let n=0;
         while(!Context.eat(c,93)){
             el=this.read(c,el);
             if(el==3){Context.fail(c,164);}
@@ -115,9 +114,12 @@ component Expr {
         if(k==219){if(Locals.find(c,k)>=0){return this.named(c);}return this.fill(c,want);}
         if(Construct.array(c)){return this.fill(c,want);}
         if(Context.identifier(k) || k==214){return this.named(c);}
-        if(Context.eat(c,40)){
-            let ty=this.parsed(c,want==8?8:0);
-            Context.need(c,41);
+        if(k==40){
+            let count=Lambda.groups(c);let ty=0;
+            while(count>0){
+                ty=this.parsed(c,want==8?8:0,ty);
+                Context.need(c,41);count=count-1;
+            }
             return ty;
         }
         return Values.primitive(c,k,want);
@@ -253,8 +255,8 @@ component Expr {
         if(level==3){Guards.conjunction(c,guard);}
         return 2;
     }
-    function binary(c:C,min:int,want:int):int {
-        let ty=this.prefix(c,want);
+    function binary(c:C,min:int,want:int,first:int=0):int {
+        let ty=first==0?this.prefix(c,want):this.continueWith(c,first,false);
         let level=Operators.priority(Context.peek(c));
         while(level>=min){
             let k=Context.take(c);
@@ -271,8 +273,7 @@ component Expr {
         Locals.decision(c);
         Types.need(c,2,ty);
         let guard=Guards.current(c);Guards.select(c,guard);
-        let mark=Write.mark(c,4,0);
-        let no=Write.branch(c,19);
+        let mark=Write.mark(c,4,0);let no=Write.branch(c,19);
         let t=this.read(c,want);
         if(mark>=0){c.marks[mark]=t;}
         let end=Branches.otherwise(c,no);
@@ -282,14 +283,13 @@ component Expr {
         Guards.clear(c,guard);Branches.close(c,end);return t;
     }
     function fallbackValue(c:C,ty:int):int {
-        let t=Unions.nonNull(c,ty);
-        let end=Branches.fallback(c,ty,t);
+        let t=Unions.nonNull(c,ty);let end=Branches.fallback(c,ty,t);
         this.read(c,t);
         Branches.close(c,end);
         return t;
     }
-    function parsed(c:C,want:int):int {
-        let ty=this.binary(c,2,want);
+    function parsed(c:C,want:int,first:int=0):int {
+        let ty=this.binary(c,2,want,first);
         if(Context.eat(c,16191)){ty=this.fallbackValue(c,ty);}
         if(Context.eat(c,63)){ty=this.choice(c,want<0?0:want,ty);}
         return ty;

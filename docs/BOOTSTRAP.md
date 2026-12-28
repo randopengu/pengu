@@ -103,6 +103,13 @@ combined compiler and backend. Relative imports stay within the source root set 
 The loader also recognizes `pengu:media` and confined package imports.
 Standard collections use [typed arrays](../language/README.md).
 
+The portable and native compilers share a limit of 524,288 words per PGW
+image. The loader also enforces a 4 MiB file limit. Fully qualified names
+can take more space in the image than in the source. If the image exceeds
+the word limit, `PGB401` reports the required and available counts.
+Compiler requests use a separate result budget so a large program can
+pass through the CLI without raising the I/O limits of ordinary programs.
+
 The CLI handles paths, processes, publication and cache storage.
 The [diagnostic formatter](../compiler/diagnostics.pg) is shared by the
 CLI, system compiler and browser compiler. Codes include the file, line

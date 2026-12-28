@@ -15,7 +15,8 @@ component Invoke {
     }
     function call(image:string,method:string,input:int,tier:string="vm",metrics:bool=false):Response {
         let args=[image,"Compiler."+method,"--"+tier,"--args-stdin","--compiler-input","--fuel","1000000000"];
-        if(method=="web"){args.push("--compiler-output");}
+        // The compiler returns int[] for images, maps, token streams and Wasm.
+        args.push("--compiler-output");
         if(tier=="jit"){args.push("--jit-ir-mib");args.push("32");}
         args.push("--arena-mib");args.push("32");args.push("--failure-site");
         if(metrics){args.push("--stats");}

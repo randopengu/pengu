@@ -1,3 +1,4 @@
+import {SourceBudget} from "../../compiler/limits.pg";
 import {Memory} from "./memory.pg";
 import {Utf} from "./utf8.pg";
 import {Parse} from "./parse.pg";
@@ -54,10 +55,13 @@ component Read {
     }
     function image(c:Cursor):int[] {
         this.need(c,91);
-        let values:int[]=arrayFill(262144,0);
+        // Each word needs at least one digit and one separator or closing bracket.
+        let limit=SourceBudget.imageWords();
+        let size=(c.n-c.i)/2+1;
+        let values:int[]=arrayFill(size<limit?size:limit,0);
         let n=0;
         while(true){
-            if(n==values.length){throw "PGW1 word budget";}
+            if(n==values.length){throw "PGW1 word budget exceeded (limit "+limit+")";}
             values[n++]=this.word(c);
             if(this.eat(c,93)){break;}
             this.need(c,44);

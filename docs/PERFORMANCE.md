@@ -225,6 +225,13 @@ keep their bounds checks and fuel charges. Profiling and on-stack replacement
 use the original path. The [fill tests](../native/tests/fills.pg) compare
 partial writes and fault positions against the interpreter.
 
+A conditional index or value such as `bins[i] = (ok ? x : y) + z` can
+keep this optimization. Both arms must leave the same array reference
+untouched on the operand stack. The JIT checks for a single forward split
+and merge with no extra jumps into either arm or the merge. A choice that
+selects the array itself keeps the ordinary checks. See the
+[conditional store tests](../native/tests/joins.pg).
+
 For straight-line integer loops that write contiguous array cells, LLVM can
 process four adjacent indices per iteration. This path requires all of the
 following conditions.
@@ -320,6 +327,22 @@ hop. A missing or stale dispatcher causes the SDK to compile its Pengu
 source, which adds work even when the application is already a Wasm file.
 Keep the working directory, Node version, arguments and output identical
 when comparing commands.
+
+### Compiling a large module graph
+
+Name resolution uses a table of interned identifiers. Symbol lookup uses
+the module and name, and method lookup also includes the receiver. On a
+collision the compiler checks the complete key. Declarations stay in
+source order, including generated methods. Source locations reuse a line
+cursor until the compiler changes modules or moves backwards.
+
+To compare two compilers, build the same source graph with both and
+compare the output bytes. Measure a fresh `pengu bytecode` command
+separately from a call to `Compiler.compile` inside a running VM.
+The former includes process startup and loading the portable compiler.
+The latter can report the instruction count separately from wall time.
+The [source size test](../tests/program-size.pg) exercises both paths
+with a generated library and checks the image limit.
 
 ### Interpreting the samples
 

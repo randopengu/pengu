@@ -45,22 +45,59 @@ component FillViews {
         }
         return roots;
     }
+    // Before visiting an instruction, its uses entry counts incoming
+    // jumps. Negative values mark a proven untouched stack prefix.
+    function targets(f:Func):int[] {
+        let uses=arrayFill(f.code.length,0);
+        for(q of f.code){
+            if(q.sp>=0 && (q.tag==18 || q.tag==19)){uses[q.x]++;}
+        }
+        return uses;
+    }
+    // Stop at the first nested branch. Neither arm may pop a prefix
+    // operand or accept another entry, even at the jump over the else.
+    function arms(f:Func,pc:int,right:int,end:int,depth:int):bool {
+        for(i in pc+1..end){
+            let q=f.code[i];
+            if(q.sp-q.arity<depth){return false;}
+            if(q.block && i!=right){return false;}
+            if(i!=right-1 && q.tag>=18 && q.tag<=22){return false;}
+        }
+        return true;
+    }
+    function choice(f:Func,pc:int,uses:int[]):void {
+        let test=f.code[pc];let right=test.x;
+        if(right<=pc+1 || uses[right]!=1){return;}
+        let jump=f.code[right-1];let end=jump.x;
+        if(jump.sp<0 || jump.tag!=18 || end<=right || uses[end]!=1){return;}
+        let depth=test.sp-1;
+        if(f.code[end].sp!=test.sp || !this.arms(f,pc,right,end,depth)){return;}
+        uses[right]= -depth;uses[end]= -depth;
+    }
+    function enter(f:Func,pc:int,uses:int[],stack:int[]):void {
+        let q=f.code[pc];
+        if(q.block){
+            let keep=uses[pc]<0?-uses[pc]:0;
+            for(i in keep..q.sp){stack[i]=0;}
+            uses[pc]=0;
+        }
+        if(q.tag==19 && q.sp>1){this.choice(f,pc,uses);}
+    }
     // Require *all* stores, even outside loops, to target fresh arrays.
     // An arbitrary input handle might otherwise overlap a header. A
     // read-update peeks at the receiver and index without popping them.
-    function reset(stack:int[],n:int):void {for(i in 0..n){stack[i]=0;}}
     function receiver(q:Op,stack:int[],dst:int):int {
         if(q.tag>=7 && q.tag<=9){return stack[dst];}
         if(q.tag==46){return stack[dst-2];}
         return 0;
     }
     function origins(f:Func,head:int,roots:int[]):int[] {
-        let uses=arrayFill(f.code.length,0);
+        let uses=this.targets(f);
         let stack=arrayFill(257,0);let write=false;
         for(pc in 0..f.code.length){
             let q=f.code[pc];
             if(q.sp<0){continue;}
-            if(q.block){this.reset(stack,q.sp);}
+            this.enter(f,pc,uses,stack);
             let dst=q.sp-q.arity;
             if(q.tag==9 && stack[dst]<=0){return [];}
             if(pc>=head){

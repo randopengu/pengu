@@ -13,12 +13,16 @@ component Symbols {
         c.ext.instances.push(info);
         return ty;
     }
+    // Declaration order and import targets remain in c.symbols. Only
+    // the (unit, name) lookup follows these collision chains.
+    // Compute slots inline in find and add to keep recursive callers at their original depth.
     function find(c:C,u:int,key:int):int {
-        let i=0;
-        while(i<c.symbols.length){
+        let bucket=(key^(key>>12)^(u*31))&(c.symbolHeads.length-1);
+        let i=c.symbolHeads[bucket];
+        while(i>=0){
             let s=c.symbols[i];
             if(s.unit==u && s.name==key){return i;}
-            i=i+1;
+            i=s.next;
         }
         return -1;
     }
@@ -46,8 +50,10 @@ component Symbols {
     }
     function add(c:C,key:int,category:int,target:int,exposed:bool):void {
         if(this.find(c,c.unit,key)>=0){Context.fail(c,124);}
+        let bucket=(key^(key>>12)^(c.unit*31))&(c.symbolHeads.length-1);
         let s:Symbol={unit:c.unit,name:key,category:category,target:target,
-                      exposed:exposed,start:c.pos};
+                      exposed:exposed,start:c.pos,next:c.symbolHeads[bucket]};
+        c.symbolHeads[bucket]=c.symbols.length;
         c.symbols.push(s);
     }
     function skip(c:C):void {
@@ -139,6 +145,12 @@ component Symbols {
         }
     }
     function all(c:C):void {
+        // Bound each table by the name budget. A small file needs fewer
+        // buckets. Chains can always hold more declarations than buckets.
+        let size=1;
+        while(size<c.count && size<4096){size=size*2;}
+        c.symbolHeads=arrayFill(size,-1);
+        c.ext.methodHeads=arrayFill(size,-1);
         LayoutFiles.prepare(c);
         c.unit=0;
         while(c.unit<c.first.length){

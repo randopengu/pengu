@@ -69,10 +69,56 @@ component FrontendTest {
         let bad=Invoke.request(runner,args,Json.dump(data));
         Check.expect(bad.status==1 && bad.stderr.includes("PGR5001"),"invalid child input");
     }
+    function indexed(dir:string):void {
+        let entry=dir+"/indexed.pg";
+        Fs.write(dir+"/left.pg","export function value():int{return 11;}");
+        Fs.write(dir+"/right.pg","export function value():int{return 17;}");
+        Fs.write(dir+"/proxy.pg","import {value} from \"./left.pg\";export {value};");
+        Fs.write(dir+"/other.pg","import {value} from \"./right.pg\";export function other():int{return value();}");
+        Fs.write(entry,"import {value} from \"./proxy.pg\";import {other} from \"./other.pg\";\n"+
+            "component A{function value():int{return 3;}}\ncomponent B{function value():int{return 7;}}\n"+
+            "function main():int{return value()*1000+other()*10+A.value()-B.value();}");
+        for(tier of Check.tiers()){
+            Check.equal(Check.run(dir,["run",entry,"main",tier]),"11166","module and owner lookup");
+        }
+        Check.equal(Check.run(dir,["run",entry,"main","--vm","--cache-dir",dir+"/index-cache"]),
+                    "11166","restored token IDs");
+        Fs.write(dir+"/left.pg","function value():int{return 11;}");
+        Check.reject(dir,["check",entry],"PGB122");
+        Fs.write(entry,"function value():int{return 1;}function value():int{return 2;}");
+        Check.reject(dir,["check",entry],"PGB124");
+        Fs.write(entry,"component C{function get():int{return 1;}function get():int{return 2;}}");
+        Check.reject(dir,["check",entry],"PGB146");
+        // This nested lookup reached the original compiler call depth limit exactly.
+        let nested="";
+        for(i in 0..43){nested+="- ";}
+        Fs.write(entry,"component V{function f():int{return 1;}}function main():int{return "+nested+"V.f();}");
+        Check.equal(Check.run(dir,["run",entry,"main","--vm"]),"-1","nested symbol and method lookup");
+        Fs.write(entry,"function main():int{return unknown();}");
+        Check.reject(dir,["check",entry],"PGB121");
+    }
+    function intern():void {
+        let compiler=Check.file("bin/pengu-compiler.pgi");
+        let src:int[]=[];
+        for(i in 0..4096){
+            let name="identifier"+i+" ";
+            for(ch of name){src.push(ch);}
+        }
+        for(ch of "identifier0"){src.push(ch);}
+        let tokens=Invoke.unary(compiler,"tokenize",src);
+        Check.expect(tokens[0]==0 && tokens.length==8197,"token count at name limit");
+        for(i in 0..4096){Check.expect(tokens[1+2*i]==100000+i,"first token ID "+i);}
+        Check.expect(tokens[8193]==tokens[1],"existing identifier in full name table");
+        let pos=src.length+1;
+        for(ch of " extra"){src.push(ch);}
+        let error=Invoke.unary(compiler,"tokenize",src);
+        Check.expect(error[0]== -1 && error[1]==114 && error[3]==pos,"distinct name limit and location");
+    }
     function main():void {
         let dir=Check.temp();
+        this.indexed(dir);this.intern();
         this.cycle(dir);this.depth(dir);this.incremental(dir);this.startup(dir);this.largeInput(dir);
-        IO.print("Checked re-exports, root and depth limits, cache invalidation, startup order, static methods and large child input.");
+        IO.print("Checked indexed names, re-exports, root and depth limits, cache invalidation, startup order, static methods and large child input.");
     }
 }
 export {FrontendTest}

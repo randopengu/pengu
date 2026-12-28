@@ -24,6 +24,7 @@ component Problems {
         return "type #"+ty;
     }
     function detail(code:int,want:int,got:int,src:int[]):string {
+        if(code==401){return " (requires "+got+" words, limit "+want+")";}
         if(code==397){return " ("+this.effect(want,got,src)+")";}
         if(code==393){return " (selected "+this.typeName(want)+")";}
         if(code==394){return " (cannot return "+this.typeName(got)+" as "+this.typeName(want)+")";}

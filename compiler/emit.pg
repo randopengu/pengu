@@ -1,4 +1,5 @@
 import {C, Context, Method} from "./context.pg";
+import {SourceBudget} from "./limits.pg";
 import {Types} from "./types.pg";
 import {Locals} from "./locals.pg";
 import {Block} from "./block.pg";
@@ -156,6 +157,9 @@ component Emit {
         Checks.validate(c);
         Dependencies.validate(c);
         Metadata.write(c);
+        if(!c.web && c.used>SourceBudget.imageWords()){
+            Context.mismatch(c,401,SourceBudget.imageWords(),c.used);
+        }
     }
 }
 export {Emit}

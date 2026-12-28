@@ -1,3 +1,4 @@
+import {ProgramSize} from "./program-size.pg";
 import {Fs,IO,Process,Path,Bytes} from "packages/node";
 import {SourceBudget} from "../compiler/limits.pg";
 import {NativeBuild} from "../tools/build/system.pg";
@@ -77,6 +78,6 @@ component SourceLimits {
         this.integerResult(file,1048576,extended,"wire value budget");
         IO.print("Ordinary and compiler response budgets passed.");
     }
-    function main():void {this.graph();this.complexity();this.responses();}
+    function main():void {this.graph();this.complexity();this.responses();ProgramSize.main();}
 }
 export {SourceLimits}

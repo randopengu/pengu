@@ -116,6 +116,7 @@ component Messages {
             "398 input condition must be bool",
             "399 output condition must be bool",
             "400 place input conditions before output conditions",
+            "401 PGW image exceeds word limit",
             "1105 unregistered wasm-host function or NativeMath ABI signature mismatch",
             "1001 use of moved or possibly moved value",
             "1002 conflicting access while borrowed or mutation through a shared borrow",

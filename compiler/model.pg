@@ -7,6 +7,7 @@ struct Finalizer {
     mode:int, result:int, error:int, jumps:int, paths:int, loops:int, switches:int
 }
 struct Model {
+    lineUnit:int, lineOffset:int, lineNumber:int, methodHeads:int[], methodLinks:int[],
     positions:int[],nullSource:int, guard:int, when:int, ranges:int[], previous:int[][], reused:int,
     futures:int[], pending:int, cleanups:Finalizer[],
     enums:Enumeration[], sums:int[][],patterns:int[][], signatures:Signature[], closures:Closure[],
@@ -15,7 +16,8 @@ struct Model {
 }
 component ModelTable {
     function empty():Model {
-        let m:Model={positions:[],nullSource:-1,guard:0,when:-1,ranges:[],previous:[],reused:0,futures:[],pending:0,cleanups:[],enums:[],sums:[],patterns:[],signatures:[],closures:[],instances:[],
+        let m:Model={lineUnit:-1,lineOffset:0,lineNumber:1,methodHeads:[],methodLinks:[],
+            positions:[],nullSource:-1,guard:0,when:-1,ranges:[],previous:[],reused:0,futures:[],pending:0,cleanups:[],enums:[],sums:[],patterns:[],signatures:[],closures:[],instances:[],
             boxes:[],lambdaEnd:0,narrowed:arrayFill(256,0),initializers:[],handlers:[],generated:0,receiver:0,workers:0,logging:0,parallel:0,services:arrayFill(12,-1),kernels:[]};
         return m;
     }

@@ -37,12 +37,16 @@ component Names {
     function id(c:C, start:int, end:int):int {
         let hash=1;
         let i=start;
-        while(i<end){hash=(hash*31+c.src[i])&4095;i=i+1;}
+        while(i<end){hash=(hash^c.src[i])*16777619;i=i+1;}
+        // An odd step visits every slot of the 4096-entry table.
+        // Different probe sequences avoid clusters of similar names.
+        let step=(hash>>12)|1;
+        hash=(hash^(hash>>16))&4095;
         let tries=0;
         while(c.intern[hash]!=0){
             let ix=c.intern[hash]-1;
             if(this.same(c,start,c.at[ix],end-start)){return c.tok[ix];}
-            hash=(hash+1)&4095;
+            hash=(hash+step)&4095;
             tries=tries+1;
             if(tries>=4096){Context.failAt(c,114,start);}
         }

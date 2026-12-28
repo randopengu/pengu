@@ -18,6 +18,16 @@ component Lambda {
         let i=Copies.close(c,c.pos,40,41);
         return c.tok[i+1]==61 && c.tok[i+2]==62;
     }
+    // A group may enclose a lambda. Stop before its parameter list. The parser
+    // resumes postfix and infix operators after each closing parenthesis.
+    function groups(c:C):int {
+        Context.need(c,40);
+        let count=1;
+        while(Context.peek(c)==40 && !this.starts(c)){
+            Context.take(c);count=count+1;
+        }
+        return count;
+    }
     function parameters(c:C,f:Method,ty:int):void {
         if(!ModelTable.callable(ty)){Functions.params(c,f);return;}
         let spec=c.ext.signatures[ty-40000];

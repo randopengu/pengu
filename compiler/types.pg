@@ -103,13 +103,29 @@ component Types {
         Context.fail(c,134);
         return 0;
     }
+    // All declarations, generated methods and specializations append in
+    // order. Catch up before looking up a concrete method. A chain runs
+    // newest to oldest, so retain the earliest matching declaration.
     function method(c:C,u:int,owner:int,key:int):int {
-        let i=0;
-        while(i<c.methods.length){
-            let m=c.methods[i];
-            if(m.unit==u && m.name==key && m.owner==owner){return i;}
-            i=i+1;
+        let links=c.ext.methodLinks;
+        let heads=c.ext.methodHeads;
+        while(links.length<c.methods.length){
+            let i=links.length;
+            let f=c.methods[i];
+            let slot=(f.name^(f.name>>12)^(f.unit*31)^(f.owner*127))&(heads.length-1);
+            links.push(heads[slot]);
+            heads[slot]=i;
         }
+        let bucket=(key^(key>>12)^(u*31)^(owner*127))&(heads.length-1);
+        let i=heads[bucket];
+        let found=-1;
+        while(i>=0){
+            let m=c.methods[i];
+            // Every field must agree, even on a bucket collision.
+            if(((m.unit^u)|(m.name^key)|(m.owner^owner))==0){found=i;}
+            i=links[i];
+        }
+        if(found>=0){return found;}
         i=0;
         while(i<c.templates.length){
             let m=c.templates[i];
