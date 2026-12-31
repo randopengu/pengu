@@ -66,8 +66,8 @@ persistent state limits still apply to these calls.
 Image compilation additionally sets `--compiler-image` with
 `--compiler-output --compiler-input --args-stdin`. It raises the transfer
 allowance to carry the image and optional metadata, and allows a temporary
-compiler arena of up to 384 MiB. [ImageLimit](../compiler/image-limit.pg)
-defines these budgets separately from the limits for an ordinary guest.
+compiler arena of 384 MiB to 2 GiB, sized by [source length](vm/arena-limit.pg).
+[ImageLimit](../compiler/image-limit.pg) defines the image transfer budgets.
 
 The [PGI loader](../docs/IMAGES.md) supports one entry with `Load.file`
 or several with `Load.entries`. Name every entry that the host will call.

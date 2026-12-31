@@ -11,12 +11,14 @@ component Copies {
     function push(c:C,key:int,at:int):void {
         if(c.count+2>=c.tok.length){
             let n=c.count+c.count/2+128;
-            if(n>262144){Context.fail(c,115);}
+            if(n<=c.count+2){Context.fail(c,115);}
             c.tok.resize(n,0);
             c.at.resize(n,0);
+            c.unitOf.resize(n,0);
         }
         c.tok[c.count]=key;
         c.at[c.count]=c.at[at];
+        c.unitOf[c.count]=c.unitOf[at];
         c.count=c.count+1;
     }
     function span(c:C,start:int,end:int):void {

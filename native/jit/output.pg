@@ -1,0 +1,35 @@
+import {Arena,Memory} from "../sys/memory.pg";
+import {IR,Sink} from "../llvm/ir.pg";
+
+// The guest JIT hands LLVM a byte stream. Keep the formatter's wide
+// scratch array small, even for large methods. Embedded modules still
+// need the original array for their caller to append more definitions.
+component JitOutput {
+    function maxMiB():int {return 128;}
+    function chunk():int {return 1048576;}
+    function create(estimate:int,limit:int,local:bool):Sink {
+        let flushable=!local && limit>2*this.chunk();
+        let words=flushable && estimate>this.chunk()?this.chunk():estimate;
+        // Decimal placeholders temporarily reserve more than they emit.
+        // These spare words do not count toward the logical byte budget.
+        let o=IR.create(words+4096);
+        o.limit=limit+4096;o.budget=limit;
+        if(flushable){o.buffer=Arena.alloc(limit+1);}
+        return o;
+    }
+    function flush(o:Sink):void {
+        if(o.n>o.budget-o.committed){throw IR.exceeded(o,false);}
+        let dst=o.buffer+o.committed;
+        for(i in 0..o.n){Memory.put8(dst+i,o.units[i]);}
+        o.committed+=o.n;
+        o.limit-=o.n;
+        o.n=0;
+    }
+    function finish(o:Sink):long {
+        if(o.buffer==0){o.buffer=Arena.alloc(o.n+1);}
+        this.flush(o);
+        Memory.put8(o.buffer+o.committed,0);
+        return o.buffer;
+    }
+}
+export {JitOutput}

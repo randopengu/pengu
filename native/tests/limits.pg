@@ -1,3 +1,5 @@
+import {Source} from "./source.pg";
+import {BinaryTests} from "./binary.pg";
 import {Model,Program,Op,Ty,Signature,Closure} from "../image/model.pg";
 import {Verify} from "../image/verify.pg";
 import {Fields} from "../image/json_types.pg";
@@ -44,6 +46,28 @@ component LimitsTests {
             let sig:Signature={types:[Ty.nominal(100,i)],result:en};p.signatures.push(sig);
             p.sums.push([en,7]);
         }
+    }
+    function globals():void {
+        // Reuse identifiers across components to stay inside the independent name budget.
+        let fields="";
+        for(i in 0..256){fields+="g"+i+":int=0;";}
+        let text="component A{state{"+fields+"}function first():int{this.g255=2;return this.g255;}}";
+        for(i in 1..15){text+="component P"+i+"{state{"+fields+"}}";}
+        text+="component B{state{"+fields;
+        let end="}function run():int{this.g255=40;return A.first()+this.g255;}}";
+        let data=Source.words(text+end);
+        let p=Source.image(data);
+        Check.number(p.globals.length,4096,"global state count");
+        Check.tiers(p,"run","42");
+        p.globals.push(p.globals[0]);
+        Check.reject(p,"global state budget","program schema/resource limits");
+        // PGI v5 directory starts with strict, record count and global count.
+        Check.number(data[14],128,"global count low byte");
+        data[14]=129;
+        BinaryTests.reject(data,"invalid PGI count");
+        let invalid=Source.words(text+"extra:int=0;"+end);
+        Check.number(invalid[0],-1,"compiler global state budget");
+        Check.number(invalid[1],405,"global state diagnostic");
     }
     function tables():void {
         let p=Fixture.single([Fixture.intValue(42),Fixture.ret()]);
@@ -164,6 +188,16 @@ component LimitsTests {
         finally{EngineAPI.close(e);}
         throw "admitted oversized LLVM IR: "+e.bytes;
     }
+    // A flush must preserve byte accounting, including exact-fit and
+    // one-byte overflow at the end of a multi-chunk module.
+    function streamed(p:Program,size:int):void {
+        let mark=Arena.mark();let e=EngineAPI.empty();
+        try{
+            JIT.emit(e,p,0,0,size);
+            Check.ok(e.bytes==size,"exact streamed LLVM size");
+        }finally{EngineAPI.close(e);Arena.release(mark);}
+        this.tight(p,size);Arena.release(mark);
+    }
     function wide():void {
         let mark=Arena.mark();
         let sample=this.wideProgram(80);let small=this.measure(sample,80);
@@ -171,6 +205,7 @@ component LimitsTests {
         let p=this.wideProgram(384);
         let large=this.measure(p,384);
         Check.ok(large>2097152 && large>small,"wide graph must exceed 2 MiB");
+        this.streamed(p,large);
         let e=EngineAPI.empty();
         try{JIT.compileInto(e,p,0,2097152);}
         catch(error){
@@ -184,6 +219,7 @@ component LimitsTests {
     function run():void {
         let m=Arena.mark();
         this.identities();Arena.release(m);
+        this.globals();Arena.release(m);
         this.tables();Arena.release(m);
         this.high(256);Arena.release(m);
         this.high(4095);Arena.release(m);

@@ -26,12 +26,18 @@ component Compiler {
         try{return Module.emit(c);}
         catch(e){return Context.problem(c);}
     }
+    function compileUnits(sources:int[][],paths:int[][],links:int[][]):int[] {
+        let c=Context.createUnits(sources,paths,links);
+        c.profile= -1;
+        try{return Module.emit(c);}
+        catch(e){return Context.problem(c);}
+    }
 }
 component Link {
     function finish(g:SourceTree):int[] {
         if(g.error.length>0){return g.error;}
         if(g.wasm || g.stack.length!=0){throw "Expected the complete system module graph";}
-        return Compiler.compile(g.text,g.ends,g.paths,g.links);
+        return Compiler.compileUnits(g.sources,g.paths,g.links);
     }
 }
 export {Compiler,Projects,Link}

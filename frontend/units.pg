@@ -1,4 +1,3 @@
-import {SourceBudget} from "../compiler/limits.pg";
 import {Json,Path,Fs,System} from "packages/node";
 import {Tools} from "../integration/common.pg";
 import {Cache,Store} from "./cache.pg";
@@ -8,7 +7,7 @@ import {Invoke,Response} from "./invoke.pg";
 
 struct Units {
     root:string,compiler:string,cache:Store,files:string[],paths:string[],
-    active:bool[],src:int[],ends:int[],links:int[][]
+    active:bool[],sources:int[][],links:int[][]
 }
 
 component Graph {
@@ -17,7 +16,7 @@ component Graph {
         let main=Resolve.unit(file);
         let base=root==""?Path.parent(main.file):Path.real(root);
         let graph:Units={root:base,compiler:compiler,cache:Cache.open(cache,compiler),files:[],
-                         paths:[],active:[],src:[],ends:[],links:[]};
+                         paths:[],active:[],sources:[],links:[]};
         this.visit(graph,main,0);
         return graph;
     }
@@ -35,13 +34,11 @@ component Graph {
         let known=this.find(g,m.file);
         if(known>=0){return known;}
         let id=g.files.length;
-        System.require(id<1024 && depth<64 && Fs.size(m.file)<=131072,"source module budget");
+        System.require(id<1024 && depth<64,"source module budget");
         let src=Tools.units(Tools.lines(m.file));src.push(10);
-        System.require(g.src.length+src.length<=SourceBudget.units(false),"Pengu frontend source budget exceeded");
         g.files.push(m.file);g.active.push(true);
         g.paths.push(m.label==""?Path.relative(g.root,m.file):m.label);
-        for(ch of src){g.src.push(ch);}
-        g.ends.push(g.src.length);
+        g.sources.push(src);
         let edges:int[]=[];
         g.links.push(edges);
         let requests=Cache.imports(g.cache,g.compiler,m.file,src);
@@ -58,26 +55,32 @@ component Graph {
         g.active[id]=false;
         return id;
     }
+    function totalUnits(g:Units):int {
+        let total=0;
+        for(s of g.sources){total+=s.length;}
+        return total;
+    }
     function links(g:Units):int {
         let result=Json.array();
         for(edges of g.links){Json.push(result,Json.words(edges));}
         return result;
     }
     function args(g:Units):int {
+        let sources=Json.array();
+        for(s of g.sources){Json.push(sources,Json.words(s));}
         let paths=Json.array();
         for(path of g.paths){Json.push(paths,Json.words(Tools.units(path)));}
         let args=Json.array();
-        Json.push(args,Json.words(g.src));Json.push(args,Json.words(g.ends));
-        Json.push(args,paths);Json.push(args,this.links(g));
+        Json.push(args,sources);Json.push(args,paths);Json.push(args,this.links(g));
         return args;
     }
-    function invoke(g:Units,name:string,args:int,tier:string="vm"):Response {
-        let r=Invoke.call(g.compiler,name,args,tier,true);
-        Diagnostics.check(r.words,g.paths,g.src,g.ends);
+    function invoke(g:Units,name:string,args:int,tier:string="vm",output:string=""):Response {
+        let r=Invoke.call(g.compiler,name+"Units",args,tier,true,this.totalUnits(g),output);
+        Diagnostics.checkUnits(r.words,g.paths,g.sources);
         return r;
     }
     function web(g:Units,profile:int=1):int[] {
-        if(profile==4){this.visit(g,Resolve.runtime(Tools.file("compiler/runtime/dom.pg")),0);}
+        if(profile%10==4){this.visit(g,Resolve.runtime(Tools.file("compiler/runtime/dom.pg")),0);}
         let first=g.paths.length;
         this.visit(g,Resolve.runtime(Tools.file("compiler/runtime/strings.pg")),0);
         let args=this.args(g);

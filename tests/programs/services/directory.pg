@@ -1,0 +1,96 @@
+import {DirectoryPort} from "packages/streams/directory";
+import {FilePort} from "packages/streams/port";
+
+component DirectoryTest {
+    function denied(path:string):int {
+        try{
+            let id=DirectoryPort.open(path);
+            DirectoryPort.close(id);
+            return 1;
+        }catch(e){return e.length>0?42:2;}
+    }
+    private function stale(id:int):bool {
+        try{DirectoryPort.next(id);return false;}catch(e){}
+        try{DirectoryPort.close(id);return false;}catch(e){}
+        return true;
+    }
+    private function early(path:string):string {
+        let id=DirectoryPort.open(path);
+        try{return DirectoryPort.next(id);}
+        finally{DirectoryPort.close(id);}
+    }
+    private function names(path:string):int {
+        let expected=[".dot","сейв🌙","empty","link","broken","alias","large"];
+        let id=DirectoryPort.open(path);
+        try{
+            while(true){
+                let name=DirectoryPort.next(id);
+                if(name==""){break;}
+                let i=expected.indexOf(name);
+                if(i<0){return 11;}
+                expected[i]="";
+            }
+            for(name of expected){if(name!=""){return 12;}}
+            if(DirectoryPort.next(id)!=""){return 13;}
+            return 42;
+        }finally{DirectoryPort.close(id);}
+    }
+    private function handles(root:string):int {
+        let old=DirectoryPort.open(root);
+        DirectoryPort.close(old);
+        let file=FilePort.open(root+"/.dot","r");
+        let dir=DirectoryPort.open(root+"/empty");
+        try{
+            if(!this.stale(old) || !this.stale(file)){return 21;}
+            if(FilePort.close(dir)!=-1){return 22;}
+            if(DirectoryPort.next(dir)!=""){return 23;}
+        }finally{FilePort.close(file);DirectoryPort.close(dir);}
+        return 42;
+    }
+    function limit(root:string):int {
+        let path=root+"/.dot";
+        let ids:int[]=[];
+        try{
+            for(i in 0..255){
+                let fd=FilePort.open(path,"r");
+                if(fd<=0){return 51;}
+                ids.push(fd);
+            }
+            let dir=DirectoryPort.open(root);
+            try{
+                if(this.denied(root)!=42){return 52;}
+                let overflow=FilePort.open(path,"r");
+                if(overflow>0){FilePort.close(overflow);return 53;}
+            }finally{DirectoryPort.close(dir);}
+            let last=FilePort.open(path,"r");
+            if(last<=0){return 54;}
+            ids.push(last);
+            return this.denied(root);
+        }finally{for(id of ids){FilePort.close(id);}}
+    }
+    function repeat(root:string):int {
+        for(i in 0..300){
+            if(this.early(root)==""){return 31;}
+            if(this.early(root+"/alias")!=""){return 32;}
+        }
+        return 42;
+    }
+    function count(root:string):int {
+        let id=DirectoryPort.open(root+"/large");
+        try{
+            let n=0;
+            while(DirectoryPort.next(id)!=""){n++;}
+            return n;
+        }finally{DirectoryPort.close(id);}
+    }
+    function main(root:string):int {
+        if(this.denied(root+"/missing")!=42){return 1;}
+        if(this.denied(root+"/.dot")!=42){return 2;}
+        if(this.denied(root+StringUtils.fromUnits([0])+"suffix")!=42){return 3;}
+        if(this.denied(root+"/broken")!=42){return 4;}
+        let check=this.names(root);
+        if(check!=42){return check;}
+        return this.handles(root);
+    }
+}
+export {DirectoryTest}

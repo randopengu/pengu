@@ -5,6 +5,7 @@ import {Locals} from "./locals.pg";
 import {Write} from "./write.pg";
 import {Boxing} from "./boxing.pg";
 import {Tasks} from "./tasks.pg";
+import {ModelTable} from "./model.pg";
 import {Mutations} from "./mutations.pg";
 import {Propagate} from "./propagate.pg";
 component Simple {
@@ -43,6 +44,7 @@ component Simple {
         if(c.last==-3){Write.op(c,20);return;}
         if(c.last<0){Context.fail(c,171);}
         if(Mutations.assignment(Context.peek(c))){this.assign(c,ty);return;}
+        if(ModelTable.promise(ty)){Context.fail(c,387);}
         let tag=c.code[c.last];
         if(!this.effect(tag)){Context.fail(c,173);}
         if(ty!=3){Write.op(c,20);}

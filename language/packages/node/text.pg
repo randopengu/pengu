@@ -1,0 +1,64 @@
+// Node strings can contain an isolated UTF-16 code unit. Keep ordinary
+// Pengu substring validation intact for language-native text.
+struct NodeMatch {groups:string[]}
+struct NodeDate {stamp:decimal}
+struct NodeSignal {ref:int}
+struct NodeController {signal:NodeSignal}
+component NodeText {
+    private wasm function controllerRef():int;
+    private wasm function abortRef(id:int):void;
+    private wasm function abortedRef(id:int):bool;
+    function controller():NodeController {
+        const signal:NodeSignal={ref:this.controllerRef()};
+        return {signal:signal};
+    }
+    function abort(value:NodeController):void {this.abortRef(value.signal.ref);}
+    function aborted(value:NodeSignal):bool {return this.abortedRef(value.ref);}
+    function maybeAborted(value:NodeSignal | null):bool | null {
+        if(value==null){return null;}
+        return this.aborted(value as NodeSignal);
+    }
+    private wasm function dateNow():decimal;
+    private wasm function dateNumber(n:decimal):decimal;
+    private wasm function dateText(text:string):decimal;
+    private wasm function iso(id:decimal):string;
+    wasm function dateParse(text:string):decimal;
+    function today():NodeDate {return {stamp:this.dateNow()};}
+    function fromTime(n:decimal):NodeDate {return {stamp:this.dateNumber(n)};}
+    function fromDateText(text:string):NodeDate {return {stamp:this.dateText(text)};}
+    function time(value:NodeDate):decimal {return value.stamp;}
+    function isoText(value:NodeDate):string {return this.iso(value.stamp);}
+    wasm function codeUnit(n:decimal):string;
+    wasm function testRegex(text:string,source:string,flags:string):bool;
+    wasm function replaceRegex(text:string,source:string,flags:string,sub:string):string;
+    wasm function splitRegex(text:string,source:string,flags:string,limit:decimal):string[];
+    wasm function parseInteger(text:string,radix:decimal):decimal;
+    wasm function toNumber(text:string):decimal;
+    wasm function localeCompare(text:string,other:string):decimal;
+    wasm function nowIso():string;
+    wasm function jsonString(text:string):string;
+    wasm function sha256Hex(text:string):string;
+    private wasm function matches(text:string,pattern:string,flags:string):string[];
+    function match(text:string,pattern:string,flags:string):NodeMatch | null {
+        const groups=this.matches(text,pattern,flags);
+        if(groups.length==0){return null;}
+        const result:NodeMatch={groups:groups};
+        return result;
+    }
+    function capture(result:NodeMatch | null,i:int):string | null {
+        if(result==null){return null;}
+        const groups=(result as NodeMatch).groups;
+        if(i<0 || i>=groups.length || groups[i]==""){return null;}
+        return this.substring(groups[i],1,groups[i].length);
+    }
+    private wasm function unit(code:int):string;
+    function charAt(value:string,index:int):string {
+        if(index<0 || index>=value.length){return "";}
+        const code=value.charCodeAt(index);
+        if(code>=55296 && code<57344){return this.unit(code);}
+        return value.charAt(index);
+    }
+    wasm function slice(value:string,start:int,end:int):string;
+    wasm function substring(value:string,start:int,end:int):string;
+}
+export {NodeText,NodeMatch,NodeDate,NodeSignal,NodeController}

@@ -11,8 +11,8 @@ component Zlib {
     host function crc32(seed:long,data:long,n:int):long;
 }
 struct Assets {
-    title:string,root:string,image:string,programs:string[],uniforms:string[],
-    data:long,size:int
+    title:string,saveId:string,root:string,image:string,programs:string[],uniforms:string[],
+    data:long,size:int,arenaMiB:int
 }
 component Resources {
     function names(j:Json,key:string):string[] {
@@ -32,6 +32,14 @@ component Resources {
         if(status!=0 || Memory.get64(out)!=size){throw "invalid compressed payload";}
         Arena.release(mark);
     }
+    // Per-frame allocations and persistent snapshots share this ceiling.
+    function memory(j:Json):int {
+        let i=JSON.index(j,"arenaMiB");
+        if(i<0){return 2;}
+        let n=JSON.intValue(j.items[i]);
+        if(n<2 || n>32){throw "media arenaMiB must be between 2 and 32";}
+        return n;
+    }
     function load(path:string):Assets {
         let file=Sys.canonical(path);
         let root=Sys.directory(file);
@@ -43,9 +51,11 @@ component Resources {
         if(size<=0 || size>268435456){throw "inflated payload too large";}
         let data=Arena.alloc(size);
         this.inflate(payload,data,size);
-        let r:Assets={title:Sys.safe(JSON.key(j,"title")),root:root,
+        let idx=JSON.index(j,"saveId");
+        let saveId=idx>=0 && j.items[idx].kind==4?j.items[idx].text:"";
+        let r:Assets={saveId:saveId,title:Sys.safe(JSON.key(j,"title")),root:root,
             image:Sys.join(root,Sys.safe(JSON.key(j,"image"))),programs:this.names(j,"programs"),
-            uniforms:this.names(j,"uniforms"),data:data,size:size};
+            uniforms:this.names(j,"uniforms"),data:data,size:size,arenaMiB:this.memory(j)};
         return r;
     }
     function slice(r:Assets,offset:int,bytes:long):long {

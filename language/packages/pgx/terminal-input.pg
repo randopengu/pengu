@@ -1,0 +1,6 @@
+// Empty string signals EOF. Printable text starts with a colon.
+// Named key and resize events use an @ prefix.
+component TerminalInput {
+    async wasm function readKey():string;
+}
+export {TerminalInput}

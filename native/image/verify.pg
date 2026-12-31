@@ -112,13 +112,16 @@ component Verify {
         }
     }
     function program(p:Program):void {
-        let b:Budget={bytes:268435456,steps:32000000};
+        let scratchBytes=268435456;
+        let b:Budget={bytes:scratchBytes,steps:32000000};
         this.reset(p);
         let mark=Arena.mark();
         Schema.validate(p);
         this.initializers(p);
         Arena.release(mark);
         for(f of p.methods){
+            // The arena releases method-local flow states after each verification.
+            b.bytes=scratchBytes;
             if(f.deferred==0){this.method(p,f,b);}
             Arena.release(mark);
         }

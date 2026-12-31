@@ -1,3 +1,4 @@
+import {OwnedTests} from "./owned.pg";
 import {BinaryTests} from "./binary.pg";
 import {VerifyTests} from "./verify.pg";
 import {TypeTests} from "./types.pg";
@@ -15,6 +16,7 @@ component ImageTests {
         BinaryTests.run();Arena.release(m);
         VerifyTests.run();Arena.release(m);
         TypeTests.run();Arena.release(m);
+        OwnedTests.run();Arena.release(m);
         TaskTests.run();Arena.release(m);
         LimitsTests.run();Arena.release(m);
         ScalingTests.run();Arena.release(m);

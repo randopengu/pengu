@@ -19,6 +19,19 @@ component ConsoleABI {
         Engine.bind(list,"__console_log_float","(F)",fn,4);
         Engine.bind(list,"__console_log_bool","(i)",fn,5);
         Engine.bind(list,"__pengu_log_setter","(ii)i",fn,6);
+        Engine.bind(list,"__pengu_f32_sin","(F)F",fn,7);
+        Engine.bind(list,"__pengu_f32_cos","(F)F",fn,8);
+        Engine.bind(list,"__pengu_f32_hypot","(FF)F",fn,9);
+        Engine.bind(list,"__pengu_f32_powf","(FF)F",fn,10);
+        Engine.bind(list,"__pengu_f32_asin","(F)F",fn,11);
+        Engine.bind(list,"__pengu_f32_exp","(F)F",fn,12);
+        Engine.bind(list,"__pengu_f64_sin","(F)F",fn,13);
+        Engine.bind(list,"__pengu_f64_cos","(F)F",fn,14);
+        Engine.bind(list,"__pengu_f64_asin","(F)F",fn,15);
+        Engine.bind(list,"__pengu_f64_acos","(F)F",fn,16);
+        Engine.bind(list,"__pengu_f64_atan2","(FF)F",fn,17);
+        Engine.bind(list,"__pengu_f64_powf","(FF)F",fn,18);
+        Engine.bind(list,"__pengu_f32_atan2","(FF)F",fn,19);
     }
     function emit(s:Store,text:string):void {
         let out=Out.make(4194304);Out.raw(out,text);Out.byte(out,10);
@@ -50,6 +63,37 @@ component ConsoleABI {
         if(op==5){return Parse.boolText(x!=0);}
         throw "unknown console operation";
     }
+    function math64(op:long,args:long):void {
+        let x=Pointer.real(Memory.get64(args));
+        let y=op==17 || op==18 ? Pointer.real(Memory.get64(args+8)) : 0.0;
+        let out=x;
+        if(op==13){out=bridgeF64Sin(x);}
+        else if(op==14){out=bridgeF64Cos(x);}
+        else if(op==15){out=bridgeF64Asin(x);}
+        else if(op==16){out=bridgeF64Acos(x);}
+        else if(op==17){out=bridgeF64Atan2(x,y);}
+        else{out=bridgeF64Powf(x,y);}
+        Memory.put64(args,Pointer.number(out));
+    }
+    function math(op:long,args:long):void {
+        if(op==19){
+            let a=Pointer.real(Memory.get64(args));
+            let b=Pointer.real(Memory.get64(args+8));
+            Memory.put64(args,Pointer.number(bridgeF32Atan2(a,b)));
+            return;
+        }
+        if(op>=13){this.math64(op,args);return;}
+        let x=Pointer.real(Memory.get64(args));
+        let y=op==9 || op==10 ? Pointer.real(Memory.get64(args+8)) : 0.0;
+        let out=x;
+        if(op==7){out=bridgeF32Sin(x);}
+        else if(op==8){out=bridgeF32Cos(x);}
+        else if(op==9){out=bridgeF32Hypot(x,y);}
+        else if(op==10){out=bridgeF32Powf(x,y);}
+        else if(op==11){out=bridgeF32Asin(x);}
+        else{out=bridgeF32Exp(x);}
+        Memory.put64(args,Pointer.number(out));
+    }
 }
 component Export {
     function consoleImport(env:long,args:long):void {
@@ -58,6 +102,7 @@ component Export {
             let op=Wamr.wasm_runtime_get_function_attachment(env);
             // __pengu_log_setter is a diagnostic hook. The guest writes state.
             if(op==6){Memory.put32(args,0);return;}
+            if(op>=7 && op<=19){ConsoleABI.math(op,args);return;}
             let s=State.get(env);
             ConsoleABI.emit(s,ConsoleABI.format(s,op,args));
         }catch(e){Engine.fail(env,e);}

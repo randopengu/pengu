@@ -25,8 +25,9 @@ component Access {
         if(c.symbols[Symbols.resolve(c,u,key)].category!=3){return false;}
         // The child introduces a member with the same name. Preserve the
         // original free-function binding for direct and first-class calls.
-        if(c.freeAt.length==0){c.freeAt.resize(c.src.length+1,false);}
-        c.freeAt[c.at[p]]=true;
+        let pu=c.unitOf[p];
+        if(c.freeAts[pu].length==0){c.freeAts[pu]=arrayFill(c.sources[pu].length+1,false);}
+        c.freeAts[pu][c.at[p]]=true;
         return true;
     }
     function check(c:C,items:Entry[],i:int,p:int):void {

@@ -1,0 +1,379 @@
+// Binary PGI v5 decoder (pure Pengu, zero native compiler dependency).
+import {Model, Ty, FieldList, Initial, Global, Op, Func, Signature, Closure, Effect, Section, Entry, Program} from "./model.pg";
+
+struct WordReader { data:int[], at:int }
+
+component Decoder {
+    private function fixedU32(buf:int[], off:int):int {
+        return buf[off] | (buf[off + 1] << 8) | (buf[off + 2] << 16) | (buf[off + 3] << 24);
+    }
+    private function lebWords(buf:int[], start:int, length:int, count:int):int[] {
+        let end=start + length;
+        if(start < 0 || length < 0 || end > buf.length){ throw "invalid PGI byte range"; }
+        let out=arrayFill(count, 0);
+        let pos=start;
+        for(idx in 0..count){
+            let val=0;
+            let done=false;
+            for(i in 0..5){
+                if(pos >= end){ throw "truncated PGI word"; }
+                let b=buf[pos];
+                pos++;
+                if(i == 4 && b > 15){ throw "PGI word overflow"; }
+                val = val | ((b & 127) << (i * 7));
+                if(b < 128){
+                    if(i > 0 && b == 0){ throw "noncanonical PGI word"; }
+                    out[idx] = val;
+                    done = true;
+                    break;
+                }
+            }
+            if(!done){ throw "invalid PGI word"; }
+        }
+        if(pos != end){ throw "invalid PGI range length"; }
+        return out;
+    }
+    private function take(r:WordReader):int {
+        if(r.at >= r.data.length){ throw "truncated PGI image"; }
+        let v=r.data[r.at];
+        r.at++;
+        return v;
+    }
+    private function index(r:WordReader):int {
+        let n=this.take(r);
+        if(n < 0){ throw "invalid PGI index"; }
+        return n;
+    }
+    private function count(r:WordReader, max:int):int {
+        let n=this.index(r);
+        if(n > max || n > r.data.length - r.at){ throw "invalid PGI count"; }
+        return n;
+    }
+    private function units(r:WordReader):string {
+        let n=this.count(r, r.data.length - r.at);
+        let raw=r.data.slice(r.at, r.at + n);
+        r.at = r.at + n;
+        for(u of raw){
+            if(!bridgeU32Lt(u, 65536)){ throw "invalid PGI UTF-16 unit"; }
+        }
+        return StringUtils.fromUnits(raw);
+    }
+    private function name(r:WordReader):string {
+        let s=this.units(r);
+        if(s.length == 0){ throw "invalid empty PGI name"; }
+        return s;
+    }
+    private function ty(r:WordReader):int {
+        let t=this.index(r);
+        let root=Ty.base(t);
+        if(t >= 45000 || Ty.rank(t) > 4){ throw "invalid PGI type/rank"; }
+        if(root == 3 && t != 3){ throw "void array"; }
+        if((root > 0 && root <= 6) || root == 7 || root == 8 || Ty.record(root) || Ty.enumeration(root) || Ty.sum(root) || Ty.callable(root)){
+            return t;
+        }
+        throw "invalid PGI type";
+    }
+    private function types(r:WordReader, max:int):int[] {
+        let n=this.count(r, max);
+        let out:int[]=[];
+        for(i in 0..n){ out.push(this.ty(r)); }
+        return out;
+    }
+    private function record(r:WordReader):FieldList {
+        let rec=Model.fields(this.name(r));
+        let n=this.count(r, 64);
+        for(i in 0..n){
+            rec.names.push(this.name(r));
+            rec.types.push(this.ty(r));
+        }
+        return rec;
+    }
+    function parseLong(text:string):long {
+        if(text.length == 0){ return 0; }
+        let i=0;
+        let neg=false;
+        if(text[0] == 45){ neg = true; i = 1; }
+        else if(text[0] == 43){ i = 1; }
+        let acc:long=0;
+        while(i < text.length){
+            let ch=text[i];
+            if(ch < 48 || ch > 57){ break; }
+            let d:long=ch - 48;
+            if(neg){ acc = acc * 10 - d; }
+            else{ acc = acc * 10 + d; }
+            i++;
+        }
+        return acc;
+    }
+    function parseInt(text:string):int {
+        return bridgeNarrow(this.parseLong(text));
+    }
+    private function scalarBits(ty:int, text:string):long {
+        if(ty == 1 || Ty.enumeration(ty)){ return bridgeZeroExtend(this.parseInt(text)); }
+        if(ty == 2){
+            if(text == "true"){ return 1; }
+            if(text == "false"){ return 0; }
+            throw "invalid boolean literal";
+        }
+        if(ty == 5){ return this.parseLong(text); }
+        if(ty == 7){ return 0; }
+        // ty == 6 (decimal) or ty == 8 (f32): preserve text verbatim for emitter
+        return 0;
+    }
+    private function scalar(r:WordReader, ty:int):Initial {
+        let v=Model.initial(0);
+        v.ty = ty;
+        v.text = this.units(r);
+        if(ty != 4){ v.bits = this.scalarBits(ty, v.text); }
+        return v;
+    }
+    private function initializer(r:WordReader, depth:int):Initial {
+        if(depth >= 32){ throw "initializer depth limit"; }
+        let tag=this.take(r);
+        if(tag == 0){ return this.scalar(r, this.ty(r)); }
+        let v=Model.initial(tag);
+        if(tag == 1){ v.bits = bridgeZeroExtend(this.index(r)); return v; }
+        if(tag != 2 && tag != 3){ throw "invalid PGI initializer tag"; }
+        let n=this.count(r, tag == 2 ? 262144 : 64);
+        for(i in 0..n){
+            if(tag == 3){ v.fields.push(this.name(r)); }
+            v.items.push(this.initializer(r, depth + 1));
+        }
+        return v;
+    }
+    private function globalVar(r:WordReader):Global {
+        let nm=this.name(r);
+        let t=this.ty(r);
+        let g:Global={name:nm, ty:t, value:this.initializer(r, 0)};
+        return g;
+    }
+    private function alias(name:string):string {
+        let at= -1;
+        for(i in 1..name.length){
+            if(name[i - 1] == 58 && name[i] == 58){ at = i + 1; }
+        }
+        if(at < 0 || at >= name.length){ throw "invalid PGI function name"; }
+        return StringUtils.substring(name, at, name.length);
+    }
+    private function opFirst(r:WordReader, q:Op):void {
+        let tag=q.tag;
+        if(tag == 1 || tag == 2){
+            q.bits = bridgeZeroExtend(this.take(r));
+            q.x = tag;
+            return;
+        }
+        if(tag == 3 || tag == 4 || tag == 11){ q.x = this.index(r); return; }
+        if(tag == 10){ q.text = this.units(r); return; }
+        if(tag >= 15){ q.x = this.take(r); q.y = this.ty(r); return; }
+        q.x = this.ty(r);
+        if(tag == 5 || tag == 6 || tag == 13 || tag == 14){ q.y = this.index(r); }
+    }
+    private function opMiddle(r:WordReader, q:Op):void {
+        let k=q.tag;
+        if((k >= 20 && k <= 23) || k == 33 || k == 34){ return; }
+        if(k == 24 || k == 25){ q.x = this.ty(r); return; }
+        if(k == 26 || k == 27){
+            let lo=this.take(r);
+            let hi=this.take(r);
+            q.bits = bridgeI64Bits(hi, lo);
+            q.x = k - 21;
+            return;
+        }
+        if(k == 30){
+            q.x = this.ty(r);
+            q.text = this.units(r);
+            q.bits = this.scalarBits(q.x, q.text);
+            return;
+        }
+        if(k == 29){
+            q.x = this.take(r);
+            if(q.x < -1){ throw "invalid handler"; }
+            return;
+        }
+        q.x = this.index(r);
+        if(k == 28){ q.y = this.index(r); }
+        if(k == 35 && (q.x > 50 || q.x == 36 || q.x == 37)){ throw "invalid numeric intrinsic"; }
+    }
+    private function opExtended(r:WordReader, q:Op):void {
+        let k=q.tag;
+        if(k == 36){
+            q.x = this.ty(r);
+            q.bits = bridgeZeroExtend(this.index(r));
+            return;
+        }
+        if(k == 40 || k == 43 || k == 47){ q.x = this.index(r); return; }
+        if(k == 42 || k == 44){
+            q.x = this.index(r);
+            q.y = this.index(r);
+            if(k == 44){ q.z = this.count(r, 1); }
+            return;
+        }
+        q.x = this.ty(r);
+        q.y = this.take(r);
+        if(q.y < 0 && k != 41 && k != 46){ throw "invalid PGI operand"; }
+    }
+    private function op(r:WordReader):Op {
+        let tag=this.take(r);
+        if(tag < 1 || tag > 47){ throw "invalid PGI opcode"; }
+        let q=Model.op(tag);
+        if(tag <= 16){ this.opFirst(r, q); }
+        else if(tag <= 35){ this.opMiddle(r, q); }
+        else{ this.opExtended(r, q); }
+        return q;
+    }
+    private function readSection(r:WordReader, p:Program, left:int, endOff:int):int {
+        let cnt=this.count(r, 16384);
+        if(cnt == 0 || cnt > left){ throw "invalid PGI section count"; }
+        let words=this.index(r);
+        let secBytes=this.index(r);
+        let prefix=this.name(r);
+        let secIdx=p.sections.length;
+        let sec:Section={offset:endOff, bytesLen:secBytes, words:words, prefix:prefix, methodIds:[]};
+        let wordCursor=0;
+        for(i in 0..cnt){
+            let suffix=this.name(r);
+            let fname=prefix + suffix;
+            let f=Model.func(p.methods.length, fname, this.alias(fname), secIdx);
+            f.visibility = this.index(r);
+            if(f.visibility > 2){ throw "invalid visibility"; }
+            f.result = this.ty(r);
+            f.params = this.count(r, 16);
+            f.line = this.index(r);
+            f.pre = this.count(r, 256);
+            f.post = this.count(r, 256);
+            for(pi in 0..f.params){ f.names.push(this.name(r)); }
+            let width=this.index(r);
+            let tail=this.index(r);
+            let nOps=this.index(r);
+            f.width = width;
+            f.declaredOps = nOps;
+            let tailStart=r.at;
+            f.locals = this.types(r, 256);
+            if(f.locals.length < f.params){ throw "PGI missing parameters"; }
+            let defN=this.count(r, f.params);
+            for(di in f.params - defN..f.params){
+                let dty=f.locals[di];
+                if(Ty.sum(dty)){ f.defaults.push(this.initializer(r, 0)); }
+                else{ f.defaults.push(this.scalar(r, dty)); }
+            }
+            if(p.strict){
+                let modeN=this.count(r, f.locals.length);
+                for(mi in 0..modeN){
+                    f.slots.push(this.index(r));
+                    f.modes.push(this.index(r));
+                    f.bindings.push(this.name(r));
+                }
+                let lineN=this.count(r, 8192);
+                for(li in 0..lineN){
+                    f.lines.push(this.index(r));
+                    f.lines.push(this.index(r));
+                }
+            }
+            if(r.at - tailStart != tail){ throw "invalid PGI signature tail length"; }
+            sec.methodIds.push(f.id);
+            p.methods.push(f);
+            if(f.visibility == 1){
+                let en:Entry={alias:f.alias, methodId:f.id};
+                p.entries.push(en);
+            }
+            wordCursor = wordCursor + width;
+        }
+        if(wordCursor != words){ throw "PGI section word length mismatch"; }
+        p.sections.push(sec);
+        return left - cnt;
+    }
+    private function readMetadata(r:WordReader, p:Program):void {
+        let extraRecs=this.count(r, 900);
+        for(i in 0..extraRecs){ p.records.push(this.record(r)); }
+        let opqN=this.count(r, p.records.length);
+        for(i in 0..opqN){
+            let rid=this.index(r);
+            p.records[rid].opaque = true;
+        }
+        let enumN=this.count(r, 1000);
+        for(i in 0..enumN){
+            let e=Model.fields(this.name(r));
+            let mc=this.count(r, 256);
+            for(j in 0..mc){ e.names.push(this.name(r)); }
+            p.enums.push(e);
+        }
+        let sumN=this.count(r, 1000);
+        for(i in 0..sumN){ p.sums.push(this.types(r, 8)); }
+        let sigN=this.count(r, 1000);
+        for(i in 0..sigN){
+            let ts=this.types(r, 16);
+            let res=this.ty(r);
+            let sig:Signature={types:ts, result:res};
+            p.signatures.push(sig);
+        }
+        let clN=this.count(r, 16384);
+        for(i in 0..clN){
+            let cty=this.ty(r);
+            let tgt=this.index(r);
+            let caps=this.types(r, 16);
+            let cl:Closure={ty:cty, target:tgt, captures:caps};
+            p.closures.push(cl);
+        }
+        let flN=this.count(r, p.methods.length);
+        for(i in 0..flN){
+            let fid=this.index(r);
+            let mask=this.index(r);
+            let mf=p.methods[fid];
+            if((mask & 1) != 0){ mf.owner = this.ty(r); }
+            mf.factory = (mask & 2) != 0;
+            mf.derived = (mask & 4) != 0;
+            mf.tasks = (mask & 8) != 0;
+        }
+        let lcN=this.count(r, p.methods.length);
+        for(i in 0..lcN){ p.lifecycle.push(this.index(r)); }
+        let efN=this.count(r, 256);
+        for(i in 0..efN){
+            let ef:Effect={slot:this.index(r), target:this.index(r)};
+            p.effects.push(ef);
+        }
+    }
+    function decode(data:int[]):Program {
+        if(data.length < 12 || data[0] != 80 || data[1] != 71 || data[2] != 73 || data[3] != 5){
+            throw "PGR5001: invalid PGI header";
+        }
+        let dirBytes=this.fixedU32(data, 4);
+        let dirWords=this.fixedU32(data, 8);
+        if(dirBytes < dirWords || dirWords < 1){ throw "invalid PGI directory span"; }
+        let p=Model.program(data.length);
+        p.indexBytes = 12 + dirBytes;
+        p.dirWords = dirWords;
+        let dirData=this.lebWords(data, 12, dirBytes, dirWords);
+        let r:WordReader={data:dirData, at:0};
+        p.strict = this.count(r, 1) == 1;
+        let recN=this.count(r, 900);
+        for(i in 0..recN){ p.records.push(this.record(r)); }
+        let globN=this.count(r, 4096);
+        for(i in 0..globN){ p.globals.push(this.globalVar(r)); }
+        let left=this.count(r, 16384);
+        if(left == 0){ throw "empty PGI method table"; }
+        let endOff=p.indexBytes;
+        while(left > 0){
+            left = this.readSection(r, p, left, endOff);
+            let sec=p.sections[p.sections.length - 1];
+            endOff = endOff + sec.bytesLen;
+        }
+        this.readMetadata(r, p);
+        if(r.at != dirData.length){ throw "trailing PGI index data"; }
+        if(endOff != data.length){ throw "PGI image length mismatch"; }
+        for(sec of p.sections){
+            let secWords=this.lebWords(data, sec.offset, sec.bytesLen, sec.words);
+            let cursor=0;
+            for(mid of sec.methodIds){
+                let f=p.methods[mid];
+                let sliceWords=secWords.slice(cursor, cursor + f.width);
+                cursor = cursor + f.width;
+                let mr:WordReader={data:sliceWords, at:0};
+                for(oi in 0..f.declaredOps){ f.code.push(this.op(mr)); }
+                if(mr.at != sliceWords.length){ throw "trailing words in method body"; }
+            }
+        }
+        return p;
+    }
+}
+
+export {Decoder, WordReader}

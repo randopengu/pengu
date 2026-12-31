@@ -1,3 +1,4 @@
+import {Instances,InstanceStream} from "./instances.pg";
 import {GL} from "./gl.pg";
 import {Shaders} from "./program.pg";
 import {Texture,Target} from "./texture.pg";
@@ -5,15 +6,16 @@ import {Resources,Assets} from "./resources.pg";
 import {Memory} from "../../native/sys/memory.pg";
 
 struct Scene {
-    vao:int,vbo:int,bytes:int,vertices:int,maps:int[],target:Target,programs:int[]
+    vao:int,vbo:int,bytes:int,vertices:int,maps:int[],target:Target,programs:int[],stream:InstanceStream
 }
 component Graphics {
     function create(r:Assets):Scene {
-        let s:Scene={vao:0,vbo:0,bytes:0,vertices:0,maps:arrayFill(16,0),
+        let s:Scene={stream:Instances.empty(),vao:0,vbo:0,bytes:0,vertices:0,maps:arrayFill(16,0),
             target:Texture.empty(),programs:arrayFill(r.programs.length,0)};
         return s;
     }
     function close(s:Scene):void {
+        Instances.close(s.stream);
         GL.glUseProgram(0);
         GL.glDeleteVertexArrays(1,GL.slot(s.vao));
         GL.glDeleteBuffers(1,GL.slot(s.vbo));
@@ -37,7 +39,7 @@ component Graphics {
         if(!bridgeU32Lt(slot,16) || !bridgeU32Lt(n-1,4) || !bridgeU32Lt(stride-1,4096)){
             throw "invalid vertex attribute";
         }
-        if(offset<0 || offset>stride-4*n || s.bytes<=0){throw "invalid vertex attribute";}
+        if(s.stream.elements!=0 || offset<0 || offset>stride-4*n || s.bytes<=0){throw "invalid vertex attribute";}
         GL.glEnableVertexAttribArray(slot);
         GL.glVertexAttribPointer(slot,n,5126,0,stride,offset);
         let max=s.bytes/stride;
@@ -49,8 +51,8 @@ component Graphics {
     }
     function asset(s:Scene,r:Assets,m:string,p:int[]):int {
         let id=p[0];
-        if(m=="texture"){
-            let map=Texture.upload(r,p);
+        if(m=="texture" || m=="floatTexture"){
+            let map=m=="floatTexture"?Texture.floats(r,p):Texture.upload(r,p);
             if(s.maps[id]!=0){GL.glDeleteTextures(1,GL.slot(s.maps[id]));}
             s.maps[id]=map;
         }else if(m=="program"){
@@ -70,9 +72,11 @@ component Graphics {
         this.flag(3042,mode);
         if(mode!=0){GL.glBlendFunc(770,mode==1?771:1);}
     }
-    function triangles(s:Scene,first:int,n:int):void {
+    function checkRange(s:Scene,first:int,n:int):void {
         if(s.vertices==2147483647 || first<0 || n<0 || n>s.vertices-first){throw "invalid draw range";}
-        GL.glDrawArrays(4,first,n);
+    }
+    function triangles(s:Scene,first:int,n:int):void {
+        this.checkRange(s,first,n);GL.glDrawArrays(4,first,n);
     }
     function vector(p:int[],bits:bool):void {
         if(bits){
@@ -97,6 +101,14 @@ component Graphics {
         let a=p[0];let b=p[1];let c=p[2];let d=p[3];
         if(m=="vertexBuffer"){this.vertexBuffer(s,r,a,b);}
         else if(m=="attribute"){this.attribute(s,a,b,c,d);}
+        else if(m=="instanceBuffer"){Instances.create(s.stream,s.vbo,a,b);}
+        else if(m=="instanceAttribute"){Instances.attribute(s.stream,s.vbo,a,b,c);}
+        else if(m=="instanceRange"){Instances.append(s.stream,r,a,b);}
+        else if(m=="drawInstances"){this.checkRange(s,a,b);Instances.draw(s.stream,s.vbo,a,b,false);}
+        else if(m=="elementBuffer"){Instances.indices(s.stream,r,a,b,s.vertices);}
+        else if(m=="indexedInstances" || m=="indexedTriangles"){
+            Instances.fromIndices(s.stream,s.vbo,a,b,m=="indexedInstances");
+        }
         else if(m=="uniformInt"){GL.glUniform1i(a,b);}
         else if(m=="vector" || m=="vectorReal"){this.vector(p,m=="vectorReal");}
         else if(m=="renderTo"){Texture.begin(s.target,a,b,c);}

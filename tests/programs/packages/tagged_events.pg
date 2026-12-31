@@ -1,0 +1,18 @@
+export struct Pos { x:int, y:int }
+
+export enum Dir { North, South, East, West }
+
+export enum Event {
+    Quit,
+    Write(text:string),
+    Move { x:int, y:int },
+    Color(int, int, int),
+    Jump { at:Pos, steps:int[] },
+}
+
+enum LocalEv {
+    Zero,
+    Add { a:int, b:int },
+}
+
+export {LocalEv}

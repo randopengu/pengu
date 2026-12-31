@@ -24,6 +24,7 @@ component Bindings {
         if(!this.registered(c,f)){Context.fail(c,1105);}
     }
     function task(c:C,device:int):void {
+        if(c.web && c.profile==1 && device== -1){return;}
         if(device!=0){Context.fail(c,313);}
     }
     function prefix(c:C):int {

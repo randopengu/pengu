@@ -1,3 +1,4 @@
+import {BigInts} from "./bigints.pg";
 import {C, Context} from "./context.pg";
 import {Write} from "./write.pg";
 import {Chars} from "./chars.pg";
@@ -8,6 +9,7 @@ import {ModelTable} from "./model.pg";
 component Values {
     function primitive(c:C,k:int,want:int):int {
         if(k==1 || k==3){return this.number(c,want);}
+        if(k==5){return BigInts.literal(c);}
         if(k==4){Write.fragment(c);return 4;}
         if(k==2){Write.op(c,10);Write.quoted(c);return 4;}
         if(Context.eat(c,208)){Write.one(c,2,1);return 2;}
@@ -15,26 +17,32 @@ component Values {
         Context.fail(c,168);
         return 0;
     }
-    function cast(c:C,ty:int):int {
-        let to=Types.single(c,false);
-        if(ModelTable.unionType(ty)){Unions.convert(c,ty,to,39);return to;}
+    private function numericCast(c:C,ty:int,to:int):int {
+        if(ty==1 && (to==5 || to==6 || to==8)){Write.one(c,25,to);return to;}
+        if(ty==5 && (to==6 || to==8)){Write.two(c,45,ty,to);return to;}
         if(ty==8 || to==8){return Operators.widen(c,to,ty);}
         Context.fail(c,340);
         return 0;
     }
-
-    function moreDigits(c:C,i:int):bool {
-        return i+1<c.src.length && Chars.digit(c.src[i+1]);
+    function cast(c:C,ty:int):int {
+        let to=Types.single(c,false);
+        if(ModelTable.unionType(ty)){Unions.convert(c,ty,to,39);return to;}
+        if(ty==to){return to;}
+        return this.numericCast(c,ty,to);
     }
-    function numeric(c:C,at:int,negative:bool):int {
+
+    function moreDigits(src:int[],i:int):bool {
+        return i+1<src.length && Chars.digit(src[i+1]);
+    }
+    function numeric(c:C,src:int[],at:int,negative:bool):int {
         let i=at;
         let limit=7;
         if(negative){limit=8;}
         let value=0;
-        while(i<c.src.length && Chars.digit(c.src[i])){
-            let d=c.src[i]-48;
+        while(i<src.length && Chars.digit(src[i])){
+            let d=src[i]-48;
             if(value>214748364 || (value==214748364 && d>limit)){return 5;}
-            if(value==214748364 && d==8 && this.moreDigits(c,i)){return 5;}
+            if(value==214748364 && d==8 && this.moreDigits(src,i)){return 5;}
             value=value*10+d;
             i=i+1;
         }
@@ -45,7 +53,7 @@ component Values {
         let neg=c.tok[i]==45;
         if(neg){i=i+1;}
         let k=c.tok[i];
-        if(k==1){return this.numeric(c,c.at[i],neg);}
+        if(k==1){return this.numeric(c,c.sources[c.unitOf[i]],c.at[i],neg);}
         if(k==3){return 6;}
         if(!neg){
             if(k==300){return 7;}
@@ -76,18 +84,19 @@ component Values {
         return ty==1 && (want==5 || want==6);
     }
     function simple(c:C,at:int):void {
+        let src=c.sources[c.unitOf[at]];
         let i=c.at[at];
         let k=c.tok[at];
         let end=i;
-        if(k==208 || k==209){end=Chars.word(c.src,i,c.src.length);}
+        if(k==208 || k==209){end=Chars.word(src,i,src.length);}
         else{
-            while(end<c.src.length && Chars.digit(c.src[end])){end=end+1;}
+            while(end<src.length && Chars.digit(src[end])){end=end+1;}
             if(k==3){
                 end=end+1;
-                while(end<c.src.length && Chars.digit(c.src[end])){end=end+1;}
+                while(end<src.length && Chars.digit(src[end])){end=end+1;}
             }
         }
-        Write.data(c,c.src,i,end);
+        Write.data(c,src,i,end);
     }
     function raw(c:C,at:int):void {
         if(c.tok[at]==2){

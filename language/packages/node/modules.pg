@@ -1,0 +1,7 @@
+// A module is another SDK-compiled Pengu program. The host resolves an
+// immutable .pg file, runs its initializer once, and returns a local handle.
+// Call sites declare their own typed NodeLink wasm imports (see docs/APPS.md).
+component NodeModules {
+    async wasm function open(name:string,digest:string,initializer:string):int;
+}
+export {NodeModules}

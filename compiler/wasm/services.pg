@@ -14,6 +14,17 @@ component Services {
         c.ext.services[id]=c.methods.length;
         c.methods.push(f);
     }
+    function bindMath(c:C):void {
+        let j=0;
+        while(j<13){
+            if((c.ext.logging & (1<<(8+j)))!=0){
+                let args:int[]=[6];
+                if(j==2 || j==3 || j>=10){args=[6,6];}
+                this.add(c,12+j,args,6);
+            }
+            j=j+1;
+        }
+    }
     function bind(c:C):void {
         c.unit=0;
         c.pos=c.first[0];
@@ -22,6 +33,7 @@ component Services {
             if((c.ext.logging & (1<<i))!=0){this.add(c,i,[i],3);}
             i=i+1;
         }
+        this.bindMath(c);
         let flags=c.ext.parallel;
         if(c.profile==1 && (flags&3)!=0){this.add(c,11,[1,1,1],1);}
         if(c.profile!=2){return;}
@@ -36,7 +48,11 @@ component Services {
         let names:string[]=["","__console_log_int","__console_log_bool","","__console_log_units",
             "__console_log_i64","__console_log_float","__pengu_native_map_into",
             "__pengu_native_parallel_map_reduce","__pengu_native_async_spawn","__pengu_native_async_await",
-            "__pengu_dispatch"];
+            "__pengu_dispatch",
+            "__pengu_f32_sin","__pengu_f32_cos","__pengu_f32_hypot",
+            "__pengu_f32_powf","__pengu_f32_asin","__pengu_f32_exp",
+            "__pengu_f64_sin","__pengu_f64_cos","__pengu_f64_asin",
+            "__pengu_f64_acos","__pengu_f64_atan2","__pengu_f64_powf","__pengu_f32_atan2"];
         Bytes.name(w,"env");Bytes.name(w,names[id]);
     }
     function call(w:W,id:int):void {

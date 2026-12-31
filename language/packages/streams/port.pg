@@ -1,11 +1,116 @@
 // Borrow a word buffer per call. The header contains the operation,
 // handle (mode index on open), and a byte offset in low / high words.
 // A path uses UTF-16. A data transfer uses one unsigned byte per word.
+import {ByteText} from "../binary/index.pg";
+
 component StreamPort {
     host(502) function request(frame:int[]):int;
 }
 
 component FilePort {
+    state { invalidPath:bool=false; invalidText:bool=false; }
+    private function request(frame:int[]):int {
+        this.invalidPath=false;this.invalidText=false;
+        return StreamPort.request(frame);
+    }
+    function directory(frame:int[]):int {
+        if(frame.length<4 || frame[0]<7 || frame[0]>9){throw "Invalid directory request";}
+        let result=this.request(frame);
+        if(result<0){throw this.error();}
+        return result;
+    }
+    private function pathCapacity(op:int,n:int):int {
+        let capacity=op==10 && n<4096?4096:n;
+        if(op==14 && n<2){capacity=2;}
+        if(op==15){capacity=8192;}
+        return capacity;
+    }
+    private function pathRequest(op:int,path:string):int[] {
+        let n=path.length;
+        let frame=this.packet(op,n,0,this.pathCapacity(op,n));
+        for(i in 0..n){
+            if(path[i]==0){throw "Interior NUL in process path";}
+            frame[4+i]=path[i];
+        }
+        let result=this.request(frame);
+        if(frame[3]!=1){throw "Process path request rejected: "+this.error();}
+        if(op!=12 && result>frame.length-4){throw "Invalid process path response";}
+        frame[2]=result;
+        return frame;
+    }
+    function resolvePath(path:string):int[] {
+        let frame=this.pathRequest(10,path);
+        let n=frame[2];
+        if(n==0){throw "Expected a resolved path";}
+        if(n<0){return [n];}
+        return frame.slice(4,4+n);
+    }
+    private function pathKind(path:string):int {
+        for(i in 0..path.length){if(path[i]==0){return 0;}}
+        let frame=this.pathRequest(14,path);
+        if(frame[2]<0 || frame[2]>2){throw "Invalid path type";}
+        return frame[2];
+    }
+    function isFile(path:string):bool {return this.pathKind(path)==1;}
+    function isDir(path:string):bool {return this.pathKind(path)==2;}
+    function currentExecutable():int[] {
+        let frame=this.pathRequest(15,"");
+        let n=frame[2];
+        if(n==0){throw "Expected an executable path";}
+        if(n<0){return [n];}
+        return frame.slice(4,4+n);
+    }
+    function setDirectory(path:string):int {
+        let frame=this.pathRequest(11,path);
+        if(frame[2]>0){throw "Invalid chdir response";}
+        return frame[2];
+    }
+    private function readChunk(frame:int[],id:int):int {
+        frame[0]=13;frame[1]=id;frame[2]=0;frame[3]=0;
+        let n=this.request(frame);
+        if(frame[3]!=1){throw "File read request rejected: "+this.error();}
+        if(n>frame.length-4){throw "Invalid read byte count";}
+        return n;
+    }
+    function readBytes(path:string):int[] {
+        let openFrame=this.pathRequest(12,path);
+        let handle=openFrame[2];
+        if(handle<0){return [handle];}
+        if(handle==0){throw "Invalid read handle";}
+        let data:int[]=[];
+        try{
+            let frame=this.packet(13,handle,0,32768);
+            let n=this.readChunk(frame,handle);
+            while(n>0){
+                for(i in 0..n){data.push(frame[i+4]);}
+                n=this.readChunk(frame,handle);
+            }
+            if(n<0){return [n];}
+        }finally{if(this.close(handle)!=0){throw this.error();}}
+        return data;
+    }
+    function readTextBytes(path:string):int[] {
+        let bytes=this.readBytes(path);
+        if(bytes.length==0 || bytes[0]<0){return bytes;}
+        // Validate the entire byte stream so a code point may straddle two reads.
+        try{ByteText.decode(bytes);}
+        catch(e){
+            if(!e.startsWith("Invalid UTF-8") && e!="Overlong UTF-8"){throw e;}
+            this.invalidText=true;
+            return [-2147483647];
+        }
+        return bytes;
+    }
+    function unlink(path:string):int {
+        this.invalidPath=true;
+        if(path.length<1 || path.length>1048576){return -1;}
+        let frame=this.packet(6,0,0,path.length);
+        for(i in 0..path.length){
+            if(path[i]==0){return -1;}
+            frame[4+i]=path[i];
+        }
+        return this.request(frame);
+    }
     private function packet(op:int,id:int,at:long,n:int):int[] {
         if(at<0 || at>9007199254740991){throw "Invalid file offset";}
         if(n<0 || n>1048576){throw "File transfer exceeds 1 MiB";}
@@ -22,7 +127,7 @@ component FilePort {
             if(path[i]==0){throw "Invalid file path";}
             frame[4+i]=path[i];
         }
-        return StreamPort.request(frame);
+        return this.request(frame);
     }
     function transfer(frame:int[],op:int,id:int,at:long,n:int):int {
         if(at<0 || at>9007199254740991){throw "Invalid file offset";}
@@ -30,22 +135,24 @@ component FilePort {
         if(frame.length!=4+n){frame.resize(4+n,0);}
         frame[0]=op;frame[1]=id;
         frame[2]=bridgeNarrow(at);frame[3]=bridgeNarrow(at>>32);
-        let count=StreamPort.request(frame);
+        let count=this.request(frame);
         if(count<0){throw this.error();}
         if(count>n){throw "Invalid file transfer count";}
         return count;
     }
     function size(id:int,frame:int[]):long {
         frame[0]=4;frame[1]=id;frame[2]=0;frame[3]=0;
-        if(StreamPort.request(frame)<0){throw this.error();}
+        if(this.request(frame)<0){throw this.error();}
         return bridgeI64Bits(frame[3],frame[2]);
     }
-    function close(id:int):int {return StreamPort.request([5,id,0,0]);}
+    function close(id:int):int {return this.request([5,id,0,0]);}
     function error():string {
-        let n=StreamPort.request([0,0,0,0]);
+        if(this.invalidText){return "stream did not contain valid UTF-8";}
+        if(this.invalidPath){return "Invalid file path";}
+        let n=this.request([0,0,0,0]);
         if(n<=0 || n>65536){return "File operation failed";}
         let frame=this.packet(0,0,0,n);
-        if(StreamPort.request(frame)!=n){return "File error transfer failed";}
+        if(this.request(frame)!=n){return "File error transfer failed";}
         return StringUtils.fromUnits(frame.slice(4));
     }
 }

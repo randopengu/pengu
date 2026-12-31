@@ -1,0 +1,319 @@
+// Identifier sanitization, naming context, and literal/type formatting.
+import {Program, Initial, Ty, Tables} from "./model.pg";
+
+struct Naming {
+    componentName:string,
+    recordNames:string[],
+    recordFields:string[][],
+    enumNames:string[],
+    enumMembers:string[][],
+    globalNames:string[],
+    methodNames:string[]
+}
+
+component Fmt {
+    private function isIdentChar(ch:int):bool {
+        return (ch >= 65 && ch <= 90) || (ch >= 97 && ch <= 122) || (ch >= 48 && ch <= 57) || ch == 95;
+    }
+    private function isDigit(ch:int):bool { return ch >= 48 && ch <= 57; }
+    function sanitize(raw:string, fallback:string):string {
+        let units:int[]=[];
+        for(i in 0..raw.length){
+            let ch=raw[i];
+            units.push(this.isIdentChar(ch) ? ch : 95);
+        }
+        let s=units.length == 0 ? fallback : StringUtils.fromUnits(units);
+        if(this.isDigit(s[0])){ s = "_" + s; }
+        if(Tables.isKeyword(s)){ s = "_" + s; }
+        return s;
+    }
+    function containsStr(list:string[], key:string):bool {
+        for(s of list){ if(s == key){ return true; } }
+        return false;
+    }
+    function containsInt(list:int[], key:int):bool {
+        for(v of list){ if(v == key){ return true; } }
+        return false;
+    }
+    function uniqueNames(rawNames:string[], fallback:string):string[] {
+        let out:string[]=[];
+        for(i in 0..rawNames.length){
+            let base=this.sanitize(rawNames[i], fallback + "_" + StringUtils.intToString(i));
+            let cand=base;
+            let k=2;
+            while(this.containsStr(out, cand)){
+                cand = base + "_" + StringUtils.intToString(k);
+                k++;
+            }
+            out.push(cand);
+        }
+        return out;
+    }
+    private function hexDigit(n:int):int {
+        return n < 10 ? 48 + n : 87 + n;
+    }
+    function quote(s:string):string {
+        let out:int[]=[34];
+        for(i in 0..s.length){
+            let ch=s[i];
+            if(ch == 92){ out.push(92); out.push(92); }
+            else if(ch == 34){ out.push(92); out.push(34); }
+            else if(ch == 10){ out.push(92); out.push(110); }
+            else if(ch == 13){ out.push(92); out.push(114); }
+            else if(ch == 9){ out.push(92); out.push(116); }
+            else if(ch < 32 || ch == 127){
+                out.push(92); out.push(117);
+                out.push(this.hexDigit((ch >> 12) & 15));
+                out.push(this.hexDigit((ch >> 8) & 15));
+                out.push(this.hexDigit((ch >> 4) & 15));
+                out.push(this.hexDigit(ch & 15));
+            }else{
+                out.push(ch);
+            }
+        }
+        out.push(34);
+        return StringUtils.fromUnits(out);
+    }
+    function longExpr(val:long):string {
+        let lo=bridgeNarrow(val);
+        let hi=bridgeNarrow(val >> 32);
+        let minI64=bridgeI64Bits(-2147483648, 0);
+        if(val == minI64){ return "bridgeI64Bits(-2147483648, 0)"; }
+        if(val >= -2147483648 && val <= 2147483647){
+            return "(" + StringUtils.longToString(val) + " as long)";
+        }
+        return "bridgeI64Bits(" + StringUtils.intToString(hi) + ", " + StringUtils.intToString(lo) + ")";
+    }
+    function f64Expr(bits:long):string {
+        let hi=bridgeNarrow(bits >> 32);
+        let lo=bridgeNarrow(bits);
+        if(hi == 0 && lo == 0){ return "0.0"; }
+        return "bridgeF64Bits(" + StringUtils.intToString(hi) + ", " + StringUtils.intToString(lo) + ")";
+    }
+    function f32Expr(bits:long):string {
+        return "bridgeF32Bits(" + StringUtils.intToString(bridgeNarrow(bits)) + ")";
+    }
+    function dotTail(alias:string):string {
+        let at=0;
+        for(i in 0..alias.length){
+            if(alias[i] == 46){ at = i + 1; }
+        }
+        return StringUtils.substring(alias, at, alias.length);
+    }
+    function dotHead(alias:string):string {
+        for(i in 0..alias.length){
+            if(alias[i] == 46){ return StringUtils.substring(alias, 0, i); }
+        }
+        return "";
+    }
+    function buildNaming(p:Program):Naming {
+        let recRaw:string[]=[];
+        let recFields:string[][]=[];
+        for(r of p.records){
+            recRaw.push(r.name);
+            recFields.push(this.uniqueNames(r.names, "field"));
+        }
+        let recNames=this.uniqueNames(recRaw, "Record");
+        let enumRaw:string[]=[];
+        let enumMembers:string[][]=[];
+        for(e of p.enums){
+            enumRaw.push(e.name);
+            enumMembers.push(this.uniqueNames(e.names, "Variant"));
+        }
+        let enumNames=this.uniqueNames(enumRaw, "Enum");
+        let globRaw:string[]=[];
+        for(g of p.globals){ globRaw.push(g.name); }
+        let globNames=this.uniqueNames(globRaw, "state");
+
+        // Count short method names to keep unique ones short
+        let mNames:string[]=[];
+        let used:string[]=[];
+        for(f of p.methods){
+            let shortName=this.dotTail(f.alias);
+            let count=0;
+            for(g of p.methods){
+                if(this.dotTail(g.alias) == shortName){ count++; }
+            }
+            let raw=count == 1 ? shortName : StringUtils.replaceAll(f.alias, ".", "_");
+            let cand=this.sanitize(raw, "fn_" + StringUtils.intToString(f.id));
+            if(this.containsStr(used, cand)){
+                cand = this.sanitize(StringUtils.replaceAll(f.alias, ".", "_") + "_" + StringUtils.intToString(f.id), "fn");
+            }
+            let base=cand;
+            let k=2;
+            while(this.containsStr(used, cand)){
+                cand = base + "_" + StringUtils.intToString(k);
+                k++;
+            }
+            used.push(cand);
+            mNames.push(cand);
+        }
+        let comp="Decompiled";
+        if(p.entries.length > 0){
+            let h=this.dotHead(p.entries[0].alias);
+            if(h.length > 0){ comp = this.sanitize(h, "Decompiled"); }
+        }else if(p.methods.length > 0){
+            let h=this.dotHead(p.methods[0].alias);
+            if(h.length > 0){ comp = this.sanitize(h, "Decompiled"); }
+        }
+        if(this.containsStr(recNames, comp) || this.containsStr(enumNames, comp)){
+            comp = comp + "Module";
+        }
+        let nm:Naming={
+            componentName:comp, recordNames:recNames, recordFields:recFields,
+            enumNames:enumNames, enumMembers:enumMembers,
+            globalNames:globNames, methodNames:mNames
+        };
+        return nm;
+    }
+    function tyName(ctx:Naming, p:Program, t:int, wrapFn:bool):string {
+        let b=Ty.base(t);
+        let rk=Ty.rank(t);
+        let s="";
+        if(b <= 9){ s = Ty.primitive(b); }
+        else if(Ty.record(b)){ s = ctx.recordNames[Ty.ordinal(b)]; }
+        else if(Ty.enumeration(b)){ s = ctx.enumNames[Ty.ordinal(b)]; }
+        else if(Ty.sum(b)){
+            let members=p.sums[Ty.ordinal(b)];
+            let parts:string[]=[];
+            for(m of members){ parts.push(this.tyName(ctx, p, m, true)); }
+            if(parts.length == 2 && this.containsStr(parts, "null")){
+                let other=parts[1] == "null" ? parts[0] : parts[1];
+                s = other + "?";
+            }else{
+                s = StringUtils.join(parts, "|");
+            }
+            if(rk > 0){ s = "(" + s + ")"; }
+        }else if(Ty.callable(b)){
+            let sig=p.signatures[Ty.ordinal(b)];
+            let ps:string[]=[];
+            for(pt of sig.types){ ps.push(this.tyName(ctx, p, pt, false)); }
+            s = "(" + StringUtils.join(ps, ", ") + ")=>" + this.tyName(ctx, p, sig.result, false);
+            if(wrapFn || rk > 0){ s = "(" + s + ")"; }
+        }else{
+            s = "int";
+        }
+        for(i in 0..rk){ s = s + "[]"; }
+        return s;
+    }
+    function formatDecimalText(text:string):string {
+        if(text.length == 0){ return "0.0"; }
+        if(StringUtils.contains(text, ".") || StringUtils.contains(text, "e") || StringUtils.contains(text, "E")){
+            return text;
+        }
+        return text + ".0";
+    }
+    function formatInitial(ctx:Naming, p:Program, v:Initial, expectedTy:int):string {
+        if(v.kind == 0){
+            let t=v.ty;
+            if(t == 1){ return StringUtils.intToString(bridgeNarrow(v.bits)); }
+            if(t == 2){ return v.bits != 0 ? "true" : "false"; }
+            if(t == 4){ return this.quote(v.text); }
+            if(t == 5){ return this.longExpr(v.bits); }
+            if(t == 6){ return this.formatDecimalText(v.text); }
+            if(t == 7){ return "null"; }
+            if(t == 8){ return "(" + this.formatDecimalText(v.text) + " as f32)"; }
+            if(Ty.enumeration(t)){
+                let oi=Ty.ordinal(t);
+                let ov=bridgeNarrow(v.bits);
+                if(oi >= 0 && oi < ctx.enumNames.length && ov >= 0 && ov < ctx.enumMembers[oi].length){
+                    return ctx.enumNames[oi] + "." + ctx.enumMembers[oi][ov];
+                }
+                return StringUtils.intToString(ov);
+            }
+            return StringUtils.longToString(v.bits);
+        }
+        if(v.kind == 1){
+            if(Ty.enumeration(expectedTy)){
+                let oi=Ty.ordinal(expectedTy);
+                let ov=bridgeNarrow(v.bits);
+                if(oi >= 0 && oi < ctx.enumNames.length && ov >= 0 && ov < ctx.enumMembers[oi].length){
+                    return ctx.enumNames[oi] + "." + ctx.enumMembers[oi][ov];
+                }
+            }
+            return StringUtils.longToString(v.bits);
+        }
+        if(v.kind == 2){
+            if(Ty.sum(expectedTy) && v.items.length == 2){
+                let tag=v.items[0];
+                if(tag.kind == 1 || (tag.kind == 0 && tag.ty == 1)){
+                    let members=p.sums[Ty.ordinal(expectedTy)];
+                    let vidx=bridgeNarrow(tag.bits);
+                    if(vidx >= 0 && vidx < members.length){
+                        if(members[vidx] == 7){ return "null"; }
+                        return this.formatInitial(ctx, p, v.items[1], members[vidx]);
+                    }
+                }
+            }
+            let elemTy=Ty.rank(expectedTy) > 0 ? expectedTy - 1000 : 0;
+            let items:string[]=[];
+            for(it of v.items){ items.push(this.formatInitial(ctx, p, it, elemTy)); }
+            return "[" + StringUtils.join(items, ", ") + "]";
+        }
+        if(v.kind == 3){
+            let recTypes:int[]=[];
+            let recNames:string[]=[];
+            if(Ty.record(expectedTy)){
+                let rec=p.records[Ty.ordinal(expectedTy)];
+                recNames = rec.names;
+                recTypes = rec.types;
+            }
+            let pairs:string[]=[];
+            for(i in 0..v.items.length){
+                let fn=v.fields[i];
+                let ft=0;
+                for(j in 0..recNames.length){
+                    if(recNames[j] == fn){ ft = recTypes[j]; break; }
+                }
+                pairs.push(this.sanitize(fn, "field") + ": " + this.formatInitial(ctx, p, v.items[i], ft));
+            }
+            return "{" + StringUtils.join(pairs, ", ") + "}";
+        }
+        return "null";
+    }
+    function defaultValue(ctx:Naming, p:Program, t:int, seen:int[]):string {
+        if(t == 1){ return "0"; }
+        if(t == 2){ return "false"; }
+        if(t == 4){ return "\"\""; }
+        if(t == 5){ return "(0 as long)"; }
+        if(t == 6){ return "0.0"; }
+        if(t == 7){ return "null"; }
+        if(t == 8){ return "bridgeF32Bits(0)"; }
+        if(Ty.rank(t) > 0){ return "[]"; }
+        if(Ty.callable(t)){
+            let sig=p.signatures[Ty.ordinal(t)];
+            let ps:string[]=[];
+            for(i in 0..sig.types.length){
+                ps.push("_d" + StringUtils.intToString(i) + ": " + this.tyName(ctx, p, sig.types[i], false));
+            }
+            if(sig.result == 3){ return "((" + StringUtils.join(ps, ", ") + ") => { })"; }
+            return "((" + StringUtils.join(ps, ", ") + ") => " + this.defaultValue(ctx, p, sig.result, seen) + ")";
+        }
+        if(Ty.enumeration(t)){
+            let oi=Ty.ordinal(t);
+            if(ctx.enumMembers[oi].length > 0){
+                return ctx.enumNames[oi] + "." + ctx.enumMembers[oi][0];
+            }
+        }
+        if(Ty.record(t)){
+            let oi=Ty.ordinal(t);
+            if(this.containsInt(seen, oi)){ return "null"; }
+            let nextSeen=seen.slice(0, seen.length);
+            nextSeen.push(oi);
+            let rec=p.records[oi];
+            let fs:string[]=[];
+            for(i in 0..rec.types.length){
+                fs.push(ctx.recordFields[oi][i] + ": " + this.defaultValue(ctx, p, rec.types[i], nextSeen));
+            }
+            return "{" + StringUtils.join(fs, ", ") + "}";
+        }
+        if(Ty.sum(t)){
+            let members=p.sums[Ty.ordinal(t)];
+            for(m of members){ if(m == 7){ return "null"; } }
+            return this.defaultValue(ctx, p, members[0], seen);
+        }
+        return "0";
+    }
+}
+
+export {Naming, Fmt}

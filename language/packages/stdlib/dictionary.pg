@@ -1,0 +1,48 @@
+import { HashMap } from './hashmap';
+
+// A string-keyed dictionary keeps values in typed storage, including records
+// with callbacks. Only integer positions are ever compared by the hash table.
+component Dictionary<V> {
+    @instance state {
+        positions:HashMap<string,int>?=null;
+        names:string[]=[];
+        items:V[]=[];
+    }
+    function init():void {this.positions=HashMap<string,int>();}
+    private function index():HashMap<string,int> {return this.positions as HashMap<string,int>;}
+    function size():int {return this.names.length;}
+    function has(key:string):bool {return this.index().containsKey(key);}
+    function set(key:string,value:V):void {
+        let i=this.index().getOrDefault(key,-1);
+        if(i>=0){this.items[i]=value;return;}
+        this.index().put(key,this.items.length);
+        this.names.push(key);
+        this.items.push(value);
+    }
+    function get(key:string):V? {
+        let i=this.index().getOrDefault(key,-1);
+        if(i<0){return null;}
+        return this.items[i];
+    }
+    function requireKey(key:string):V {
+        let i=this.index().getOrDefault(key,-1);
+        if(i<0){throw "Missing dictionary key: "+key;}
+        return this.items[i];
+    }
+    function remove(key:string):bool {
+        let i=this.index().getOrDefault(key,-1);
+        if(i<0){return false;}
+        this.index().remove(key);
+        while(i+1<this.items.length){
+            this.items[i]=this.items[i+1];
+            this.names[i]=this.names[i+1];
+            this.index().put(this.names[i],i);
+            i=i+1;
+        }
+        this.items.pop();this.names.pop();
+        return true;
+    }
+    function keys():string[] {return this.names.slice(0,this.names.length);}
+    function values():V[] {return this.items.slice(0,this.items.length);}
+}
+export {Dictionary}

@@ -23,26 +23,44 @@ component Runner {
         if(o.debugJson){DebugReport.write(rt.r,o.rank);}
         else if(o.debugMap!=""){Console.report(rt.r,o.stepMode,o.rank);}
     }
-    function invoke(o:Options,rt:Session,id:int,last:bool):void {
+    function checkEntry(o:Options,result:int):void {
+        if(o.exitStatus && result!=1 && result!=3){throw "--exit-status requires an int or void entry";}
+    }
+    function commit(rt:Session):void {
+        Runtime.commit(rt);
+        for(line of rt.r.logs){IO.out(line);}
+    }
+    function publish(o:Options,rt:Session,result:int,value:long,last:bool):int {
+        let r=rt.r;
+        if(o.exitStatus){
+            let status=result==3?0:bridgeNarrow(value);
+            if(status<0 || status>255){throw "process status outside 0..255";}
+            this.commit(rt);
+            return status;
+        }
+        let w=Out.make(o.compilerImage?ImageLimit.packetBytes():16777216);
+        r.wire=this.outputLimit(o,result);
+        if(result!=3){Wire.write(w,r,result,value);}
+        this.commit(rt);
+        if(last && result!=3){Out.line(w,1);}
+        return 0;
+    }
+    function invoke(o:Options,rt:Session,id:int,last:bool):int {
         let r=rt.r;
         let f=r.p.methods[id];
+        this.checkEntry(o,f.result);
         Runtime.begin(rt,o.fuel);
         Wire.arguments(r,f,o.args,o.compilerInput,o.compilerImage);
         let value=Runtime.invoke(rt,id);
         this.debug(o,rt);
         if(r.status!=0){
-            if(o.debugMap!=""){return;}
+            if(o.debugMap!=""){return 1;}
             if(o.profile!=""){ProfileReport.write(rt,id);}
             let message=Text.failure(r);
             if(o.diagnose){Report.failure(r,message);}
             throw "PGR5002: "+message;
         }
-        let w=Out.make(o.compilerImage?ImageLimit.packetBytes():16777216);
-        r.wire=this.outputLimit(o,f.result);
-        if(f.result!=3){Wire.write(w,r,f.result,value);}
-        Runtime.commit(rt);
-        for(line of r.logs){IO.out(line);}
-        if(last && f.result!=3){Out.line(w,1);}
+        return this.publish(o,rt,f.result,value,last);
     }
     function outputLimit(o:Options,result:int):int {
         if(!o.compilerOutput){return 262144;}
@@ -51,19 +69,22 @@ component Runner {
     }
     function execute(o:Options):int {
         let context=Devices.open(o.sqlite,o.files,o.stdio);
+        if(o.processDirectory){Devices.enableDirectory(context);}
         try{return this.withDevice(o,Devices.service(),context);}
         finally{Devices.close(context);}
     }
-    function repeat(o:Options,rt:Session,id:int,ns:long):void {
+    function repeat(o:Options,rt:Session,id:int,ns:long):int {
+        let code=0;
         let samples=Timings.create(o.stats?o.repeat:0);
         let mark=Arena.mark();
         for(i in 0..o.repeat){
-            this.invoke(o,rt,id,i==o.repeat-1);
+            code=this.invoke(o,rt,id,i==o.repeat-1);
             if(o.stats){Timings.record(samples,rt.tier,rt.execNs);}
             Arena.release(mark);
         }
         if(o.profile!=""){ProfileReport.write(rt,id);}
         if(o.stats){Report.stats(rt,id,ns,samples);}
+        return code;
     }
     function withDevice(o:Options,service:long,context:long):int {
         let start=IO.nanos();
@@ -74,11 +95,12 @@ component Runner {
         try{
             for(line of rt.startup){IO.out(line);}
             let id=Model.resolve(p,o.name);
+            if(o.compilerInput || o.compilerImage){rt.r.maxDepth=256;}
             if(o.profile!=""){ProfileReport.open(rt.r,o.profile,o.functionsOnly==false);}
             if(o.debugMap!=""){ProfileReport.load(p,o.debugMap,true);Trace.open(rt.r,o.stepMode,o.debugMap);}
-            this.repeat(o,rt,id,ns);
+            let code=this.repeat(o,rt,id,ns);
             if(o.graph){Reactivity.show(rt);}
-            return rt.r.status==0?0:1;
+            return rt.r.status==0?code:1;
         }finally{Runtime.close(rt);}
     }
 }

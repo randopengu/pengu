@@ -1,0 +1,135 @@
+// A typed view of the Node Error passed to a listener. The original
+// cause remains opaque until the program narrows it.
+struct Unknown { ref:int }
+struct NodeStat { ref:int }
+struct Error { name:string, message:string, stack:string | null, cause:Unknown, ref:int }
+component NodeError {
+    private wasm function make(message:string,cause:int):int;
+    private wasm function detail(id:int):string[];
+    private wasm function causeOf(id:int):int;
+    private wasm function parseValue(text:string):int;
+    function parseUnknown(text:string):Unknown {
+        const id=this.parseValue(text);
+        if(id<0){throw this.stringValue(-id);}
+        return {ref:id};
+    }
+    function parseUnknownTyped(text:string):Unknown {
+        const id=this.parseValue(text);
+        if(id<0){throw this.raised(-id);}
+        return {ref:id};
+    }
+    private wasm function valueType(id:int):string;
+    private wasm function hasKey(id:int,key:string):bool;
+    private wasm function fieldRef(id:int,key:string):int;
+    function hasField(value:Unknown,key:string):bool {return this.hasKey(value.ref,key);}
+    function fieldValue(value:Unknown,key:string):Unknown {return {ref:this.fieldRef(value.ref,key)};}
+    private wasm function readText(path:string):int;
+    private wasm function readEncodedRef(path:string,encoding:string):int;
+    function readEncodedResult(path:string,encoding:string):Unknown {
+        const id=this.readEncodedRef(path,encoding);
+        return {ref:id<0?-id:0};
+    }
+    function readEncoded(path:string,encoding:string):string {
+        const id=this.readEncodedRef(path,encoding);
+        if(id<0){throw this.raised(-id);}
+        return this.stringValue(id);
+    }
+    function readResult(path:string):Unknown {
+        const id=this.readText(path);
+        return {ref:id<0?-id:0};
+    }
+    function read(path:string):string {
+        const id=this.readText(path);
+        if(id<0){throw this.raised(-id);}
+        return this.stringValue(id);
+    }
+    private wasm function writeText(path:string,text:string):int;
+    function writeResult(path:string,text:string):Unknown {return {ref:this.writeText(path,text)};}
+    function write(path:string,text:string):void {
+        const error=this.writeResult(path,text);
+        if(error.ref!=0){throw this.describe(error);}
+    }
+    function writeTyped(path:string,text:string):void {
+        const error=this.writeResult(path,text);
+        if(error.ref!=0){throw this.raise(error);}
+    }
+    private wasm function statRef(path:string,follow:bool):int;
+    function stat(path:string,follow:bool):NodeStat {
+        const id=this.statRef(path,follow);
+        if(id<0){throw this.raised(-id);}
+        return {ref:id};
+    }
+    private wasm function statTest(id:int,key:string):bool;
+    private wasm function statNumber(id:int,key:string):decimal;
+    function statFlag(value:NodeStat,key:string):bool {return this.statTest(value.ref,key);}
+    function statField(value:NodeStat,key:string):decimal {return this.statNumber(value.ref,key);}
+    private wasm function appendText(path:string,text:string):int;
+    function appendResult(path:string,text:string):Unknown {return {ref:this.appendText(path,text)};}
+    function append(path:string,text:string):void {
+        const error=this.appendResult(path,text);
+        if(error.ref!=0){throw this.describe(error);}
+    }
+    function appendTyped(path:string,text:string):void {
+        const error=this.appendResult(path,text);
+        if(error.ref!=0){throw this.raise(error);}
+    }
+    private wasm function makeDirectory(path:string,recursive:bool,hasMode:bool,mode:decimal):int;
+    function mkdirResult(path:string,recursive:bool,mode:decimal | null):Unknown {
+        return {ref:this.makeDirectory(path,recursive,mode!=null,mode ?? 0.0)};
+    }
+    function mkdir(path:string,recursive:bool,mode:decimal | null):void {
+        const error=this.mkdirResult(path,recursive,mode);
+        if(error.ref!=0){throw this.describe(error);}
+    }
+    function mkdirTyped(path:string,recursive:bool,mode:decimal | null):void {
+        const error=this.mkdirResult(path,recursive,mode);
+        if(error.ref!=0){throw this.raise(error);}
+    }
+    private wasm function raised(id:int):string;
+    private wasm function caughtRef(text:string):int;
+    function raise(value:Unknown):string {return this.raised(value.ref);}
+    function caught(text:string):Unknown {return {ref:this.caughtRef(text)};}
+    private wasm function stringValue(id:int):string;
+    private wasm function isArrayValue(id:int):bool;
+    function isArray(value:Unknown):bool {return this.isArrayValue(value.ref);}
+    private wasm function isErrorValue(id:int):bool;
+    private wasm function numberValue(id:int):decimal;
+    private wasm function boolValue(id:int):bool;
+    private wasm function stringRef(text:string):int;
+    private wasm function numberRef(value:decimal):int;
+    private wasm function boolRef(value:bool):int;
+    private wasm function nullRef():int;
+    private wasm function truthOf(id:int):bool;
+    private wasm function equal(a:int,b:int):bool;
+    function fromText(text:string):Unknown {return {ref:this.stringRef(text)};}
+    function fromNumber(value:decimal):Unknown {return {ref:this.numberRef(value)};}
+    function fromBool(value:bool):Unknown {return {ref:this.boolRef(value)};}
+    function fromError(value:Error):Unknown {return {ref:value.ref};}
+    function fromNull():Unknown {return {ref:this.nullRef()};}
+    function absent():Unknown {return {ref:0};}
+    function truth(value:Unknown):bool {return this.truthOf(value.ref);}
+    function same(a:Unknown,b:Unknown):bool {return this.equal(a.ref,b.ref);}
+    function nullish(value:Unknown):bool {return value.ref==0 || value.ref==this.nullRef();}
+    function kind(value:Unknown):string {return this.valueType(value.ref);}
+    function describe(value:Unknown):string {return this.stringValue(value.ref);}
+    function isError(value:Unknown):bool {return this.isErrorValue(value.ref);}
+    function asError(value:Unknown):Error {return this.capture(value.ref);}
+    function asNumber(value:Unknown):decimal {return this.numberValue(value.ref);}
+    function asBool(value:Unknown):bool {return this.boolValue(value.ref);}
+    function capture(id:int):Error {
+        const info=this.detail(id);
+        let trace:string | null=null;
+        if(info.length==3){trace=info[2];}
+        return {name:info[0],message:info[1],stack:trace,cause:{ref:this.causeOf(id)},ref:id};
+    }
+    function create(message:string):Error {return this.capture(this.make(message,0));}
+    function withCause(message:string,cause:Unknown):Error {
+        return this.capture(this.make(message,cause.ref));
+    }
+    function text(e:Error):string {
+        if(e.name==""){return e.message;}
+        if(e.message==""){return e.name;}
+        return e.name+": "+e.message;
+    }
+}
+export {Error, Unknown, NodeStat, NodeError}

@@ -1,7 +1,7 @@
 // Trusted local programs only. Commands always use an argument vector.
 import {spawnSync} from 'node:child_process';
 import {resolve} from 'node:path';
-import {openSync,closeSync} from 'node:fs';
+import {openSync,closeSync,writeFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 export function processPorts(mem,base,args) {
   const {string,strings,encode,view,array,raw}=mem;
@@ -70,6 +70,12 @@ export function processPorts(mem,base,args) {
     Process_captureLines:(p,a,data,ms)=>run(p,a,strings(data).join('\n')+'\n',ms),
     Process_captureBytes:(p,a,input,ms)=>run(p,a,Buffer.from(view(input)),ms),
     Process_status:id=>stream(id).status,
+    Process_saveByteArray:(id,p)=>{
+      const bytes=JSON.parse(stream(id).stdout.toString('utf8'));
+      if(!Array.isArray(bytes)||!bytes.every(n=>Number.isInteger(n)&&n>=0&&n<=255))return 0;
+      writeFileSync(resolve(base,string(p)),Buffer.from(bytes));
+      return 1;
+    },
     Process_stdout:id=>encode(stream(id).stdout.toString('utf8')),
     Process_stderr:id=>encode(stream(id).stderr.toString('utf8')),
     Process_close:id=>{stream(id);streams.delete(id);},

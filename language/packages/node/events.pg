@@ -1,0 +1,34 @@
+import {Error, NodeError} from "./errors.pg";
+
+// Listener arguments are real Pengu function values, including closures.
+// The host invokes the corresponding typed WebAssembly dispatcher.
+component NodeEvents {
+    private wasm function subscribe(event:string,fn:(Error)=>void,convert:(int)=>Error,once:bool):void;
+    private wasm function snapshot(event:string,wrap:(int)=>((Error)=>void)):((Error)=>void)[];
+    private wasm function forward(id:int,raw:int):void;
+    private wasm function publish(event:string,e:Error,id:int,name:string,message:string):bool;
+    private wasm function warn(e:Error,id:int,name:string,message:string):void;
+    wasm function onSignal(event:string,fn:()=>void,once:bool):void;
+    wasm function onExit(fn:()=>void):void;
+    wasm function warnText(message:string):void;
+    wasm function off(event:string,fn:(Error)=>void):void;
+    wasm function removeAllListeners(event:string):void;
+    function capture(id:int):Error {return NodeError.capture(id);}
+    function on(event:string,fn:(Error)=>void):void {
+        this.subscribe(event,fn,this.capture,false);
+    }
+    function once(event:string,fn:(Error)=>void):void {
+        this.subscribe(event,fn,this.capture,true);
+    }
+    function wrap(id:int):(Error)=>void {
+        return (e)=>{this.forward(id,e.ref);};
+    }
+    function listeners(event:string):((Error)=>void)[] {
+        return this.snapshot(event,this.wrap);
+    }
+    function emit(event:string,e:Error):bool {
+        return this.publish(event,e,e.ref,e.name,e.message);
+    }
+    function emitWarning(e:Error):void {this.warn(e,e.ref,e.name,e.message);}
+}
+export {NodeEvents}

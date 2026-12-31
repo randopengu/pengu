@@ -18,14 +18,16 @@ component Memo {
         let e=c.ext;
         if(c.strict || c.layouts.length!=0 || c.templates.length!=0){return false;}
         if(e.signatures.length!=0 || e.sums.length!=0 || e.instances.length!=0){return false;}
-        if(e.generated!=0 || e.kernels.length!=0){return false;}
+        if(e.generated!=0 || e.kernels.length!=0 || e.derives.length!=0){return false;}
         return true;
     }
     function ranges(c:C):bool {
         let i=0;
-        let last=0;
+        let last=0;let unit=0;
         while(i<c.methods.length){
             let f=c.methods[i];
+            if(f.unit<unit){return false;}
+            if(f.unit!=unit){unit=f.unit;last=0;}
             let start=c.at[f.start];
             if(f.flavor!=0 || f.host!=0 || c.tok[f.start]!=123 || start<last){return false;}
             last=c.at[Copies.close(c,f.start,123,125)]+1;
@@ -35,24 +37,30 @@ component Memo {
         }
         return true;
     }
-    function sameHeaders(c:C,src:int[],old:int[]):bool {
-        let ranges=c.ext.ranges;
+    function sameHeaders(c:C,previous:int[][]):bool {
+        let count=c.sources.length;
+        if(previous.length!=count+2){return false;}
+        let old=previous[count];let ranges=c.ext.ranges;
         if(ranges.length!=old.length){return false;}
-        let i=0;
-        let a=0;
-        let b=0;
-        while(i<old.length){
-            if(!this.equal(c.src,a,ranges[i],src,b,old[i])){return false;}
-            a=ranges[i+1];b=old[i+1];i=i+4;
+        let method=0;
+        for(unit in 0..count){
+            let cur=c.sources[unit];let src=previous[unit];
+            let a=0;let b=0;
+            while(method<c.methods.length && c.methods[method].unit==unit){
+                let i=4*method;
+                if(!this.equal(cur,a,ranges[i],src,b,old[i])){return false;}
+                a=ranges[i+1];b=old[i+1];method++;
+            }
+            if(!this.equal(cur,a,cur.length,src,b,src.length)){return false;}
         }
-        return this.equal(c.src,a,c.src.length,src,b,src.length);
+        return method==c.methods.length;
     }
     function plan(c:C,previous:int[][]):void {
         if(!this.simple(c) || !this.ranges(c)){
             c.ext.ranges.resize(0,0);
             return;
         }
-        if(previous.length==3 && this.sameHeaders(c,previous[0],previous[1])){
+        if(this.sameHeaders(c,previous)){
             c.ext.previous=previous;
         }
     }
@@ -61,12 +69,13 @@ component Memo {
         if(ranges.length<=i+3){return false;}
         let cache=c.ext.previous;
         if(cache.length==0){return false;}
-        let old=cache[1];
-        if(!this.equal(c.src,ranges[i],ranges[i+1],cache[0],old[i],old[i+1])){return false;}
+        let unit=c.methods[c.current].unit;
+        let old=cache[c.sources.length];
+        if(!this.equal(c.sources[unit],ranges[i],ranges[i+1],cache[unit],old[i],old[i+1])){return false;}
         // Effect checks follow the entire new call graph, including reused bodies.
         let f=c.methods[c.current];
         f.ops=c.used+1;
-        let words=cache[2];
+        let words=cache[c.sources.length+1];
         let head=old[i+2];
         let body=old[i+3];
         // The two offsets identify the directory entry and its opcodes.

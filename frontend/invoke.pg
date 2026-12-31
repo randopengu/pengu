@@ -1,5 +1,6 @@
 import {System,Process,Result,Json,Fs} from "packages/node";
 import {Tools} from "../integration/common.pg";
+import {CompilerArena} from "../native/vm/arena-limit.pg";
 import {ImageLimit} from "../compiler/image-limit.pg";
 
 struct Response {words:int[],stats:int}
@@ -7,30 +8,48 @@ struct Response {words:int[],stats:int}
 component Invoke {
     // The whole source graph can exceed a megabyte. Give a blocking child a
     // finite stdin file for large requests instead of filling a pipe at spawn.
-    function request(exe:string,args:string[],input:string):Result {
-        if(input.length<65536){return Process.run(exe,args,input,120000);}
+    function captureFile(exe:string,args:string[],input:int):int {
         let file=Fs.temp("")+"/request.json";
-        Fs.create(file,input);
-        try {return Process.fromFile(exe,args,file,120000);}
+        Fs.createJson(file,input);
+        try {return Process.captureFile(exe,args,file,120000);}
         finally {Fs.remove(file);}
     }
-    function call(image:string,method:string,input:int,tier:string="vm",metrics:bool=false):Response {
-        let args=[image,"Compiler."+method,"--"+tier,"--args-stdin","--compiler-input","--fuel","1000000000"];
+    function capture(exe:string,args:string[],input:string):int {
+        if(input.length<65536){return Process.capture(exe,args,input,120000);}
+        let file=Fs.temp("")+"/request.json";
+        Fs.create(file,input);
+        try {return Process.captureFile(exe,args,file,120000);}
+        finally {Fs.remove(file);}
+    }
+    function request(exe:string,args:string[],input:string):Result {
+        return Process.result(this.capture(exe,args,input));
+    }
+    function call(image:string,method:string,input:int,tier:string="vm",metrics:bool=false,units:int=0,output:string=""):Response {
+        let args=[image,"Compiler."+method,"--"+tier,"--args-stdin","--compiler-input"];
         // The compiler returns int[] for images, maps, token streams and Wasm.
         args.push("--compiler-output");
         if(tier=="jit"){args.push("--jit-ir-mib");args.push("32");}
-        let program=method.startsWith("compile") || method=="incremental";
+        let program=method.startsWith("compile") || method.startsWith("incremental") || method.startsWith("web");
         if(program){args.push("--compiler-image");}
-        args.push("--arena-mib");args.push(program?""+ImageLimit.arenaMiB():"32");args.push("--failure-site");
+        args.push("--fuel");args.push(""+ImageLimit.compilerWork(program?units:0));
+        args.push("--arena-mib");args.push(program?""+CompilerArena.forSource(units):"32");args.push("--failure-site");
         if(metrics){args.push("--stats");}
-        let p=this.request(Tools.native(),args,Json.dump(input));
-        if(p.status!=0){System.fail("Pengu compiler failed: "+Tools.trim(p.stderr));}
-        let result:Response={words:Json.ints(Json.parse(p.stdout)),stats:metrics?Json.parse(p.stderr):0};
-        return result;
+        let id=units>=65536?this.captureFile(Tools.native(),args,input):this.capture(Tools.native(),args,Json.dump(input));
+        try{
+            let error=Process.stderr(id);
+            if(Process.status(id)!=0){System.fail("Pengu compiler failed: "+Tools.trim(error));}
+            let words:int[]=[];
+            if(output=="" || !Process.saveByteArray(id,output)){
+                words=Json.ints(Json.parse(Process.stdout(id)));
+                System.require(output=="" || (words.length==6 && words[0]== -1),"expected compiler image or diagnostic");
+            }
+            let result:Response={words:words,stats:metrics?Json.parse(error):0};
+            return result;
+        }finally{Process.close(id);}
     }
     function unary(image:string,method:string,src:int[]):int[] {
         let args=Json.array();Json.push(args,Json.words(src));
-        return this.call(image,method,args).words;
+        return this.call(image,method,args,"vm",false,src.length).words;
     }
     function verify(path:string,owned:bool,summary:bool=false):int {
         let p=Process.run(Tools.native(),[path,summary?"--image-summary":"--describe-image"],"",25000);

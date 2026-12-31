@@ -31,14 +31,21 @@ component Intrinsics {
         return 4;
     }
     function signature(id:int):int {
+        if(id==40 || id==41 || (id>=48 && id<=50)){return 666;}
+        if(id>=38 && id<=50){return 606;}
         let signatures:int[]=[106,116,115,105,105,501,606,606,606,606,601,601,601,
                               666,666,666,666,111,111,111,112,112,112,112];
         return signatures[id];
     }
-    function supported(k:int):bool {return k==247 || (k>=261 && k<=285);}
+    function supported(k:int):bool {
+        if(k==247){return true;}
+        if(k>=261 && k<=285){return true;}
+        return k>=309 && k<=321;
+    }
     function resolve(c:C,key:int):int {
         if(key==247){return -1;}
         if(key==285){Context.need(c,46);return this.text(c,Context.name(c));}
+        if(key>=309 && key<=321){return 38+(key-309);}
         return key-261;
     }
     function arguments(id:int):int[] {
@@ -60,6 +67,7 @@ component Intrinsics {
     function result(c:C,id:int):int {
         if(id<0){Write.op(c,33);return 1;}
         if(id>=100){Write.one(c,11,id-100);return this.textResult(id-100);}
+        if(id>=38 && id<=50){c.ext.logging=c.ext.logging|(1<<(8+id-38));}
         Write.one(c,35,id);
         return this.signature(id)%10;
     }

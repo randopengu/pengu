@@ -1,0 +1,5 @@
+// Called before guest memory is available. Pass a scalar platform tag.
+component NodePlatform {
+    wasm function requireOS(tag:int):void;
+}
+export {NodePlatform}

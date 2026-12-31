@@ -1,0 +1,114 @@
+import {DecimalText} from "packages/format";
+
+// Exact portable integer and decimal parsing without host runtime intrinsics.
+component CodecNumbers {
+    private function isDigit(c:int):bool {return c>=48 && c<=57;}
+    private function pow10(exp:int):decimal {
+        let p=1.0;
+        let base=10.0;
+        let e=exp<0?-exp:exp;
+        while(e>0){
+            if((e&1)==1){p=p*base;}
+            e=e>>1;
+            if(e>0){base=base*base;}
+        }
+        return exp<0?1.0/p:p;
+    }
+    function isIntText(text:string):bool {
+        if(text.length==0){return false;}
+        let i=text[0]==45?1:0;
+        if(i==text.length){return false;}
+        while(i<text.length){
+            if(!this.isDigit(text[i])){return false;}
+            i++;
+        }
+        return true;
+    }
+    function parseLong(text:string):long {
+        if(!this.isIntText(text)){throw "codec: invalid integer "+text;}
+        let neg=text[0]==45;
+        let i=neg?1:0;
+        let acc:long=0;
+        // Accumulate negatively to cover i64::MIN (-9223372036854775808) cleanly.
+        let limit:long=neg?-9223372036854775807-1:-9223372036854775807;
+        let cutoff:long=limit/10;
+        let cutDigit:long=-(limit-cutoff*10);
+        while(i<text.length){
+            let d:long=text[i]-48;
+            if(acc<cutoff || (acc==cutoff && d>cutDigit)){throw "codec: integer overflow "+text;}
+            acc=acc*10-d;
+            i++;
+        }
+        return neg?acc:-acc;
+    }
+    function parseUint64(text:string):long {
+        if(text.length==0 || text[0]==45){throw "codec: invalid uint64 "+text;}
+        let acc:long=0;
+        // max u64 = 18446744073709551615; split into high*10 + digit using unsigned-safe math.
+        let limitDiv:long=1844674407370955161;
+        for(let i=0;i<text.length;i++){
+            if(!this.isDigit(text[i])){throw "codec: invalid uint64 "+text;}
+            let d:long=text[i]-48;
+            if(this.isGtU(acc,limitDiv) || (acc==limitDiv && d>5)){
+                throw "codec: uint64 overflow "+text;
+            }
+            acc=acc*10+d;
+        }
+        return acc;
+    }
+    private function isGtU(a:long,b:long):bool {
+        let sign:long=bridgeI64Bits(-2147483647-1,0);
+        return (a^sign)>(b^sign);
+    }
+    private function parseExp(text:string,start:int):int {
+        let i=start;
+        let neg=false;
+        if(i<text.length && (text[i]==43 || text[i]==45)){neg=text[i]==45;i++;}
+        if(i>=text.length){throw "codec: invalid exponent in "+text;}
+        let exp=0;
+        while(i<text.length){
+            if(!this.isDigit(text[i])){throw "codec: invalid exponent in "+text;}
+            if(exp<1000){exp=exp*10+(text[i]-48);}
+            i++;
+        }
+        return neg?-exp:exp;
+    }
+    private function finishDecimal(text:string,acc:decimal,scale:int,sawDigit:bool,neg:bool):decimal {
+        if(!sawDigit){throw "codec: invalid number "+text;}
+        let value=scale==0?acc:acc*this.pow10(scale);
+        return neg?-value:value;
+    }
+    function parseDecimal(text:string):decimal {
+        if(text.length==0){throw "codec: invalid number "+text;}
+        let neg=text[0]==45;
+        let i=neg?1:0;
+        let acc=0.0;let scale=0;let sawDot=false;let sawDigit=false;
+        while(i<text.length){
+            let c=text[i];
+            if(this.isDigit(c)){
+                acc=acc*10.0+(c-48);
+                if(sawDot){scale--;}
+                sawDigit=true;i++;
+            }else if(c==46 && !sawDot){sawDot=true;i++;}
+            else if(c==101 || c==69){return this.finishDecimal(text,acc,scale+this.parseExp(text,i+1),sawDigit,neg);}
+            else{throw "codec: invalid number "+text;}
+        }
+        return this.finishDecimal(text,acc,scale,sawDigit,neg);
+    }
+    function formatUint64(v:long):string {
+        if(v>=0){return ""+v;}
+        // Divide unsigned u64 by 10 using (v >> 1) / 5.
+        let top:long=bridgeI64Bits(2147483647,-1);
+        let q:long=((v>>1)&top)/5;
+        let r:long=v-q*10;
+        if(r>=10){q=q+1;r=r-10;}
+        return (""+q)+(""+r);
+    }
+    function formatDecimal(v:decimal):string {
+        // Reject NaN/Inf loudly because RFC 8259 JSON forbids non-finite numbers.
+        if(v!=v || v-v!=0.0){throw "codec: non-finite float cannot be encoded as JSON";}
+        return DecimalText.format(v);
+    }
+}
+
+export {CodecNumbers}

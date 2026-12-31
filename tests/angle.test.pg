@@ -1,0 +1,33 @@
+import {Assert,TestRunner} from "packages/test";
+
+component AngleTests {
+    private function angle(y:int,x:int):int {
+        return bridgeF32ToBits(bridgeF32Atan2(bridgeF32Bits(y),bridgeF32Bits(x)));
+    }
+    function main():void {
+        let suite=TestRunner.suite("Binary32 atan2");
+        TestRunner.test(suite,"axes, operand order and signed zero",()=>{
+            let one=1065353216;
+            let minusOne=-1082130432;
+            let minusZero=-2147483647-1;
+            Assert.equal(AngleTests.angle(0,one),0);
+            Assert.equal(AngleTests.angle(minusZero,one),minusZero);
+            Assert.equal(AngleTests.angle(one,0),1070141403);
+            Assert.equal(AngleTests.angle(minusOne,0),-1077342245);
+            // Darwin atan2f and JS differ by one ULP on the negative x axis.
+            let top=AngleTests.angle(0,minusOne);
+            let bottom=AngleTests.angle(minusZero,minusOne);
+            Assert.isTrue(top==1078530011 || top==1078530010,"positive pi");
+            Assert.equal(bottom,top+minusZero);
+        });
+        TestRunner.test(suite,"quadrants and subnormal input",()=>{
+            Assert.equal(AngleTests.angle(1065353216,1065353216),1061752795);
+            Assert.equal(AngleTests.angle(-1082130432,-1082130432),-1072247836);
+            Assert.equal(AngleTests.angle(512,1065353216),512);
+            Assert.equal(AngleTests.angle(2139095040,2139095040),1061752795);
+        });
+        TestRunner.finish(suite);
+    }
+}
+
+export {AngleTests}

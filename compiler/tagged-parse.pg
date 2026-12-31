@@ -1,0 +1,289 @@
+import {C, Context} from "./context.pg";
+import {Chars} from "./chars.pg";
+
+struct TagField { name:string, ty:string, storageTy:string, nullable:bool, fieldName:string }
+struct TagVariant { name:string, tag:int, fields:TagField[] }
+struct TagEnum { name:string, exposed:bool, hasPayload:bool, variants:TagVariant[] }
+struct MatchArm {
+    isWild:bool, variantIdx:int, bindings:string[], body:string, isBlock:bool, pos:int
+}
+
+component TagScan {
+    function skipWs(src:int[],i:int,end:int):int {
+        let p=i;
+        while(p<end){
+            if(src[p]<=32){p=p+1;continue;}
+            if(src[p]==47 && p+1<end && src[p+1]==47){
+                while(p<end && src[p]!=10){p=p+1;}
+                continue;
+            }
+            break;
+        }
+        return p;
+    }
+    function skipStr(src:int[],i:int,end:int):int {
+        let p=i+1;
+        while(p<end){
+            if(src[p]==92 && p+1<end){p=p+2;continue;}
+            if(src[p]==34){return p+1;}
+            p=p+1;
+        }
+        return end;
+    }
+    function skipLine(src:int[],i:int,end:int):int {
+        let p=i;
+        while(p<end && src[p]!=10){p=p+1;}
+        return p;
+    }
+    function nonCodeEnd(src:int[],p:int,end:int):int {
+        if(src[p]==34){return this.skipStr(src,p,end);}
+        if(src[p]==47 && p+1<end && src[p+1]==47){return this.skipLine(src,p,end);}
+        return -1;
+    }
+    function wordEnd(src:int[],i:int,end:int):int {
+        let p=i;
+        while(p<end && (Chars.letter(src[p]) || Chars.digit(src[p]))){p=p+1;}
+        return p;
+    }
+    function matchKw(src:int[],i:int,end:int,kw:string):bool {
+        if(i+kw.length>end){return false;}
+        if(i>0 && (Chars.letter(src[i-1]) || Chars.digit(src[i-1]))){return false;}
+        for(j in 0..kw.length){if(src[i+j]!=kw[j]){return false;}}
+        if(i+kw.length<end && (Chars.letter(src[i+kw.length]) || Chars.digit(src[i+kw.length]))){return false;}
+        return true;
+    }
+    function sliceText(src:int[],a:int,b:int):string {
+        return StringUtils.fromUnits(src.slice(a,b));
+    }
+    function findBalanced(src:int[],openAt:int,end:int,openCh:int,closeCh:int):int {
+        let depth=1;let p=openAt+1;
+        while(p<end && depth>0){
+            let skip=this.nonCodeEnd(src,p,end);
+            if(skip>0){p=skip;continue;}
+            if(src[p]==openCh){depth=depth+1;}
+            else if(src[p]==closeCh){depth=depth-1;}
+            if(depth==0){return p;}
+            p=p+1;
+        }
+        return -1;
+    }
+    function hasTrigger(src:int[],start:int,end:int):bool {
+        let p=start;
+        while(p<end){
+            let skip=this.nonCodeEnd(src,p,end);
+            if(skip>0){p=skip;continue;}
+            let ch=src[p];
+            if((ch==101 && this.matchKw(src,p,end,"enum")) || (ch==109 && this.matchKw(src,p,end,"match"))){return true;}
+            p=p+1;
+        }
+        return false;
+    }
+    function toInt(s:string):int {
+        let v=0;
+        for(j in 0..s.length){v=v*10+(s[j]-48);}
+        return v;
+    }
+    function isPrimOrArr(ty:string):bool {
+        if(ty.endsWith("[]")){return true;}
+        return ty=="int" || ty=="long" || ty=="f32" || ty=="decimal" || ty=="bool" || ty=="string";
+    }
+    function readType(src:int[],pos:int,end:int):string[] {
+        let p=this.skipWs(src,pos,end);
+        let tw=this.wordEnd(src,p,end);
+        let ty=this.sliceText(src,p,tw);
+        p=this.skipWs(src,tw,end);
+        while(p+1<end && src[p]==91 && src[p+1]==93){
+            ty=ty+"[]";p=this.skipWs(src,p+2,end);
+        }
+        return [ty,""+p];
+    }
+    private function pushField(c:C,src:int[],tyStart:int,closeAt:int,fname:string,tag:int,idx:int,vr:TagVariant):int {
+        let rt=this.readType(src,tyStart,closeAt);
+        let ty=rt[0];
+        if(ty.length==0){Context.failAt(c,341,tyStart);}
+        let nullable=!this.isPrimOrArr(ty);
+        vr.fields.push({name:fname,ty:ty,storageTy:nullable?ty+"|null":ty,nullable:nullable,fieldName:"__pg_v"+tag+"_"+idx});
+        let q=this.skipWs(src,this.toInt(rt[1]),closeAt);
+        return q<closeAt && src[q]==44?this.skipWs(src,q+1,closeAt):q;
+    }
+    private function parseOneField(c:C,src:int[],p:int,closeAt:int,tag:int,idx:int,vr:TagVariant,namedOnly:bool):int {
+        let w=this.wordEnd(src,p,closeAt);
+        if(w==p){Context.failAt(c,341,p);}
+        let afterW=this.skipWs(src,w,closeAt);
+        if(namedOnly || (afterW<closeAt && src[afterW]==58)){
+            if(afterW>=closeAt || src[afterW]!=58){Context.failAt(c,341,afterW);}
+            return this.pushField(c,src,afterW+1,closeAt,this.sliceText(src,p,w),tag,idx,vr);
+        }
+        return this.pushField(c,src,p,closeAt,"_"+idx,tag,idx,vr);
+    }
+    function parsePayload(c:C,src:int[],openAt:int,closeAt:int,tag:int,vr:TagVariant,namedOnly:bool):void {
+        let p=this.skipWs(src,openAt+1,closeAt);
+        let idx=0;
+        while(p<closeAt){
+            p=this.parseOneField(c,src,p,closeAt,tag,idx,vr,namedOnly);
+            idx=idx+1;
+        }
+    }
+    private function parseVariant(c:C,src:int[],q0:int,closeAt:int,en:TagEnum):int {
+        let vw=this.wordEnd(src,q0,closeAt);
+        if(vw==q0){Context.failAt(c,341,q0);}
+        let vr:TagVariant={name:this.sliceText(src,q0,vw),tag:en.variants.length,fields:[]};
+        let q=this.skipWs(src,vw,closeAt);
+        if(q<closeAt && (src[q]==40 || src[q]==123)){
+            en.hasPayload=true;
+            let isBrace=src[q]==123;
+            let vClose=this.findBalanced(src,q,closeAt,isBrace?123:40,isBrace?125:41);
+            if(vClose<0){Context.failAt(c,101,q);}
+            this.parsePayload(c,src,q,vClose,vr.tag,vr,isBrace);
+            q=this.skipWs(src,vClose+1,closeAt);
+        }
+        en.variants.push(vr);
+        return q<closeAt && src[q]==44?this.skipWs(src,q+1,closeAt):q;
+    }
+    function parseEnum(c:C,src:int[],pos:int,end:int,exposed:bool,out:TagEnum[]):int {
+        let p=this.skipWs(src,pos+4,end);
+        let nw=this.wordEnd(src,p,end);
+        if(nw==p){return -1;}
+        let ename=this.sliceText(src,p,nw);
+        p=this.skipWs(src,nw,end);
+        if(p>=end || src[p]!=123){return -1;}
+        let closeAt=this.findBalanced(src,p,end,123,125);
+        if(closeAt<0){Context.failAt(c,101,p);}
+        let en:TagEnum={name:ename,exposed:exposed,hasPayload:false,variants:[]};
+        let q=this.skipWs(src,p+1,closeAt);
+        while(q<closeAt){q=this.parseVariant(c,src,q,closeAt,en);}
+        if(en.variants.length==0){Context.failAt(c,341,p);}
+        out.push(en);
+        return closeAt+1;
+    }
+    function readBindings(c:C,src:int[],openAt:int,closeAt:int):string[] {
+        let out:string[]=[];
+        let p=this.skipWs(src,openAt+1,closeAt);
+        while(p<closeAt){
+            let w=this.wordEnd(src,p,closeAt);
+            if(w==p){Context.failAt(c,343,p);}
+            out.push(this.sliceText(src,p,w));
+            p=this.skipWs(src,w,closeAt);
+            if(p<closeAt && src[p]==44){p=this.skipWs(src,p+1,closeAt);}
+        }
+        return out;
+    }
+    private function braceDelta(ch:int,openCh:int,closeCh:int):int {
+        if(ch==openCh){return 1;}
+        return ch==closeCh?-1:0;
+    }
+    function scanComma(src:int[],p:int,closeAt:int):int {
+        let dp=0;let db=0;let dc=0;let q=p;
+        while(q<closeAt){
+            let skip=this.nonCodeEnd(src,q,closeAt);
+            if(skip>0){q=skip;continue;}
+            let ch=src[q];
+            if(ch==44 && dp==0 && db==0 && dc==0){return q;}
+            dp=dp+this.braceDelta(ch,40,41);
+            db=db+this.braceDelta(ch,91,93);
+            dc=dc+this.braceDelta(ch,123,125);
+            q=q+1;
+        }
+        return q;
+    }
+    function readArmBody(c:C,src:int[],pos:int,closeAt:int):string[] {
+        let p=this.skipWs(src,pos,closeAt);
+        if(p<closeAt && src[p]==123){
+            let bEnd=this.findBalanced(src,p,closeAt,123,125);
+            if(bEnd<0){Context.failAt(c,101,p);}
+            let next=this.skipWs(src,bEnd+1,closeAt);
+            if(next<closeAt && src[next]==44){next=next+1;}
+            return [this.sliceText(src,p,bEnd+1),"1",""+next];
+        }
+        let q=this.scanComma(src,p,closeAt);
+        let body=this.sliceText(src,p,q).trim();
+        if(body.length==0){Context.failAt(c,343,p);}
+        return [body,"0",""+(q<closeAt && src[q]==44?q+1:q)];
+    }
+    function findEnum(enums:TagEnum[],name:string):int {
+        for(let i=0;i<enums.length;i++){if(enums[i].name==name){return i;}}
+        return -1;
+    }
+    function findVariant(en:TagEnum,name:string):int {
+        for(let i=0;i<en.variants.length;i++){if(en.variants[i].name==name){return i;}}
+        return -1;
+    }
+    private function findBind(names:string[],w:string):int {
+        for(let i=0;i<names.length;i++){if(names[i]==w){return i;}}
+        return -1;
+    }
+    private function prevNonWs(src:int[],i:int):int {
+        let k=i-1;
+        while(k>=0 && src[k]<=32){k=k-1;}
+        return k>=0?src[k]:0;
+    }
+    private function nextNonWs(src:int[],i:int,end:int):int {
+        let k=this.skipWs(src,i,end);
+        return k<end?src[k]:0;
+    }
+    private function isLabelColon(src:int[],p:int,w:int,end:int):bool {
+        if(this.nextNonWs(src,w,end)!=58){return false;}
+        let prev=this.prevNonWs(src,p);
+        return prev==123 || prev==44 || prev==40;
+    }
+    private function copySubstWord(src:int[],p:int,end:int,names:string[],exprs:string[],dst:int[]):int {
+        let w=this.wordEnd(src,p,end);
+        let word=this.sliceText(src,p,w);
+        let bi=this.findBind(names,word);
+        let ok=bi>=0 && this.prevNonWs(src,p)!=46 && !this.isLabelColon(src,p,w,end);
+        let rep=ok?exprs[bi]:word;
+        for(j in 0..rep.length){dst.push(rep[j]);}
+        return w;
+    }
+    function substBindings(text:string,names:string[],exprs:string[]):string {
+        if(names.length==0){return text;}
+        let src:int[]=[];
+        for(i in 0..text.length){src.push(text[i]);}
+        let dst:int[]=[];let p=0;let end=src.length;
+        while(p<end){
+            let skip=this.nonCodeEnd(src,p,end);
+            if(skip>0){while(p<skip){dst.push(src[p]);p=p+1;}continue;}
+            if(Chars.letter(src[p])){p=this.copySubstWord(src,p,end,names,exprs,dst);continue;}
+            dst.push(src[p]);p=p+1;
+        }
+        return StringUtils.fromUnits(dst);
+    }
+    function isSimpleIdent(text:string):bool {
+        let s=text.trim();
+        if(s.length==0 || !Chars.letter(s[0])){return false;}
+        for(let i=1;i<s.length;i++){
+            if(!Chars.letter(s[i]) && !Chars.digit(s[i])){return false;}
+        }
+        return true;
+    }
+    function isInternalField(word:string):bool {
+        return word=="__pg_tag" || word.startsWith("__pg_v");
+    }
+    private function checkUniqueBindings(c:C,a:MatchArm):void {
+        let n=a.bindings.length;
+        for(let i=0;i<n;i++){
+            for(let j=i+1;j<n;j++){
+                if(a.bindings[i]==a.bindings[j]){Context.failAt(c,343,a.pos);}
+            }
+        }
+    }
+    function checkExhaustive(c:C,en:TagEnum,arms:MatchArm[],matchPos:int):void {
+        let seen:bool[]=arrayFill(en.variants.length,false);
+        let sawWild=false;
+        for(a of arms){
+            if(a.isWild){
+                if(sawWild){Context.failAt(c,343,a.pos);}
+                sawWild=true;
+            }else{
+                if(seen[a.variantIdx]){Context.failAt(c,343,a.pos);}
+                seen[a.variantIdx]=true;
+                if(a.bindings.length!=en.variants[a.variantIdx].fields.length){Context.failAt(c,344,a.pos);}
+                this.checkUniqueBindings(c,a);
+            }
+        }
+        if(!sawWild){
+            for(s of seen){if(!s){Context.failAt(c,342,matchPos);}}
+        }
+    }
+}
+export {TagField,TagVariant,TagEnum,MatchArm,TagScan}

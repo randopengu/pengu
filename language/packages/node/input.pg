@@ -1,0 +1,15 @@
+component NodeInput {
+    wasm function utf8():void;
+    wasm function raw(enabled:bool):void;
+    wasm function ref():void;
+    wasm function unref():void;
+    wasm function onReadable(entry:string):void;
+    wasm function offReadable(entry:string):void;
+    wasm function chunk():string[];
+    function read():string | null {
+        const data=this.chunk();
+        if(data.length==0){return null;}
+        return data[0];
+    }
+}
+export {NodeInput}

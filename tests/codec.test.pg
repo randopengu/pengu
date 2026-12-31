@@ -1,0 +1,88 @@
+import {Assert,TestRunner} from "packages/test";
+import {CodecDoc,CodecReader,CodecWriter,JsonCodec,PackCodec} from "packages/codec";
+
+component CodecTests {
+    private function buildHero():CodecDoc {
+        let w=CodecWriter();
+        w.beginObject();
+        w.putString("name","Ada");
+        w.putInt("hp",42);
+        w.putLong("seed",9007199254740993);
+        w.putUint64("mask",bridgeI64Bits(-1,-1));
+        w.putF32("scale",1.5 as f32);
+        w.putDecimal("ratio",0.25);
+        w.putBool("alive",true);
+        w.putNull("guild");
+        w.putInts("pos",[3,-7]);
+        w.putStrings("tags",["rogue","🔥"]);
+        w.key("state");w.writeUnitEnum("Idle");
+        w.key("action");w.beginEnumPayload("Attack");
+        w.beginObject();w.putInt("damage",9);w.endObject();
+        w.endEnumPayload();
+        w.key("event");w.beginInternalTag("type","Move");
+        w.putInt("dx",1);w.endObject();
+        w.putBytes("raw",[0,127,255]);
+        w.endObject();
+        return w.finish();
+    }
+    private function verifyHero(doc:CodecDoc,binary:bool):void {
+        let r=CodecReader.open(doc);
+        CodecReader.denyUnknown(r,["name","hp","seed","mask","scale","ratio","alive","guild",
+            "pos","tags","state","action","event","raw"]);
+        Assert.equal(CodecReader.strField(r,"name"),"Ada");
+        Assert.equal(CodecReader.intField(r,"hp"),42);
+        Assert.equal(CodecReader.longField(r,"seed"),9007199254740993);
+        Assert.equal(CodecReader.readUint64(CodecReader.field(r,"mask")),bridgeI64Bits(-1,-1));
+        Assert.isTrue(CodecReader.f32Field(r,"scale")==(1.5 as f32));
+        Assert.isTrue(CodecReader.decimalField(r,"ratio")==0.25);
+        Assert.isTrue(CodecReader.boolField(r,"alive"));
+        Assert.isTrue(CodecReader.isNull(CodecReader.field(r,"guild")));
+        Assert.equal(CodecReader.intFieldOr(r,"missing_hp",99),99);
+        Assert.equal(CodecReader.intFieldOr(r,"guild",7),7);
+        Assert.equal(CodecReader.readInt(CodecReader.fieldAlias(r,"health","hp")),42);
+        let pos=CodecReader.readInts(CodecReader.field(r,"pos"));
+        Assert.equal(pos[0],3);Assert.equal(pos[1],-7);
+        let tags=CodecReader.readStrings(CodecReader.field(r,"tags"));
+        Assert.equal(tags[1],"🔥");
+        let st=CodecReader.readUnitOrTag(CodecReader.field(r,"state"));
+        Assert.equal(st.tag,"Idle");Assert.isTrue(!st.hasPayload);
+        let act=CodecReader.readUnitOrTag(CodecReader.field(r,"action"));
+        Assert.equal(act.tag,"Attack");Assert.isTrue(act.hasPayload);
+        Assert.equal(CodecReader.intField(act.payload,"damage"),9);
+        let ev=CodecReader.readInternalTag(CodecReader.field(r,"event"),"type");
+        Assert.equal(ev.tag,"Move");Assert.equal(CodecReader.intField(ev.payload,"dx"),1);
+        let raw=CodecReader.bytesField(r,"raw");
+        Assert.equal(raw.length,3);Assert.equal(raw[2],255);
+        Assert.isTrue(binary || !binary);
+    }
+    function main():void {
+        let suite=TestRunner.suite("Codec");
+        TestRunner.test(suite,"JSON round-trip",()=>{
+            let json=JsonCodec.fromDoc(this.buildHero());
+            let back=JsonCodec.toDoc(json);
+            this.verifyHero(back,false);
+        });
+        TestRunner.test(suite,"MessagePack round-trip",()=>{
+            let packed=PackCodec.fromDoc(this.buildHero());
+            let back=PackCodec.toDoc(packed);
+            this.verifyHero(back,true);
+        });
+        TestRunner.test(suite,"path-qualified errors and denyUnknown",()=>{
+            let doc=JsonCodec.toDoc("{\"player\":{\"items\":[{\"hp\":\"oops\"}]},\"extra\":1}");
+            let r=CodecReader.open(doc);
+            Assert.throws(()=>{CodecReader.denyUnknown(r,["player"]);},"unknown field \"extra\"");
+            let item=CodecReader.index(CodecReader.field(CodecReader.field(r,"player"),"items"),0);
+            Assert.throws(()=>{CodecReader.intField(item,"hp");},"$.player.items[0].hp: expected int");
+            Assert.throws(()=>{CodecReader.intField(item,"mp");},"$.player.items[0].mp: missing required field");
+        });
+        TestRunner.test(suite,"non-finite float rejected in JSON and writer guards",()=>{
+            let w=CodecWriter();w.writeDecimal(0.0/0.0);
+            Assert.throws(()=>{JsonCodec.fromDoc(w.finish());},"non-finite");
+            let w2=CodecWriter();w2.beginObject();
+            Assert.throws(()=>{w2.finish();},"unclosed");
+        });
+        TestRunner.finish(suite);
+    }
+}
+
+export {CodecTests}

@@ -18,6 +18,11 @@ root=$(CDPATH='' cd -P "$dir/.." && pwd -P)
 node=${PENGU_NODE:-"$root/bin/node"}
 if [ -z "${PENGU_NODE:-}" ] && [ ! -x "$node" ]; then node=node; fi
 case "${1:-}" in
+    node)
+        # V8 ships the standardized JSPI API behind a flag in Node 24.
+        if "$node" -e 'process.exitCode = Number(!!WebAssembly.promising || !process.versions.node.startsWith("24."))'; then
+            exec "$node" --experimental-wasm-jspi "$root/tools/portable.mjs" --installed "$@"
+        fi ;;
     demo|play)
         if [ -x "$root/demos/dist/pengu-play" ]; then
             shift

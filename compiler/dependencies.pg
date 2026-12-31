@@ -1,5 +1,6 @@
 import {C, Context, Method} from "./context.pg";
 import {Chars} from "./chars.pg";
+import {Names} from "./names.pg";
 import {Symbols} from "./symbols.pg";
 import {Unions} from "./unions.pg";
 import {Instructions} from "./instructions.pg";
@@ -35,13 +36,23 @@ component Dependencies {
         c.unit=f.unit;c.pos=f.effectAt;
         if(id<0){Context.mismatch(c,397,id,0);}
         let symbol=c.symbols[id-1];
-        let start=c.at[symbol.start-1];
-        if(symbol.name>=100000 && symbol.name<1000000){start=c.at[symbol.name-100000];}
-        Context.mismatch(c,397,start+1,Chars.word(c.src,start,c.src.length)-start);
+        let tok=symbol.start-1;
+        if(symbol.name>=100000 && symbol.name<800000){tok=Names.sourceToken(c,symbol.name);}
+        let src=c.sources[c.unitOf[tok]];
+        let start=c.at[tok];
+        Context.mismatch(c,397,start+1,Chars.word(src,start,src.length)-start);
     }
     // An explicit signature is a checked boundary. Infer through unannotated
     // code, visiting each member of a recursive group at most once per root.
     function call(c:C,r:Reach,id:int):void {
+        let helper=c.methods[id];
+        if(helper.host== -5){this.require(c,r,-291);return;}
+        if(helper.host== -4){
+            this.require(c,r,-291);
+            this.call(c,r,-1-helper.aux);
+            return;
+        }
+        if(helper.flavor==9){this.require(c,r,-291);}
         if(r.seen[id]==r.root){return;}
         r.seen[id]=r.root;
         let target=c.methods[id];

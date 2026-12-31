@@ -15,7 +15,7 @@ component Sections {
         Bytes.u(w,f.types.length);
         let j=0;
         while(j<f.types.length){w.out.push(Bytes.kind(f.types[j]));j=j+1;}
-        this.result(w,f.res);
+        this.result(w,f.host== -5?1:f.res);
     }
     function types(w:W):void {
         let at=Bytes.section(w,1);
@@ -71,7 +71,7 @@ component Sections {
         let at=Bytes.section(w,5);
         w.out.push(1);w.out.push(1);
         Bytes.u(w,(w.data.length+128+65535)>>16);
-        Bytes.u(w,4096);
+        Bytes.u(w,32768);
         Bytes.close(w,at);
     }
     function data(w:W):void {

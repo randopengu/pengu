@@ -2,6 +2,9 @@ import {Fs,Json,IO,Process,System} from "packages/node";
 import {Args,Tools} from "../integration/common.pg";
 import {SelfCheck} from "./selfcheck.pg";
 import {Build} from "./build.pg";
+import {Graph} from "./units.pg";
+import {Invoke} from "./invoke.pg";
+import {Diagnostics} from "./errors.pg";
 import {Publish} from "./publish.pg";
 
 component Bootstrap {
@@ -20,7 +23,22 @@ component Bootstrap {
         System.require(Fs.hash(shipped)==expected,"unexpected Pengu compiler seed");
         let file=work+"/stage0.pgi";
         // Bootstrap the core first, then the public compiler with module loading.
-        Build.compile(shipped,Tools.file("compiler/engine.pg"),file);
+        // Only the pinned seed predates compileUnits. Its ABI takes one
+        // concatenated source with end positions. Stage 0 exports compileUnits.
+        let g=Graph.load(shipped,Tools.file("compiler/engine.pg"));
+        let words:int[]=[];let ends:int[]=[];
+        for(unit of g.sources){
+            for(ch of unit){words.push(ch);}
+            ends.push(words.length);
+        }
+        let args=Json.array();
+        Json.push(args,Json.words(words));Json.push(args,Json.words(ends));
+        let paths=Json.array();
+        for(path of g.paths){Json.push(paths,Json.words(Tools.units(path)));}
+        Json.push(args,paths);Json.push(args,Graph.links(g));
+        let result=Invoke.call(shipped,"compile",args);
+        Diagnostics.check(result.words,g.paths,words,ends);
+        Invoke.emit(file,result.words,false);
         let info=Json.parse("{\"stage\":0,\"frontend\":\"pengu\"}");
         Json.set(info,"image_sha256",Fs.hash(file));
         Json.push(stages,info);

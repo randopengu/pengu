@@ -66,6 +66,85 @@ jobs on exit. Station also supplies task imports. Node and browser Wasm
 execute these async calls locally. The threaded JS runtime path applies
 to `map` and `parallelMapReduce`.
 
+## Awaiting I/O on Node
+
+`pengu node` supports suspending functions. An `async wasm function` is a
+Promise-returning host import. An `async function` in Pengu uses the resolved
+type as its result. A call starts immediately and produces a `Promise<T>`.
+The Wasm stack suspends at `await` while the Node event loop makes progress.
+
+```pengu
+import {NodeAsync} from "packages/node/async.pg";
+import {NodeProcess} from "packages/node/runtime.pg";
+component Example {
+    async function read(path:string):string {
+        return await NodeAsync.readText(path);
+    }
+    async function main():void {
+        const args=NodeProcess.argv().slice(2);
+        if(args.length!=1){NodeProcess.setExitCode(2.0);return;}
+        const pending:Promise<string> = this.read(args[0]);
+        try{log(await pending);}
+        catch(message){NodeProcess.write(true,message);NodeProcess.setExitCode(1.0);}
+    }
+}
+export {Example}
+```
+
+Save as `example.pg` and run `bin/pengu node example.pg -- file.txt`.
+Relative paths in `readText` and `writeText` use the program root.
+`NodeProcess.resolvePath` resolves a path against the working directory.
+`NodeAsync.turn()` yields a microtask. `NodeAsync.immediate()` waits for
+Node's check phase and `NodeAsync.sleep(ms)` waits on a timer with a
+decimal delay. A rejected host operation throws a string through Pengu's normal
+`catch` and `finally` flow. The launcher waits for completion before cleanup.
+
+The integer kernel ABI stays available. A zero- or one-int function returning
+int with no await remains a worker kernel and must obey the kernel rules.
+An integer coordinator that directly awaits a suspending function gains a
+Promise-returning entry. The worker future rules still apply to submitted
+kernels. Use a concrete signature and the Node Wasm host for suspending calls.
+
+### Saving work for later
+
+Store a promise in a local variable, a typed array or component state. An
+ordinary function can start an operation, return the promise or pass it to
+another function. Only an async function can await it. Awaiting it again
+returns the original result or throws the same rejection. The example below
+starts both reads before waiting for either one.
+
+```pengu
+import {NodeAsync} from "packages/node/async.pg";
+component Reads {
+    state {first:Promise<string> | null=null;}
+    function start(path:string):void {this.first=NodeAsync.readText(path);}
+    async function main():void {
+        this.start("a.txt");
+        const second=NodeAsync.readText("b.txt");
+        const pending=this.first as Promise<string>;
+        log(await second);
+        log(await pending);
+        log(await pending);
+    }
+}
+export {Reads}
+```
+
+Each promise owns one result cell in the originating Wasm instance. The host
+keeps only pending jobs. Await outstanding work before closing an instance.
+Promises do not cross module memories or the public scalar calling interface.
+A bare expression that discards a promise is a compile error.
+
+The launcher enables WebAssembly JSPI on Node 24. For direct imports of
+`platform/node/host.mjs` use `node --experimental-wasm-jspi` on that version.
+`nodeProgram` exposes a typed `invoke` function and `close`. Await an async
+`invoke` before closing or using another public entry of that instance.
+The custom sections `pengu.async.v1` and `pengu.suspending.v1` list the
+promising exports and suspending imports. `pengu.suspending.i64.v1` marks
+imports whose error return slot requires a BigInt. Synchronous programs
+need no JSPI support. Run the regression tests with
+`bin/node --experimental-wasm-jspi --test tests/node-{async,promises,events}.mjs`.
+
 ## Hosts and lifecycle
 
 | Target | Execution |
@@ -164,3 +243,52 @@ result order, signed overflow, empty and single-element batches, worker
 limits, impure kernels, deterministic failure indices, callback queues,
 and reuse after failure. The browser test serves an isolated document
 from memory and exercises the window and a dedicated worker separately.
+
+### Deferred callbacks on Node
+
+Import `NodeDeferred` from `packages/node/deferred.pg`. The executor passed to
+`NodeDeferred.create((resolve,reject)=>{ ... })` runs eagerly. Both callbacks can
+escape into timers or event listeners. The first resolution, string rejection
+or synchronous throw wins. For typed values use a fresh `open()` handle and
+store the value in guest memory only if `resolve(id)` returns true. Call
+`wait(id)` once per handle and share the resulting Promise for repeated awaits.
+The Node host drains scheduled callbacks across linked modules before disposal.
+Use `NodeDeferred.timer(callback,ms)` for a cancellable one-shot timeout.
+Its integer token is local to the host instance. `NodeDeferred.cancel(token)`
+clears the timer and releases its event reference exactly once. Cancelling
+again or after dispatch has no effect.
+
+A platform-specific component imports `NodePlatform` from
+`packages/node/platform.pg` and calls `requireOS(1)` for Darwin or
+`requireOS(2)` for Windows at the start of init. The host checks the numeric
+tag before the guest memory is available.
+
+### Child processes on Node
+
+Import `NodeChild` and `ExecError` from `packages/node/child.pg`.
+`NodeChild.execFile(file,args,timeout,done)` passes strings directly as argv
+without a shell. A zero timeout disables the deadline. The callback receives
+a nullable error and UTF-8 stdout and stderr. A numeric exit status, spawn
+error string or absent code is preserved in `error.code`. The Node graph
+keeps the guest alive until completion. Closing the program explicitly
+requests termination of its direct children and detaches the callbacks.
+Run only trusted programs. Test with `tests/node-child.mjs`.
+
+### Runtime account information
+
+Import `NodeUser` and `NodeProcess` from `packages/node/runtime.pg`.
+`NodeProcess.userInfo()` reads the current account once per call at runtime.
+The host passes username, home directory, nullable shell and numeric IDs to
+a guest constructor in one callback. Compiling the module does not read
+the account. The API supports UTF-8 strings only.
+
+### Chained work
+
+The TS frontend lowers each Promise link to an async Pengu method that awaits
+the preceding Promise. Bound arguments are evaluated at link creation.
+A recovery link catches the preceding failure and propagates any new failure
+to the following link. No additional JavaScript source is loaded at runtime.
+For keyed memoization use the standard HashMap with a record around the
+cached value so that a null result remains distinguishable from a miss.
+NodeProcess.home(), joinPath(parts) and normalize(text, form) use Node host
+semantics at runtime.

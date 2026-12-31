@@ -1,0 +1,44 @@
+import {Media} from "pengu:media";
+struct Chain {name:string,data:int[],next:Chain|null}
+
+component Session {
+    state {
+        game:int[]=[0,0,0];
+        original:int[]=[];
+        nodes:Chain[]=[];
+        codes:long[]=[];
+        matrix:int[][]=[];
+        names:string[]=[];
+        ratios:decimal[]=[];
+    }
+    function prepare():void {
+        this.original=this.game;
+        let item:Chain={name:"label"+Media.resourceSize(),data:this.game,next:null};
+        item.next=item;
+        this.nodes=[item,item];
+        this.codes.push(bridgeSignExtend(-12345));
+        this.ratios.push(-123.25);
+        this.names=["plain",item.name];
+        this.matrix=[this.original,[]];
+    }
+    function frameSize():int {return 3;}
+    function verify(a:Chain|null):void {
+        if(a is Chain){
+            if(a.name!="label42" || this.names[0]!="plain" || this.names[1]!=a.name){throw "text";}
+            if(this.ratios[0]!= -123.25 || this.codes[0]!=bridgeSignExtend(-12345)){throw "wide element";}
+            a.data[2]+=2;
+            return;
+        }
+        throw "cycle";
+    }
+    function step(input:int,x:int,z:int):int {
+        this.verify(this.nodes[1].next);
+        this.original.push(input);
+        this.matrix[0][0]=this.nodes[0].data.length;
+        this.original[1]=this.game[this.game.length-1];
+        return this.game[2];
+    }
+    function advance():int {return this.original[0];}
+    function pump():int {return this.game[1];}
+}
+export {Session}

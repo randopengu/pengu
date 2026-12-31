@@ -1,6 +1,7 @@
 import {Context} from "../context.pg";
 import {W, Bytes} from "./bytes.pg";
 import {Single} from "./single.pg";
+import {Double} from "./double.pg";
 
 component Numbers {
     function signed64(w:W,value:long):void {
@@ -43,28 +44,9 @@ component Numbers {
         if(neg){return v;}
         return -v;
     }
-    function fraction(w:W,p:int,n:int):decimal {
-        let i=p;
-        let s=w.c.code;
-        let neg=s[i]==45;
-        if(neg){i=i+1;}
-        let frac=false;
-        let d:decimal=1.0;
-        let v:decimal=0.0;
-        while(i<p+n){
-            if(s[i]==46){frac=true;}
-            else{
-                v=v*10.0+(s[i]-48);
-                if(frac){d=d*10.0;}
-            }
-            i=i+1;
-        }
-        if(neg){return -v/d;}
-        return v/d;
-    }
     function literal(w:W,ty:int,p:int):void {
         let n=w.c.code[p];
-        if(ty==6){this.real(w,this.fraction(w,p+1,n));return;}
+        if(ty==6){this.real(w,Double.real(w.c.code,p+1,n));return;}
         if(ty==8){w.out.push(67);this.raw32(w.out,Single.bits(w.c.code,p+1,n));return;}
         if(ty==2){Bytes.val(w,w.c.code[p+1]==116?1:0);return;}
         let v=this.integer(w,p+1,n);

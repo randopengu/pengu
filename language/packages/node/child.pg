@@ -1,0 +1,27 @@
+struct ExecError {
+    message:string, killed:bool | null, hasKilled:bool,
+    code:decimal | string | null, signal:string | null
+}
+
+component NodeChild {
+    private wasm function start(file:string,args:string[],timeout:decimal,done:(int,string[],decimal)=>void):void;
+
+    function execFile(file:string,args:string[],timeout:decimal,done:(ExecError | null,string,string)=>void):void {
+        this.start(file,args,timeout,(status,data,number)=>{
+            if(status==0){done(null,data[0],data[1]);return;}
+            let code:decimal | string | null=null;
+            if(status==1){code=number;}
+            if(status==2){code=data[3];}
+            let signal:string | null=null;
+            if(data[4]!=""){signal=data[4];}
+            let killed:bool | null=null;
+            if(data[5]!=""){killed=data[5]=="true";}
+            const error:ExecError={
+                message:data[2],killed:killed,hasKilled:data[5]!="",
+                code:code,signal:signal
+            };
+            done(error,data[0],data[1]);
+        });
+    }
+}
+export {NodeChild,ExecError}

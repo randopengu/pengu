@@ -3,7 +3,9 @@ import {Numbers} from "./numbers.pg";
 
 component IntrinsicsIR {
     function arity(id:int):int {
-        if(id==1 || id==2 || id>=13){return 2;}
+        if(id==1 || id==2){return 2;}
+        if(id>=13 && id<=23){return 2;}
+        if(id==40 || id==41 || (id>=48 && id<=50)){return 2;}
         return 1;
     }
     function extend(o:Sink,v:int):int {
@@ -12,8 +14,19 @@ component IntrinsicsIR {
     function round(o:Sink,a:int):int {
         return IR.expr(o,"fptrunc double %v$ to float",Numbers.unpack(o,6,a));
     }
+    function mathOp(o:Sink,id:int,x:int,b:int):int {
+        if(id==38){return this.extend(o,IR.expr(o,"call float @sinf(float %v$)",x));}
+        if(id==39){return this.extend(o,IR.expr(o,"call float @cosf(float %v$)",x));}
+        if(id==42){return this.extend(o,IR.expr(o,"call float @asinf(float %v$)",x));}
+        if(id==43){return this.extend(o,IR.expr(o,"call float @expf(float %v$)",x));}
+        let y=this.round(o,b);
+        if(id==50){return this.extend(o,IR.expr(o,"call float @atan2f(float %v$, float %v#)",x,y));}
+        if(id==40){return this.extend(o,IR.expr(o,"call float @hypotf(float %v$, float %v#)",x,y));}
+        return this.extend(o,IR.expr(o,"call float @powf(float %v$, float %v#)",x,y));
+    }
     function floatOp(o:Sink,id:int,a:int,b:int):int {
         let x=this.round(o,a);
+        if(id>=38){return this.mathOp(o,id,x,b);}
         if(id==6){return this.extend(o,x);}
         if(id==7){return this.extend(o,IR.expr(o,"call float @llvm.sqrt.f32(float %v$)",x));}
         if(id==10){return Numbers.pack(o,8,x);}
@@ -46,7 +59,19 @@ component IntrinsicsIR {
         if(id==11){return IR.expr(o,"lshr i64 %v$, 32",a);}
         return IR.expr(o,"and i64 %v$, 4294967295",a);
     }
+    function wideMathOp(o:Sink,id:int,a:int,b:int):int {
+        let x=Numbers.unpack(o,6,a);
+        if(id==44){return Numbers.pack(o,6,IR.expr(o,"call double @sin(double %v$)",x));}
+        if(id==45){return Numbers.pack(o,6,IR.expr(o,"call double @cos(double %v$)",x));}
+        if(id==46){return Numbers.pack(o,6,IR.expr(o,"call double @asin(double %v$)",x));}
+        if(id==47){return Numbers.pack(o,6,IR.expr(o,"call double @acos(double %v$)",x));}
+        let y=Numbers.unpack(o,6,b);
+        if(id==48){return Numbers.pack(o,6,IR.expr(o,"call double @atan2(double %v$, double %v#)",x,y));}
+        return Numbers.pack(o,6,IR.expr(o,"call double @pow(double %v$, double %v#)",x,y));
+    }
     function emit(o:Sink,id:int,a:int,b:int):int {
+        if(id>=44 && id<=49){return this.wideMathOp(o,id,a,b);}
+        if(id>=38){return this.floatOp(o,id,a,b);}
         if(id>=17){return this.unsignedOp(o,id,a,b);}
         if(id==8 || id==9){return this.wide(o,id,a);}
         if(id<=5 || id==11 || id==12){return this.bits(o,id,a,b);}
@@ -55,6 +80,12 @@ component IntrinsicsIR {
     function declarations(o:Sink):void {
         IR.text(o,"declare float @llvm.sqrt.f32(float)\ndeclare double @llvm.sqrt.f64(double)\n");
         IR.text(o,"declare double @llvm.fabs.f64(double)\n");
+        IR.text(o,"declare float @sinf(float)\ndeclare float @cosf(float)\n");
+        IR.text(o,"declare float @atan2f(float, float)\ndeclare float @hypotf(float, float)\ndeclare float @powf(float, float)\n");
+        IR.text(o,"declare float @asinf(float)\ndeclare float @expf(float)\n");
+        IR.text(o,"declare double @sin(double)\ndeclare double @cos(double)\n");
+        IR.text(o,"declare double @asin(double)\ndeclare double @acos(double)\n");
+        IR.text(o,"declare double @atan2(double, double)\ndeclare double @pow(double, double)\n");
     }
 }
 export {IntrinsicsIR}

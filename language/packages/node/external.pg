@@ -1,0 +1,62 @@
+import {any,AnyOps} from "./any.pg";
+import {Unknown, NodeError} from "./errors.pg";
+
+// Object references share the per-program value table with Error and its cause.
+struct ExternalObject { ref:int }
+component NodeExternal {
+    function dynamicValue(x:Unknown):any {return AnyOps.fromHost(x.ref);}
+    function opaque(x:any):Unknown {return {ref:AnyOps.toHost(x)};}
+    function present(x:any):Unknown | null {
+        const v=this.opaque(x);
+        if(NodeError.nullish(v)){return null;}
+        return v;
+    }
+    private wasm function make(pkg:string,key:string,args:int[]):int;
+    private wasm function test(id:int,pkg:string,key:string):bool;
+    private wasm function read(id:int,key:string):int;
+    private wasm function commandHelp(id:int,sortSubcommands:bool,sortOptions:bool,compare:(int,int)=>decimal):int;
+    private wasm function commandCall(id:int,key:string,args:int[]):int;
+    private wasm function commandRegister(id:int,event:string,fn:(int,int)=>void):int;
+    private wasm function finishHook(token:int,failed:bool,reason:int):void;
+    private async wasm function parseCommand(id:int,args:string[],fromUser:bool):int;
+    function registerCommand(x:ExternalObject,event:string,fn:(ExternalObject,int)=>void):ExternalObject {
+        return {ref:this.commandRegister(x.ref,event,(cmd,token)=>fn({ref:cmd},token))};
+    }
+    function finishCommand(token:int,failed:bool,reason:Unknown):void {this.finishHook(token,failed,reason.ref);}
+    async function parseAsyncCommand(x:ExternalObject,args:string[],fromUser:bool):ExternalObject {
+        const ref=await this.parseCommand(x.ref,args,fromUser);
+        return {ref:ref};
+    }
+
+    function configureCommand(x:ExternalObject,sortSubcommands:bool,sortOptions:bool,compare:(ExternalObject,ExternalObject)=>decimal):ExternalObject {
+        return {ref:this.commandHelp(x.ref,sortSubcommands,sortOptions,(a,b)=>compare({ref:a},{ref:b}))};
+    }
+    function commandMethod(x:ExternalObject,key:string,args:Unknown[]):Unknown {
+        const refs:int[]=[];
+        for(arg of args){refs.push(arg.ref);}
+        return {ref:this.commandCall(x.ref,key,refs)};
+    }
+
+    function create(pkg:string,key:string,args:Unknown[]):ExternalObject {
+        const refs:int[]=[];
+        for(arg of args){refs.push(arg.ref);}
+        return {ref:this.make(pkg,key,refs)};
+    }
+    function box(x:ExternalObject):Unknown {return {ref:x.ref};}
+    function capture(x:Unknown):ExternalObject {return {ref:x.ref};}
+    function instance(x:Unknown,pkg:string,key:string):bool {return this.test(x.ref,pkg,key);}
+    function field(x:ExternalObject,key:string):Unknown {return {ref:this.read(x.ref,key)};}
+    function maybeNumber(x:Unknown):decimal | null {
+        if(NodeError.nullish(x)){return null;}
+        return NodeError.asNumber(x);
+    }
+    function maybeText(x:Unknown):string | null {
+        if(NodeError.nullish(x)){return null;}
+        return NodeError.describe(x);
+    }
+    function maybeBool(x:Unknown):bool | null {
+        if(NodeError.nullish(x)){return null;}
+        return NodeError.asBool(x);
+    }
+}
+export {ExternalObject,NodeExternal}

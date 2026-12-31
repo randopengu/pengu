@@ -1,3 +1,5 @@
+import {Finite} from "../../compiler/finite.pg";
+import {ImageLimit} from "../../compiler/image-limit.pg";
 import {Model,Program,FieldList,Ty,Func,Closure} from "./model.pg";
 
 struct Layouts { depth:int[],hidden:bool[],temporary:bool[] }
@@ -29,12 +31,12 @@ component Schema {
         for(name of r.names){Unique.add(names,name);}
         if(!r.opaque && r.names.length==0){throw "empty type declaration";}
         if(record){
-            if(r.types.length!=r.names.length || r.types.length>64){throw "invalid record field";}
+            if(r.types.length!=r.names.length){throw "invalid record field";}
             this.checkTypes(p,r.types);
         }else if(r.names.length>256){throw "invalid enum declaration";}
     }
     function sum(p:Program,types:int[]):string {
-        if(types.length<2 || types.length>8){throw "union member count";}
+        if(types.length<2){throw "union member count";}
         this.checkTypes(p,types);
         let sorted:int[]=[];
         for(t of types){
@@ -56,14 +58,49 @@ component Schema {
         let sums=Unique.make(p.sums.length);
         for(types of p.sums){Unique.add(sums,this.sum(p,types));}
     }
+    function baseType(t:int):int {
+        let u=t;
+        while(Ty.vector(u)){u=u-1000;}
+        return u;
+    }
+    function nullableSum(p:Program,t:int):bool {
+        if(!Ty.sum(t)){return false;}
+        for(u of p.sums[Ty.ordinal(t)]){if(u==7){return true;}}
+        return false;
+    }
+    function boundary(p:Program,t:int):bool {
+        return Ty.vector(t) || this.nullableSum(p,t);
+    }
+    function child(n:int,t:int):int {
+        if(Ty.record(t)){return Ty.ordinal(t);}
+        if(Ty.sum(t)){return n+Ty.ordinal(t);}
+        return -1;
+    }
+    function finite(p:Program):void {
+        let n=p.records.length;
+        let g=Finite.make(n,p.sums.length);
+        for(i in 0..n){
+            for(t of p.records[i].types){Finite.depend(g,i,this.child(n,t));}
+        }
+        for(i in 0..p.sums.length){
+            for(t of p.sums[i]){Finite.depend(g,n+i,this.child(n,t));}
+        }
+        if(Finite.blocked(g)>=0){throw "recursive record layout has no finite value";}
+    }
     function depth(p:Program,m:Layouts,t:int,path:int):int {
         if(m.depth[t]>0){return m.depth[t];}
-        if(m.depth[t]<0 || path>=20){throw "recursive record layout is unsupported";}
+        // finite() has ruled out mandatory cycles. propagate() still visits
+        // every edge to check persistence and opaque handles.
+        if(m.depth[t]<0){return 0;}
+        if(path>=20){throw "recursive record layout is unsupported";}
         m.depth[t]= -1;
         let nested:int[]=[];
-        if(Ty.vector(t)){nested.push(t-1000);}
-        if(Ty.record(t)){nested=p.records[Ty.ordinal(t)].types;m.hidden[t]=p.records[Ty.ordinal(t)].opaque;}
-        if(Ty.sum(t)){nested=p.sums[Ty.ordinal(t)];}
+        if(Ty.record(t)){
+            let rec=p.records[Ty.ordinal(t)];
+            m.hidden[t]=rec.opaque;
+            for(u of rec.types){if(!this.boundary(p,u)){nested.push(u);}}
+        }
+        if(Ty.sum(t) && !this.nullableSum(p,t)){nested=p.sums[Ty.ordinal(t)];}
         if(Ty.callable(t) || t==9){m.temporary[t]=true;m.hidden[t]=true;}
         return this.finish(p,m,t,path,nested);
     }
@@ -78,6 +115,49 @@ component Schema {
         if(height>16){throw "record/union nesting limit";}
         m.depth[t]=height;
         return height;
+    }
+    function addEdge(heads:int[],to:int[],next:int[],src:int,dst:int):void {
+        next.push(heads[src]);
+        to.push(dst);
+        heads[src]=to.length-1;
+    }
+    function spread(flags:bool[],heads:int[],to:int[],next:int[],capacity:int):void {
+        let queue:int[]=[];
+        for(i in 0..capacity){if(flags[i]){queue.push(i);}}
+        let q=0;
+        while(q<queue.length){
+            let e=heads[queue[q]];q++;
+            while(e>=0){
+                let dst=to[e];
+                if(!flags[dst]){flags[dst]=true;queue.push(dst);}
+                e=next[e];
+            }
+        }
+    }
+    function propagate(p:Program,m:Layouts,capacity:int):void {
+        let heads=arrayFill(capacity,-1);let to:int[]=[];let next:int[]=[];
+        m.hidden[9]=true;m.temporary[9]=true;
+        if(p.signatures.length>4096){throw "closure registry limit";}
+        for(i in 0..p.signatures.length){
+            let st=Ty.nominal(40000,i);m.hidden[st]=true;m.temporary[st]=true;
+        }
+        for(i in 0..p.records.length){
+            let t=Ty.nominal(100,i);
+            if(p.records[i].opaque){m.hidden[t]=true;}
+            for(u of p.records[i].types){
+                let b=this.baseType(u);
+                if(b<capacity){this.addEdge(heads,to,next,b,t);}
+            }
+        }
+        for(i in 0..p.sums.length){
+            let t=Ty.nominal(30000,i);
+            for(u of p.sums[i]){
+                let b=this.baseType(u);
+                if(b<capacity){this.addEdge(heads,to,next,b,t);}
+            }
+        }
+        this.spread(m.hidden,heads,to,next,capacity);
+        this.spread(m.temporary,heads,to,next,capacity);
     }
     function closure(p:Program,c:Closure):void {
         if(!Ty.callable(c.ty) || !Ty.known(p,c.ty)){throw "unknown closure signature";}
@@ -96,8 +176,8 @@ component Schema {
         }
     }
     function exported(p:Program,m:Layouts,t:int):void {
-        this.depth(p,m,t,0);
-        if(m.hidden[t]){throw "opaque instance at public ABI";}
+        this.depth(p,m,this.baseType(t),0);
+        if(m.hidden[this.baseType(t)]){throw "opaque instance at public ABI";}
     }
     function method(p:Program,m:Layouts,f:Func):void {
         let n=f.code.length+f.deferred;
@@ -134,8 +214,8 @@ component Schema {
         for(g of p.globals){
             Unique.add(names,g.name);
             if(g.ty==3 || !Ty.known(p,g.ty)){throw "invalid state type";}
-            this.depth(p,m,g.ty,0);
-            if(m.temporary[g.ty]){throw "function values cannot persist across runtime invocations";}
+            this.depth(p,m,this.baseType(g.ty),0);
+            if(m.temporary[this.baseType(g.ty)]){throw "function values cannot persist across runtime invocations";}
         }
     }
     function lifecycle(p:Program):void {
@@ -152,12 +232,14 @@ component Schema {
         return 45000;
     }
     function validate(p:Program):void {
-        if(p.methods.length==0 || p.methods.length>16384 || p.globals.length>256){throw "program schema/resource limits";}
+        if(p.methods.length==0 || (p.sections==0 && p.methods.length>16384) || p.globals.length>ImageLimit.globals()){throw "program schema/resource limits";}
         this.types(p);
+        this.finite(p);
         let capacity=this.capacity(p);
         let m:Layouts={depth:arrayFill(capacity,0),hidden:arrayFill(capacity,false),temporary:arrayFill(capacity,false)};
         for(i in 0..p.records.length){this.depth(p,m,Ty.nominal(100,i),0);}
         for(i in 0..p.sums.length){this.depth(p,m,Ty.nominal(30000,i),0);}
+        this.propagate(p,m,capacity);
         let names=Unique.make(p.methods.length);
         let total=0;
         for(f of p.methods){
@@ -165,7 +247,7 @@ component Schema {
             this.method(p,m,f);
             total+=f.code.length+f.deferred;
         }
-        if(total>4000000){throw "program instruction budget";}
+        if(total>(p.sections==0?4000000:p.fileBytes-p.indexBytes)){throw "program instruction budget";}
         this.signatures(p,m);this.lifecycle(p);
     }
 }

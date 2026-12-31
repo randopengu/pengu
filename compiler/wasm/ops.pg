@@ -57,7 +57,12 @@ component Ops {
     }
 
     function extended(w:W,p:int,op:int,x:int):int {
-        if(op==45){w.out.push(x==8?187:182);return p+3;}
+        if(op==45){
+            let y=w.c.code[p+2];
+            if(x==5){w.out.push(y==6?185:180);}
+            else{w.out.push(x==8?187:182);}
+            return p+3;
+        }
         if(op==46){Aggregate.readForUpdate(w,x,w.c.code[p+2]);return p+3;}
         if(op==40){Dispatch.make(w,x);return p+2;}
         if(op==41){Dispatch.invoke(w,x,w.c.code[p+2]);return p+3;}
@@ -112,7 +117,7 @@ component Ops {
         while(pc<f.size){
             Flow.apply(w,pc,at);
             if(w.fast!=0){this.guarded(w,pc,at);}
-            if(w.views.length>0){w.view=w.views[pc];}
+            if(w.hasViews){w.view=w.views[pc];}
             at=this.step(w,at);
             pc=pc+1;
         }

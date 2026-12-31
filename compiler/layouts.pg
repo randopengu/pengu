@@ -4,11 +4,12 @@ import {Chars} from "./chars.pg";
 // A layout id is nominal during checking. At the ABI boundary its storage is int[].
 component Layouts {
     function number(c:C):int {
+        let src=c.sources[c.unitOf[c.pos]];
         let i=c.at[c.pos];
         Context.need(c,1);
         let v=0;
-        while(i<c.src.length && Chars.digit(c.src[i])){
-            v=v*10+c.src[i]-48;
+        while(i<src.length && Chars.digit(src[i])){
+            v=v*10+src[i]-48;
             if(v>1048576){Context.fail(c,305);}
             i=i+1;
         }
@@ -63,9 +64,10 @@ component Layouts {
         item.size=item.size+stride*count;
     }
     function key(c:C):int {
+        let src=c.sources[c.unitOf[c.pos]];
         let p=c.at[c.pos];
         let k=Context.name(c);
-        if(c.src[p]==95 && Chars.word(c.src,p,c.src.length)==p+1){return 0;}
+        if(src[p]==95 && Chars.word(src,p,src.length)==p+1){return 0;}
         return k;
     }
     function fields(c:C,item:Layout):void {

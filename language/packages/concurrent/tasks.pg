@@ -1,0 +1,25 @@
+// Node workers execute a typed export from the same compiled module.
+// Arguments are copied. Only explicitly shared atomic words cross heaps.
+component TaskPort {
+    host(610) function request(frame:int[]):int;
+}
+
+component TaskHandle {
+    function start(kind:int,words:int[]):int {
+        if(kind<0 || words.length>65536){throw "Invalid task frame";}
+        let frame=[1,kind];
+        for(word of words){frame.push(word);}
+        let id=TaskPort.request(frame);
+        if(id<=0){throw "Task could not start";}
+        return id;
+    }
+    function finished(id:int):bool {
+        let result=TaskPort.request([2,id]);
+        if(result<0){throw "Unknown task";}
+        return result==1;
+    }
+    function detach(id:int):void {
+        if(TaskPort.request([3,id])!=0){throw "Unknown task";}
+    }
+}
+export {TaskHandle}

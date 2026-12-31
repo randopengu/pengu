@@ -1,4 +1,3 @@
-import {SourceBudget} from "../../compiler/limits.pg";
 import {Problems} from "../../compiler/diagnostics.pg";
 import {Compiler} from "./main.pg";
 import {Arena} from "../sys/memory.pg";
@@ -6,11 +5,11 @@ import {IO} from "../sys/io.pg";
 import {Utf} from "../sys/utf8.pg";
 
 struct Bundle {
-    allow:string,modules:string[],active:bool[],source:int[],ends:int[],paths:int[][],links:int[][]
+    allow:string,modules:string[],active:bool[],sources:int[][],paths:int[][],links:int[][]
 }
 component BundleAPI {
     function initial(allow:string):Bundle {
-        let g:Bundle={allow:allow,modules:[],active:[],source:[],ends:[],paths:[],links:[]};
+        let g:Bundle={allow:allow,modules:[],active:[],sources:[],paths:[],links:[]};
         return g;
     }
     function inside(allow:string,name:string):bool {
@@ -64,12 +63,9 @@ component BundleAPI {
     }
     function register(g:Bundle,name:string,data:int[]):int {
         let id=g.modules.length;
-        // Trusted system modules can exceed the guest source budget. Keep
-        // token identifiers below the compiler's synthetic symbol range.
-        if(id>=1024 || data.length+g.source.length>SourceBudget.units(true)){throw "System module budget exceeded";}
+        if(id>=1024){throw "System module budget exceeded";}
         g.modules.push(name);g.active.push(true);g.paths.push(this.units(name));g.links.push([]);
-        for(ch of data){g.source.push(ch);}
-        g.ends.push(g.source.length);
+        g.sources.push(data);
         return id;
     }
     function visit(g:Bundle,name:string,depth:int):int {
@@ -97,8 +93,8 @@ component BundleAPI {
         let root=this.resolve(allow,"",entry);
         if(allow!="" && !StringUtils.startsWith(root,allow)){throw "Entry outside selected host";}
         this.visit(g,root,0);
-        let code=Compiler.compile(g.source,g.ends,g.paths,g.links);
-        if(code[0]== -1){throw Problems.format(code,g.modules,g.source,g.ends,true);}
+        let code=Compiler.compileUnits(g.sources,g.paths,g.links);
+        if(code[0]== -1){throw Problems.formatUnits(code,g.modules,g.sources,true);}
         return code;
     }
 }

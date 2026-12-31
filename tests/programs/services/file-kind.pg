@@ -1,0 +1,16 @@
+import {FilePort} from "packages/streams/port";
+import {ByteText} from "packages/binary";
+
+component FileKind {
+    function kind(value:string):int {
+        if(FilePort.isFile(value)){return 1;}
+        if(FilePort.isDir(value)){return 2;}
+        return 0;
+    }
+    function executable():string {
+        let result=FilePort.currentExecutable();
+        if(result[0]<0){throw FilePort.error();}
+        return ByteText.decode(result);
+    }
+}
+export {FileKind}

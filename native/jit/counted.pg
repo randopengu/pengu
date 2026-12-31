@@ -19,7 +19,7 @@ component Counted {
         let k=q.tag;
         if(this.scalar(k)){return true;}
         if(k==5 || k==12){return q.arity==0;}
-        if(k==35){return q.x<=24 || q.x==35;}
+        if(k==35){return q.x<=24 || q.x==35 || q.x>=38;}
         if(k==31 || k==34 || k==46){return true;}
         return bridgeU32Lt(k-6,9);
     }

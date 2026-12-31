@@ -15,7 +15,7 @@ component Aggregate {
         Bytes.arg(w,34,ptr);Bytes.transfer(w,1,false,0);Bytes.arg(w,34,n);
         Bytes.get(w,ptr);Bytes.val(w,4);w.out.push(107);Bytes.transfer(w,1,false,0);
         w.out.push(73);
-        Bytes.get(w,n);Bytes.val(w,(268435456-16)/width);w.out.push(73);w.out.push(113);
+        Bytes.get(w,n);Bytes.val(w,(2147483640-16)/width);w.out.push(73);w.out.push(113);
         Bytes.arg(w,4,127);
         Bytes.get(w,ptr);Bytes.get(w,n);Bytes.val(w,1);w.out.push(106);Bytes.transfer(w,1,true,0);
         Bytes.get(w,ptr);Bytes.val(w,4);w.out.push(106);
@@ -118,7 +118,7 @@ component Aggregate {
     }
     function literal(w:W,ty:int,n:int,record:bool):void {
         let width=Bytes.width(ty-1000);
-        if(record){Bytes.val(w,n*8);Bytes.sys(w,8);}
+        if(record){Bytes.val(w,n==0 && w.sys[43]>=0?8:n*8);Bytes.sys(w,8);}
         else{Bytes.val(w,n);Bytes.val(w,width);Bytes.sys(w,10);}
         Bytes.set(w,w.local);
         let i=n;

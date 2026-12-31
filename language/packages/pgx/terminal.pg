@@ -1,0 +1,78 @@
+import {NodeProcess} from "../node/runtime.pg";
+
+// The view is a value. Rendering it never writes to the terminal.
+// show() writes one frame. begin/paint/readKey/finish drive live sessions.
+struct TermNode { content:string, children:TermNode[], column:bool, gap:int, style:string, top:int, height:int, clip:bool }
+component Terminal {
+    private wasm function clean(text:string):string;
+    private wasm function sgr(style:string):string;
+    function text(value:string):TermNode {
+        return {content:value,children:[],column:false,gap:0,style:"",top:0,height:-1,clip:false};
+    }
+    function newline(count:int):TermNode {
+        let parts:string[]=[];
+        while(parts.length<count){parts.push("\n");}
+        return this.text(parts.join(""));
+    }
+    function group(children:TermNode[],column:bool,gap:int,style:string):TermNode {
+        return {content:"",children:children,column:column,gap:gap,style:style,top:0,height:-1,clip:false};
+    }
+    function frame(node:TermNode,top:int,height:int,clip:bool):TermNode {
+        return {content:node.content,children:node.children,column:node.column,gap:node.gap,
+                style:node.style,top:top,height:height,clip:clip};
+    }
+    private function lines(node:TermNode,value:string,color:bool):string {
+        if(node.height<0 && node.top==0){return value;}
+        let prefix=this.newline(node.top).content;
+        if(node.height<0){return prefix+value;}
+        if(node.clip && node.height==0){return prefix;}
+        let count=1;
+        let i=0;
+        while(i<value.length){
+            if(value[i]==10){
+                if(node.clip && count==node.height){
+                    let reset=color ? this.sgr("0") : "";
+                    return prefix+value.slice(0,i)+reset;
+                }
+                count=count+1;
+            }
+            i=i+1;
+        }
+        return prefix+value+this.newline(node.height-count).content;
+    }
+    private function draw(node:TermNode,color:bool,parent:string):string {
+        let style=parent;
+        if(color && node.style!=""){style=style+this.sgr(node.style);}
+        let parts:string[]=[];
+        if(node.content!=""){
+            let value=this.clean(node.content);
+            if(style!=""){value=style+value+this.sgr("0");}
+            parts.push(value);
+        }
+        let sep=node.column ? "\n" : "";
+        let i=0;
+        while(i<node.gap){
+            sep=sep+(node.column ? "\n" : " ");
+            i=i+1;
+        }
+        for(child of node.children){parts.push(this.draw(child,color,style));}
+        return this.lines(node,parts.join(sep),color);
+    }
+    function render(node:TermNode,color:bool):string {return this.draw(node,color,"");}
+    wasm function columns():int;
+    private wasm function wrap(text:string,width:int):string;
+    wasm function begin():void;
+    private wasm function paintText(text:string):void;
+    wasm function finish():void;
+    private function colors():bool {
+        return NodeProcess.isTTY(1) && !NodeProcess.envDefined("NO_COLOR") && NodeProcess.env("TERM")!="dumb";
+    }
+    function layout(node:TermNode,width:int,color:bool):string {
+        return this.wrap(this.render(node,color),width);
+    }
+    function paint(node:TermNode):void {this.paintText(this.render(node,this.colors()));}
+    function show(node:TermNode):void {
+        NodeProcess.write(false,this.layout(node,this.columns(),this.colors())+"\n");
+    }
+}
+export {Terminal,TermNode}

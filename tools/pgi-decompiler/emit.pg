@@ -1,0 +1,852 @@
+// Bytecode -> readable, compilable Pengu (.pg) emitter.
+import {Program, Func, Op, Ty, Tables} from "./model.pg";
+import {Naming, Fmt} from "./format.pg";
+
+struct StackItem { code:string, ty:int, pure:bool }
+struct Term { kind:int, pcA:int, pcB:int, expr:string, spillDst:string, hasDst:bool, savedLen:int, resTy:int, savedTypes:int[] }
+struct MethodState {
+    localNames:string[],
+    tmpCounter:int,
+    tmpNames:string[],
+    tmpTypes:int[],
+    spillDepths:int[],
+    spillTypes:int[],
+    spillNames:string[],
+    usesPc:bool,
+    hasExc:bool,
+    needsCatch:bool
+}
+struct BlockOut { start:int, end:int, stmts:string[], term:Term }
+struct SimState { items:int[], pcs:int[], seen:int[] }
+
+component Emitter {
+    private function noTerm():Term {
+        let t:Term={kind:0, pcA: -1, pcB: -1, expr:"", spillDst:"", hasDst:false, savedLen:0, resTy:0, savedTypes:[]};
+        return t;
+    }
+    private function buildLocals(ctx:Naming, f:Func):string[] {
+        let raw:string[]=[];
+        for(i in 0..f.locals.length){
+            if(i < f.params && i < f.names.length){
+                raw.push(f.names[i]);
+            }else{
+                let found="";
+                for(si in 0..f.slots.length){
+                    if(f.slots[si] == i){ found = f.bindings[si]; break; }
+                }
+                raw.push(found.length > 0 ? found : "v" + StringUtils.intToString(i));
+            }
+        }
+        let names=Fmt.uniqueNames(raw, "v");
+        let out:string[]=[];
+        for(n of names){
+            if(Fmt.containsStr(ctx.recordNames, n) || Fmt.containsStr(ctx.enumNames, n) || n == ctx.componentName){
+                let cand="_" + n;
+                while(Fmt.containsStr(out, cand) || Fmt.containsStr(ctx.recordNames, cand) || Fmt.containsStr(ctx.enumNames, cand) || cand == ctx.componentName){
+                    cand = "_" + cand;
+                }
+                out.push(cand);
+            }else{
+                out.push(n);
+            }
+        }
+        return out;
+    }
+    private function freshMethod(ctx:Naming, f:Func):MethodState {
+        let hasExc=false;
+        for(q of f.code){
+            if(q.tag == 28 || (q.tag == 29 && q.x >= 0) || (q.tag == 41 && q.y >= 0)){ hasExc = true; break; }
+        }
+        let ms:MethodState={
+            localNames:this.buildLocals(ctx, f),
+            tmpCounter:0, tmpNames:[], tmpTypes:[],
+            spillDepths:[], spillTypes:[], spillNames:[],
+            usesPc:false, hasExc:hasExc, needsCatch:false
+        };
+        return ms;
+    }
+    private function freshTmp(ms:MethodState, ty:int):string {
+        let name="__t" + StringUtils.intToString(ms.tmpCounter);
+        ms.tmpCounter++;
+        ms.tmpNames.push(name);
+        ms.tmpTypes.push(ty == 0 ? 1 : ty);
+        return name;
+    }
+    private function spillVar(ms:MethodState, idx:int, ty:int):string {
+        let tUse=ty == 0 ? 1 : ty;
+        for(i in 0..ms.spillDepths.length){
+            if(ms.spillDepths[i] == idx && ms.spillTypes[i] == tUse){
+                return ms.spillNames[i];
+            }
+        }
+        let nm="__s" + StringUtils.intToString(idx) + "_" + StringUtils.intToString(tUse);
+        ms.spillDepths.push(idx);
+        ms.spillTypes.push(tUse);
+        ms.spillNames.push(nm);
+        return nm;
+    }
+    private function pop(stack:StackItem[]):StackItem {
+        if(stack.length > 0){ return stack.pop(); }
+        let d:StackItem={code:"0", ty:1, pure:true};
+        return d;
+    }
+    private function materialize(ms:MethodState, stmts:string[], x:StackItem):StackItem {
+        if(x.pure){ return x; }
+        let t=this.freshTmp(ms, x.ty);
+        stmts.push(t + " = " + x.code + ";");
+        let r:StackItem={code:t, ty:x.ty, pure:true};
+        return r;
+    }
+    private function pushItem(stack:StackItem[], code:string, ty:int, pure:bool):void {
+        let it:StackItem={code:code, ty:ty, pure:pure};
+        stack.push(it);
+    }
+    private function emitTextOp(q:Op, stack:StackItem[]):void {
+        let tid=q.x;
+        if(tid == 0){ let b=this.pop(stack); let a=this.pop(stack); this.pushItem(stack, "(" + a.code + " + " + b.code + ")", 4, false); }
+        else if(tid == 1){ let b=this.pop(stack); let a=this.pop(stack); this.pushItem(stack, "(" + a.code + " == " + b.code + ")", 2, false); }
+        else if(tid == 2){ let b=this.pop(stack); let a=this.pop(stack); this.pushItem(stack, "(" + a.code + " != " + b.code + ")", 2, false); }
+        else if(tid == 3){ let a=this.pop(stack); this.pushItem(stack, a.code + ".length", 1, false); }
+        else if(tid == 4){ let i=this.pop(stack); let s=this.pop(stack); this.pushItem(stack, s.code + "[" + i.code + "]", 1, false); }
+        else if(tid == 5){ let e=this.pop(stack); let st=this.pop(stack); let s=this.pop(stack); this.pushItem(stack, "StringUtils.substring(" + s.code + ", " + st.code + ", " + e.code + ")", 4, false); }
+        else if(tid == 6){ let nw=this.pop(stack); let ol=this.pop(stack); let s=this.pop(stack); this.pushItem(stack, "StringUtils.replace(" + s.code + ", " + ol.code + ", " + nw.code + ")", 4, false); }
+        else if(tid == 7){ let nw=this.pop(stack); let ol=this.pop(stack); let s=this.pop(stack); this.pushItem(stack, "StringUtils.replaceAll(" + s.code + ", " + ol.code + ", " + nw.code + ")", 4, false); }
+        else if(tid == 8){ let sep=this.pop(stack); let s=this.pop(stack); this.pushItem(stack, "StringUtils.split(" + s.code + ", " + sep.code + ")", 1004, false); }
+        else if(tid == 9){ let sep=this.pop(stack); let arr=this.pop(stack); this.pushItem(stack, "StringUtils.join(" + arr.code + ", " + sep.code + ")", 4, false); }
+        else if(tid == 10){ let n=this.pop(stack); this.pushItem(stack, "StringUtils.intToString(" + n.code + ")", 4, false); }
+        else if(tid == 11){ let n=this.pop(stack); this.pushItem(stack, "StringUtils.longToString(" + n.code + ")", 4, false); }
+        else if(tid == 12){ let s=this.pop(stack); this.pushItem(stack, "(" + s.code + ".length == 0)", 2, false); }
+        else if(tid == 13){ let pref=this.pop(stack); let s=this.pop(stack); this.pushItem(stack, "StringUtils.startsWith(" + s.code + ", " + pref.code + ")", 2, false); }
+        else if(tid == 14){ let suf=this.pop(stack); let s=this.pop(stack); this.pushItem(stack, "StringUtils.endsWith(" + s.code + ", " + suf.code + ")", 2, false); }
+        else if(tid == 15){ let sub=this.pop(stack); let s=this.pop(stack); this.pushItem(stack, "StringUtils.contains(" + s.code + ", " + sub.code + ")", 2, false); }
+        else if(tid == 16){ let sub=this.pop(stack); let s=this.pop(stack); this.pushItem(stack, "StringUtils.indexOf(" + s.code + ", " + sub.code + ")", 1, false); }
+        else if(tid == 17){ let arr=this.pop(stack); this.pushItem(stack, "StringUtils.fromUnits(" + arr.code + ")", 4, false); }
+    }
+    private function emitArrayOp(q:Op, stack:StackItem[], stmts:string[]):void {
+        let ak=q.y;
+        let elemTy=q.x - 1000;
+        if(ak == 0){ let v=this.pop(stack); let c=this.pop(stack); this.pushItem(stack, "arrayFill(" + c.code + ", " + v.code + ")", q.x, false); }
+        else if(ak == 1){ let v=this.pop(stack); let a=this.pop(stack); stmts.push(a.code + ".push(" + v.code + ");"); }
+        else if(ak == 2){ let a=this.pop(stack); this.pushItem(stack, a.code + ".pop()", elemTy, false); }
+        else if(ak == 3){ let v=this.pop(stack); let i=this.pop(stack); let a=this.pop(stack); stmts.push(a.code + ".insert(" + i.code + ", " + v.code + ");"); }
+        else if(ak == 4){ let i=this.pop(stack); let a=this.pop(stack); this.pushItem(stack, a.code + ".remove(" + i.code + ")", elemTy, false); }
+        else if(ak == 5){ let v=this.pop(stack); let n=this.pop(stack); let a=this.pop(stack); stmts.push(a.code + ".resize(" + n.code + ", " + v.code + ");"); }
+        else if(ak == 6){ let e=this.pop(stack); let s=this.pop(stack); let a=this.pop(stack); this.pushItem(stack, a.code + ".slice(" + s.code + ", " + e.code + ")", q.x, false); }
+    }
+    private function popArgsRev(stack:StackItem[], n:int):string[] {
+        let rev:string[]=[];
+        for(i in 0..n){ rev.push(this.pop(stack).code); }
+        let out:string[]=[];
+        for(let i=rev.length - 1; i >= 0; i--){ out.push(rev[i]); }
+        return out;
+    }
+    private function emitIntrinsic(q:Op, stack:StackItem[]):void {
+        let intrs=Tables.intrinsics();
+        let sigs=Tables.intrinsicSigs();
+        let ports=Tables.portArities();
+        let iid=q.x;
+        let argc=1;
+        let resTy=6;
+        if(iid >= 38){
+            argc = (iid == 40 || iid == 41 || (iid >= 48 && iid <= 50)) ? 2 : 1;
+            resTy = 6;
+        }else if(iid == 24 || iid == 35){
+            argc = 4; resTy = 6;
+        }else if(iid >= 25){
+            argc = ports[iid - 25];
+            resTy = iid < 27 ? 6 : 1;
+        }else{
+            let sig=sigs[iid];
+            argc = ((sig / 10) % 10) != 0 ? 2 : 1;
+            resTy = sig % 10;
+        }
+        let args=this.popArgsRev(stack, argc);
+        this.pushItem(stack, intrs[iid] + "(" + StringUtils.join(args, ", ") + ")", resTy, false);
+    }
+    private function emitOpLow(ctx:Naming, p:Program, f:Func, ms:MethodState, q:Op, stack:StackItem[], stmts:string[], pc:int):Term {
+        let k=q.tag;
+        let none=this.noTerm();
+        if(k == 1){ this.pushItem(stack, StringUtils.intToString(bridgeNarrow(q.bits)), 1, true); }
+        else if(k == 2){ this.pushItem(stack, q.bits != 0 ? "true" : "false", 2, true); }
+        else if(k == 26){ this.pushItem(stack, Fmt.longExpr(q.bits), 5, true); }
+        else if(k == 27){ this.pushItem(stack, Fmt.f64Expr(q.bits), 6, true); }
+        else if(k == 30 || k == 36){
+            if(q.x == 7){ this.pushItem(stack, "null", 7, true); }
+            else if(q.x == 8){ this.pushItem(stack, q.text.length > 0 ? "(" + Fmt.formatDecimalText(q.text) + " as f32)" : Fmt.f32Expr(q.bits), 8, true); }
+            else if(q.x == 6){ this.pushItem(stack, q.text.length > 0 ? Fmt.formatDecimalText(q.text) : Fmt.f64Expr(q.bits), 6, true); }
+            else if(Ty.enumeration(q.x)){
+                let oi=Ty.ordinal(q.x);
+                let ov=bridgeNarrow(q.bits);
+                let nm=ov >= 0 && ov < ctx.enumMembers[oi].length ? ctx.enumNames[oi] + "." + ctx.enumMembers[oi][ov] : StringUtils.intToString(ov);
+                this.pushItem(stack, nm, q.x, true);
+            }
+            else if(q.x == 1){ this.pushItem(stack, StringUtils.intToString(bridgeNarrow(q.bits)), 1, true); }
+            else if(q.x == 2){ this.pushItem(stack, q.bits != 0 ? "true" : "false", 2, true); }
+            else if(q.x == 5){ this.pushItem(stack, Fmt.longExpr(q.bits), 5, true); }
+            else{ this.pushItem(stack, StringUtils.longToString(q.bits), q.x, true); }
+        }
+        else if(k == 3){ this.pushItem(stack, ms.localNames[q.x], f.locals[q.x], true); }
+        else if(k == 4){
+            let val=this.pop(stack);
+            let lname=ms.localNames[q.x];
+            for(i in 0..stack.length){
+                if(!stack[i].pure || stack[i].code == lname){
+                    let t=this.freshTmp(ms, stack[i].ty);
+                    stmts.push(t + " = " + stack[i].code + ";");
+                    let repl:StackItem={code:t, ty:stack[i].ty, pure:true};
+                    stack[i] = repl;
+                }
+            }
+            stmts.push(lname + " = " + val.code + ";");
+        }
+        else if(k == 5){
+            let items=this.popArgsRev(stack, q.y);
+            if(q.y == 0){
+                let t=this.freshTmp(ms, q.x);
+                stmts.push(t + " = [];");
+                this.pushItem(stack, t, q.x, true);
+            }else{
+                this.pushItem(stack, "[" + StringUtils.join(items, ", ") + "]", q.x, false);
+            }
+        }
+        else if(k == 6){ this.emitArrayOp(q, stack, stmts); }
+        else if(k == 7){ let a=this.pop(stack); this.pushItem(stack, a.code + ".length", 1, false); }
+        else if(k == 8){ let i=this.pop(stack); let a=this.pop(stack); this.pushItem(stack, a.code + "[" + i.code + "]", q.x - 1000, false); }
+        else if(k == 9){ let v=this.pop(stack); let i=this.pop(stack); let a=this.pop(stack); stmts.push(a.code + "[" + i.code + "] = " + v.code + ";"); }
+        else if(k == 10){ this.pushItem(stack, Fmt.quote(q.text), 4, true); }
+        else if(k == 11){ this.emitTextOp(q, stack); }
+        else if(k == 12){
+            let oi=Ty.ordinal(q.x);
+            let rec=p.records[oi];
+            let vals=this.popArgsRev(stack, rec.types.length);
+            let fs:string[]=[];
+            for(i in 0..vals.length){ fs.push(ctx.recordFields[oi][i] + ": " + vals[i]); }
+            let t=this.freshTmp(ms, q.x);
+            stmts.push(t + " = {" + StringUtils.join(fs, ", ") + "};");
+            this.pushItem(stack, t, q.x, true);
+        }
+        else if(k == 13){
+            let oi=Ty.ordinal(q.x);
+            let obj=this.pop(stack);
+            this.pushItem(stack, obj.code + "." + ctx.recordFields[oi][q.y], p.records[oi].types[q.y], false);
+        }
+        else if(k == 14){
+            let oi=Ty.ordinal(q.x);
+            let v=this.pop(stack);
+            let obj=this.pop(stack);
+            stmts.push(obj.code + "." + ctx.recordFields[oi][q.y] + " = " + v.code + ";");
+        }
+        else if(k == 15){
+            let rhs=this.pop(stack);
+            let lhs=this.pop(stack);
+            let sym=Tables.opSymbol(q.x);
+            if(sym == "udiv"){ this.pushItem(stack, "bridgeU32Div(" + lhs.code + ", " + rhs.code + ")", 1, false); }
+            else{
+                let cmp=sym == "==" || sym == "!=" || sym == "<" || sym == ">" || sym == "<=" || sym == ">=";
+                this.pushItem(stack, "(" + lhs.code + " " + sym + " " + rhs.code + ")", cmp ? 2 : q.y, false);
+            }
+        }
+        else if(k == 16){
+            let opd=this.pop(stack);
+            this.pushItem(stack, "(" + Tables.opSymbol(q.x) + opd.code + ")", q.y, false);
+        }
+        return none;
+    }
+    private function emitOp(ctx:Naming, p:Program, f:Func, ms:MethodState, q:Op, stack:StackItem[], stmts:string[], pc:int):Term {
+        let k=q.tag;
+        if(k <= 16 || k == 26 || k == 27 || k == 30 || k == 36){
+            return this.emitOpLow(ctx, p, f, ms, q, stack, stmts, pc);
+        }
+        if(k <= 35){
+            return this.emitOpMid(ctx, p, f, ms, q, stack, stmts, pc);
+        }
+        return this.emitOpExt(ctx, p, f, ms, q, stack, stmts, pc);
+    }
+    private function emitOpMid(ctx:Naming, p:Program, f:Func, ms:MethodState, q:Op, stack:StackItem[], stmts:string[], pc:int):Term {
+        let k=q.tag;
+        let none=this.noTerm();
+        if(k == 17 || k == 28){
+            let callee=p.methods[q.x];
+            let args=this.popArgsRev(stack, callee.params);
+            let expr="this." + ctx.methodNames[q.x] + "(" + StringUtils.join(args, ", ") + ")";
+            if(k == 28 && ms.usesPc){
+                let savedTypes:int[]=[];
+                for(st of stack){ savedTypes.push(st.ty); }
+                let hasDst=callee.result != 3;
+                let dst=hasDst ? this.spillVar(ms, stack.length, callee.result) : "";
+                let t:Term={kind:6, pcA:q.y, pcB:pc + 1, expr:expr, spillDst:dst, hasDst:hasDst, savedLen:stack.length, resTy:callee.result, savedTypes:savedTypes};
+                return t;
+            }
+            if(callee.result == 3){ stmts.push(expr + ";"); }
+            else{ this.pushItem(stack, expr, callee.result, false); }
+        }
+        else if(k == 18){ let t:Term={kind:1, pcA:q.x, pcB: -1, expr:"", spillDst:"", hasDst:false, savedLen:0, resTy:0, savedTypes:[]}; return t; }
+        else if(k == 19){ let c=this.pop(stack); let t:Term={kind:2, pcA:q.x, pcB: -1, expr:c.code, spillDst:"", hasDst:false, savedLen:0, resTy:0, savedTypes:[]}; return t; }
+        else if(k == 20){ let v=this.pop(stack); if(!v.pure){ stmts.push(v.code + ";"); } }
+        else if(k == 21){
+            if(f.result == 3){ let t:Term={kind:3, pcA: -1, pcB: -1, expr:"", spillDst:"", hasDst:false, savedLen:0, resTy:0, savedTypes:[]}; return t; }
+            let v=this.pop(stack);
+            let t:Term={kind:3, pcA: -1, pcB: -1, expr:v.code, spillDst:"", hasDst:true, savedLen:0, resTy:0, savedTypes:[]};
+            return t;
+        }
+        else if(k == 22){ let t:Term={kind:4, pcA: -1, pcB: -1, expr:"", spillDst:"", hasDst:false, savedLen:0, resTy:0, savedTypes:[]}; return t; }
+        else if(k == 23){ let c=this.pop(stack); stmts.push("if (!(" + c.code + ")) { throw \"assertion failed\"; }"); }
+        else if(k == 24){ let v=this.pop(stack); stmts.push("log(" + v.code + ");"); }
+        else if(k == 25 || k == 45){
+            let v=this.pop(stack);
+            let dst=k == 25 ? q.x : q.y;
+            this.pushItem(stack, "(" + v.code + " as " + Fmt.tyName(ctx, p, dst, false) + ")", dst, false);
+        }
+        else if(k == 29){ let v=this.pop(stack); let t:Term={kind:5, pcA:q.x, pcB: -1, expr:v.code, spillDst:"", hasDst:false, savedLen:0, resTy:0, savedTypes:[]}; return t; }
+        else if(k == 31){ this.pushItem(stack, "this." + ctx.globalNames[q.x], p.globals[q.x].ty, false); }
+        else if(k == 32){ let v=this.pop(stack); stmts.push("this." + ctx.globalNames[q.x] + " = " + v.code + ";"); }
+        else if(k == 33 || k == 34){
+            let intrs=Tables.intrinsics();
+            let args=this.popArgsRev(stack, k == 33 ? 6 : 2);
+            this.pushItem(stack, intrs[k + 3] + "(" + StringUtils.join(args, ", ") + ")", 1, false);
+        }
+        else if(k == 35){ this.emitIntrinsic(q, stack); }
+        return none;
+    }
+    private function emitOpExt(ctx:Naming, p:Program, f:Func, ms:MethodState, q:Op, stack:StackItem[], stmts:string[], pc:int):Term {
+        let k=q.tag;
+        let none=this.noTerm();
+        if(k == 37){ let v=this.pop(stack); this.pushItem(stack, v.code, q.x, v.pure); }
+        else if(k == 38){
+            let v=this.pop(stack);
+            let mty=p.sums[Ty.ordinal(q.x)][q.y];
+            let expr=mty == 7 ? "(" + v.code + " == null)" : "(" + v.code + " is " + Fmt.tyName(ctx, p, mty, false) + ")";
+            this.pushItem(stack, expr, 2, false);
+        }
+        else if(k == 39){
+            let v=this.pop(stack);
+            let mty=p.sums[Ty.ordinal(q.x)][q.y];
+            if(mty == 7){ this.pushItem(stack, "null", 7, true); }
+            else{ this.pushItem(stack, "(" + v.code + " as " + Fmt.tyName(ctx, p, mty, false) + ")", mty, false); }
+        }
+        else if(k == 40){
+            let cl=p.closures[q.x];
+            let sig=p.signatures[Ty.ordinal(cl.ty)];
+            let capItems:StackItem[]=[];
+            for(i in 0..cl.captures.length){ capItems.push(this.pop(stack)); }
+            let capVars:string[]=[];
+            for(let i=capItems.length - 1; i >= 0; i--){
+                let c=this.materialize(ms, stmts, capItems[i]);
+                capVars.push(c.code);
+            }
+            let pnames:string[]=[];
+            let pdecls:string[]=[];
+            for(i in 0..sig.types.length){
+                let pn="_p" + StringUtils.intToString(i);
+                pnames.push(pn);
+                pdecls.push(pn + ": " + Fmt.tyName(ctx, p, sig.types[i], false));
+            }
+            let allArgs=capVars.concat(pnames);
+            let lam="((" + StringUtils.join(pdecls, ", ") + ") => this." + ctx.methodNames[cl.target] + "(" + StringUtils.join(allArgs, ", ") + "))";
+            this.pushItem(stack, lam, cl.ty, false);
+        }
+        else if(k == 41){
+            let sig=p.signatures[Ty.ordinal(q.x)];
+            let args=this.popArgsRev(stack, sig.types.length);
+            let fn=this.pop(stack);
+            let expr=fn.code + "(" + StringUtils.join(args, ", ") + ")";
+            if(q.y >= 0 && ms.usesPc){
+                let savedTypes:int[]=[];
+                for(st of stack){ savedTypes.push(st.ty); }
+                let hasDst=sig.result != 3;
+                let dst=hasDst ? this.spillVar(ms, stack.length, sig.result) : "";
+                let t:Term={kind:6, pcA:q.y, pcB:pc + 1, expr:expr, spillDst:dst, hasDst:hasDst, savedLen:stack.length, resTy:sig.result, savedTypes:savedTypes};
+                return t;
+            }
+            if(sig.result == 3){ stmts.push(expr + ";"); }
+            else{ this.pushItem(stack, expr, sig.result, false); }
+        }
+        else if(k == 42){
+            let callee=p.methods[q.x];
+            let args=this.popArgsRev(stack, callee.params);
+            stmts.push("/* spawn */ this." + ctx.methodNames[q.x] + "(" + StringUtils.join(args, ", ") + ");");
+        }
+        else if(k == 43){ this.pushItem(stack, "/* await */ 0", 1, false); }
+        else if(k == 44){
+            let argc=q.z == 1 ? 2 : 1;
+            let args=this.popArgsRev(stack, argc);
+            this.pushItem(stack, "/* worker_map */ this." + ctx.methodNames[q.x] + "(" + StringUtils.join(args, ", ") + ")", q.z == 1 ? 1 : 1001, false);
+        }
+        else if(k == 46){
+            if(q.y < 0){
+                let idx=this.materialize(ms, stmts, this.pop(stack));
+                let arr=this.materialize(ms, stmts, this.pop(stack));
+                stack.push(arr); stack.push(idx);
+                this.pushItem(stack, arr.code + "[" + idx.code + "]", q.x - 1000, false);
+            }else{
+                let oi=Ty.ordinal(q.x);
+                let obj=this.materialize(ms, stmts, this.pop(stack));
+                stack.push(obj);
+                this.pushItem(stack, obj.code + "." + ctx.recordFields[oi][q.y], p.records[oi].types[q.y], false);
+            }
+        }
+        else if(k == 47){
+            let owned=Tables.ownedOps();
+            let arities=Tables.ownedArities();
+            let args=this.popArgsRev(stack, arities[q.x]);
+            let expr="/* rust_string_op */ " + owned[q.x] + "(" + StringUtils.join(args, ", ") + ")";
+            if(Tables.ownedVoid(q.x)){ stmts.push(expr + ";"); }
+            else{ this.pushItem(stack, expr, 1, false); }
+        }
+        return none;
+    }
+    private function sortUnique(list:int[]):int[] {
+        let out:int[]=[];
+        for(v of list){
+            if(v >= 0 && !Fmt.containsInt(out, v)){ out.push(v); }
+        }
+        for(i in 0..out.length){
+            for(j in i + 1..out.length){
+                if(out[j] < out[i]){ let tmp=out[i]; out[i] = out[j]; out[j] = tmp; }
+            }
+        }
+        return out;
+    }
+    private function blockStarts(f:Func):int[] {
+        let raw:int[]=[0];
+        let n=f.code.length;
+        for(pc in 0..n){
+            let q=f.code[pc];
+            if(q.tag == 18 || q.tag == 19){
+                raw.push(q.x);
+                if(q.tag == 19 && pc + 1 < n){ raw.push(pc + 1); }
+            }else if(q.tag == 28){
+                raw.push(q.y);
+                if(pc + 1 < n){ raw.push(pc + 1); }
+            }else if(q.tag == 29){
+                if(q.x >= 0){ raw.push(q.x); }
+                if(pc + 1 < n){ raw.push(pc + 1); }
+            }else if(q.tag == 41 && q.y >= 0){
+                raw.push(q.y);
+                if(pc + 1 < n){ raw.push(pc + 1); }
+            }else if((q.tag == 21 || q.tag == 22) && pc + 1 < n){
+                raw.push(pc + 1);
+            }
+        }
+        let filtered:int[]=[];
+        for(s of this.sortUnique(raw)){ if(s < n){ filtered.push(s); } }
+        return filtered;
+    }
+    private function indexOfInt(list:int[], key:int):int {
+        for(i in 0..list.length){ if(list[i] == key){ return i; } }
+        return -1;
+    }
+    private function fmtTerm(t:Term):string {
+        if(t.kind == 3){ return t.hasDst ? "return " + t.expr + ";" : "return;"; }
+        if(t.kind == 4){ return "throw \"unreachable trap\";"; }
+        if(t.kind == 5){ return "throw " + t.expr + ";"; }
+        return "";
+    }
+    private function trySingleBlock(ctx:Naming, p:Program, f:Func, ms:MethodState):string[] {
+        let stack:StackItem[]=[];
+        let stmts:string[]=[];
+        for(pc in 0..f.code.length){
+            let t=this.emitOp(ctx, p, f, ms, f.code[pc], stack, stmts, pc);
+            if(t.kind != 0){
+                let line=this.fmtTerm(t);
+                if(line.length > 0){ stmts.push(line); }
+                break;
+            }
+        }
+        return stmts;
+    }
+    private function emitDispatcher(ctx:Naming, p:Program, f:Func, ms:MethodState, starts:int[]):string[] {
+        ms.usesPc = true;
+        let ends:int[]=[];
+        for(i in 0..starts.length){
+            ends.push(i + 1 < starts.length ? starts[i + 1] : f.code.length);
+        }
+        // BFS pass collecting entry stack types per block index
+        let entryTypes:int[][]=[];
+        let visited:bool[]=[];
+        for(i in 0..starts.length){ entryTypes.push([]); visited.push(false); }
+        let catchFlag=arrayFill(starts.length, false);
+        let queue:int[]=[0];
+        visited[0] = true;
+        let qHead=0;
+        while(qHead < queue.length){
+            let bi=queue[qHead];
+            qHead++;
+            let s=starts[bi];
+            let e=ends[bi];
+            let st:StackItem[]=[];
+            for(ty of entryTypes[bi]){ this.pushItem(st, "", ty, true); }
+            let dummyStmts:string[]=[];
+            let savedTmpC=ms.tmpCounter;
+            let savedTN=ms.tmpNames.length;
+            let savedSD=ms.spillDepths.length;
+            let term=this.noTerm();
+            for(pc in s..e){
+                let q=f.code[pc];
+                if(q.tag == 28){
+                    let hi=this.indexOfInt(starts, q.y);
+                    if(hi >= 0){ catchFlag[hi] = true; if(!visited[hi]){ visited[hi] = true; entryTypes[hi] = [4]; queue.push(hi); } }
+                }else if(q.tag == 41 && q.y >= 0){
+                    let hi=this.indexOfInt(starts, q.y);
+                    if(hi >= 0){ catchFlag[hi] = true; if(!visited[hi]){ visited[hi] = true; entryTypes[hi] = [4]; queue.push(hi); } }
+                }else if(q.tag == 29){
+                    if(q.x >= 0){
+                        let hi=this.indexOfInt(starts, q.x);
+                        if(hi >= 0){ catchFlag[hi] = true; if(!visited[hi]){ visited[hi] = true; entryTypes[hi] = [4]; queue.push(hi); } }
+                    }
+                    term.kind = 5;
+                    break;
+                }
+                term = this.emitOp(ctx, p, f, ms, q, st, dummyStmts, pc);
+                if(term.kind != 0){ break; }
+            }
+            ms.tmpCounter = savedTmpC;
+            ms.tmpNames.resize(savedTN, "");
+            ms.tmpTypes.resize(savedTN, 0);
+            ms.spillDepths.resize(savedSD, 0);
+            ms.spillTypes.resize(savedSD, 0);
+            ms.spillNames.resize(savedSD, "");
+            let nextTypes:int[]=[];
+            if(term.kind == 6){
+                for(ty of term.savedTypes){ nextTypes.push(ty); }
+                if(term.hasDst){ nextTypes.push(term.resTy); }
+                let ni=this.indexOfInt(starts, term.pcB);
+                if(ni >= 0 && !visited[ni]){ visited[ni] = true; entryTypes[ni] = nextTypes; queue.push(ni); }
+            }else if(term.kind == 1){
+                for(it of st){ nextTypes.push(it.ty); }
+                let ti=this.indexOfInt(starts, term.pcA);
+                if(ti >= 0 && !visited[ti]){ visited[ti] = true; entryTypes[ti] = nextTypes; queue.push(ti); }
+            }else if(term.kind == 2){
+                for(it of st){ nextTypes.push(it.ty); }
+                let ti=this.indexOfInt(starts, term.pcA);
+                if(ti >= 0 && !visited[ti]){ visited[ti] = true; entryTypes[ti] = nextTypes.slice(0, nextTypes.length); queue.push(ti); }
+                if(e < f.code.length){
+                    let fi=this.indexOfInt(starts, e);
+                    if(fi >= 0 && !visited[fi]){ visited[fi] = true; entryTypes[fi] = nextTypes; queue.push(fi); }
+                }
+            }else if(term.kind == 0 && e < f.code.length){
+                for(it of st){ nextTypes.push(it.ty); }
+                let fi=this.indexOfInt(starts, e);
+                if(fi >= 0 && !visited[fi]){ visited[fi] = true; entryTypes[fi] = nextTypes; queue.push(fi); }
+            }
+        }
+        // Second pass: emit blocks
+        let out:string[]=["let __pc: int = 0;", "while (true) {"];
+        let first=true;
+        for(bi in 0..starts.length){
+            if(!visited[bi]){ continue; }
+            let s=starts[bi];
+            let e=ends[bi];
+            let stack:StackItem[]=[];
+            if(catchFlag[bi] && entryTypes[bi].length == 1 && entryTypes[bi][0] == 4){
+                ms.needsCatch = true;
+                this.pushItem(stack, "__catch_err", 4, true);
+            }else{
+                for(idx in 0..entryTypes[bi].length){
+                    let ty=entryTypes[bi][idx];
+                    let sn=this.spillVar(ms, idx, ty);
+                    this.pushItem(stack, sn, ty == 0 ? 1 : ty, true);
+                }
+            }
+            let stmts:string[]=[];
+            let term=this.noTerm();
+            term.kind = e < f.code.length ? 1 : 4;
+            term.pcA = e;
+            for(pc in s..e){
+                let t=this.emitOp(ctx, p, f, ms, f.code[pc], stack, stmts, pc);
+                if(t.kind != 0){ term = t; break; }
+            }
+            if(term.kind == 1 || term.kind == 2){
+                for(idx in 0..stack.length){
+                    let sn=this.spillVar(ms, idx, stack[idx].ty);
+                    if(stack[idx].code != sn){ stmts.push(sn + " = " + stack[idx].code + ";"); }
+                }
+            }else if(term.kind == 6){
+                for(idx in 0..stack.length){
+                    let sn=this.spillVar(ms, idx, stack[idx].ty);
+                    if(stack[idx].code != sn){ stmts.push(sn + " = " + stack[idx].code + ";"); }
+                }
+            }
+            let kw=first ? "if" : "} else if";
+            first = false;
+            out.push("    " + kw + " (__pc == " + StringUtils.intToString(bi) + ") { // L" + StringUtils.intToString(s));
+            for(st of stmts){ out.push("        " + st); }
+            if(term.kind == 1){
+                out.push("        __pc = " + StringUtils.intToString(this.indexOfInt(starts, term.pcA)) + ";");
+            }else if(term.kind == 2){
+                let fi=this.indexOfInt(starts, e);
+                let ti=this.indexOfInt(starts, term.pcA);
+                out.push("        if (" + term.expr + ") { __pc = " + StringUtils.intToString(fi) + "; } else { __pc = " + StringUtils.intToString(ti) + "; }");
+            }else if(term.kind == 3 || term.kind == 4){
+                out.push("        " + this.fmtTerm(term));
+            }else if(term.kind == 5){
+                if(term.pcA >= 0){
+                    ms.needsCatch = true;
+                    out.push("        __catch_err = " + term.expr + "; __pc = " + StringUtils.intToString(this.indexOfInt(starts, term.pcA)) + ";");
+                }else{
+                    out.push("        throw " + term.expr + ";");
+                }
+            }else if(term.kind == 6){
+                ms.needsCatch = true;
+                out.push("        try {");
+                if(term.hasDst){ out.push("            " + term.spillDst + " = " + term.expr + ";"); }
+                else{ out.push("            " + term.expr + ";"); }
+                out.push("            __pc = " + StringUtils.intToString(this.indexOfInt(starts, term.pcB)) + ";");
+                out.push("        } catch (__err) {");
+                out.push("            __catch_err = __err;");
+                out.push("            __pc = " + StringUtils.intToString(this.indexOfInt(starts, term.pcA)) + ";");
+                out.push("        }");
+            }
+        }
+        out.push("    }");
+        out.push("}");
+        if(f.result != 3){
+            out.push("return " + Fmt.defaultValue(ctx, p, f.result, []) + ";");
+        }
+        return out;
+    }
+    private function isLinearBody(f:Func):bool {
+        for(q of f.code){
+            if(q.tag == 18 || q.tag == 19 || q.tag == 28 || (q.tag == 29 && q.x >= 0) || (q.tag == 41 && q.y >= 0)){
+                return false;
+            }
+            if(q.tag == 21 || q.tag == 22){ return true; }
+        }
+        return true;
+    }
+    private function hasBackedge(blocks:BlockOut[], starts:int[], curBi:int, headerBi:int, exitBi:int):bool {
+        let seen=arrayFill(starts.length, false);
+        let work:int[]=[curBi];
+        while(work.length > 0){
+            let bi=work.pop();
+            if(bi == headerBi){ return true; }
+            if(bi < 0 || bi == exitBi || seen[bi]){ continue; }
+            seen[bi] = true;
+            let t=blocks[bi].term;
+            if(t.kind == 1){ work.push(this.indexOfInt(starts, t.pcA)); }
+            else if(t.kind == 2){
+                work.push(this.indexOfInt(starts, t.pcA));
+                work.push(this.indexOfInt(starts, blocks[bi].end));
+            }
+        }
+        return false;
+    }
+    private function findIfJoin(blocks:BlockOut[], starts:int[], thenBi:int):int {
+        if(thenBi < 0 || thenBi >= blocks.length){ return -1; }
+        if(blocks[thenBi].term.kind == 1){ return this.indexOfInt(starts, blocks[thenBi].term.pcA); }
+        return -1;
+    }
+    private function emitRegion(blocks:BlockOut[], starts:int[], curBi:int, stopBi:int, indent:string, emitted:bool[], active:bool[], out:string[]):bool {
+        let cur=curBi;
+        while(cur != stopBi){
+            if(cur < 0 || cur >= blocks.length || emitted[cur]){ return false; }
+            let b=blocks[cur];
+            let t=b.term;
+            if(t.kind == 2){
+                let falseBi=this.indexOfInt(starts, t.pcA);
+                let trueBi=this.indexOfInt(starts, b.end);
+                if(trueBi < 0 || falseBi < 0 || active[trueBi]){ return false; }
+                if(this.hasBackedge(blocks, starts, trueBi, cur, falseBi)){
+                    emitted[cur] = true;
+                    let nextActive=active.slice(0, active.length);
+                    nextActive[cur] = true;
+                    if(b.stmts.length == 0){
+                        out.push(indent + "while (" + t.expr + ") {");
+                    }else{
+                        out.push(indent + "while (true) {");
+                        for(st of b.stmts){ out.push(indent + "    " + st); }
+                        out.push(indent + "    if (!(" + t.expr + ")) { break; }");
+                    }
+                    if(!this.emitRegion(blocks, starts, trueBi, cur, indent + "    ", emitted, nextActive, out)){ return false; }
+                    out.push(indent + "}");
+                    cur = falseBi;
+                    continue;
+                }
+                emitted[cur] = true;
+                for(st of b.stmts){ out.push(indent + st); }
+                let thenEnd=this.findIfJoin(blocks, starts, trueBi);
+                if(thenEnd == falseBi){
+                    out.push(indent + "if (" + t.expr + ") {");
+                    if(!this.emitRegion(blocks, starts, trueBi, falseBi, indent + "    ", emitted, active, out)){ return false; }
+                    out.push(indent + "}");
+                    cur = falseBi;
+                    continue;
+                }
+                let tb=blocks[trueBi];
+                if((tb.term.kind == 3 || tb.term.kind == 4 || tb.term.kind == 5) && !emitted[trueBi]){
+                    emitted[trueBi] = true;
+                    out.push(indent + "if (" + t.expr + ") {");
+                    for(st of tb.stmts){ out.push(indent + "    " + st); }
+                    out.push(indent + "    " + this.fmtTerm(tb.term));
+                    out.push(indent + "}");
+                    cur = falseBi;
+                    continue;
+                }
+                if(thenEnd >= 0){
+                    out.push(indent + "if (" + t.expr + ") {");
+                    if(!this.emitRegion(blocks, starts, trueBi, thenEnd, indent + "    ", emitted, active, out)){ return false; }
+                    out.push(indent + "} else {");
+                    if(!this.emitRegion(blocks, starts, falseBi, thenEnd, indent + "    ", emitted, active, out)){ return false; }
+                    out.push(indent + "}");
+                    cur = thenEnd;
+                    continue;
+                }
+                return false;
+            }else if(t.kind == 1){
+                emitted[cur] = true;
+                for(st of b.stmts){ out.push(indent + st); }
+                let nextBi=this.indexOfInt(starts, t.pcA);
+                if(nextBi == stopBi){ return true; }
+                if(nextBi >= 0 && active[nextBi]){ return true; }
+                cur = nextBi;
+            }else if(t.kind == 3 || t.kind == 4 || t.kind == 5){
+                emitted[cur] = true;
+                for(st of b.stmts){ out.push(indent + st); }
+                out.push(indent + this.fmtTerm(t));
+                return true;
+            }else{
+                return false;
+            }
+        }
+        return true;
+    }
+    private function tryStructured(ctx:Naming, p:Program, f:Func, ms:MethodState, starts:int[]):string[] {
+        let blocks:BlockOut[]=[];
+        let n=starts.length;
+        for(bi in 0..n){
+            let s=starts[bi];
+            let e=bi + 1 < n ? starts[bi + 1] : f.code.length;
+            let st:StackItem[]=[];
+            let stmts:string[]=[];
+            let term=this.noTerm();
+            term.kind = e < f.code.length ? 1 : 4;
+            term.pcA = e;
+            for(pc in s..e){
+                let t=this.emitOp(ctx, p, f, ms, f.code[pc], st, stmts, pc);
+                if(t.kind != 0){ term = t; break; }
+            }
+            if(st.length != 0){ return []; }
+            let bo:BlockOut={start:s, end:e, stmts:stmts, term:term};
+            blocks.push(bo);
+        }
+        let emitted=arrayFill(n, false);
+        let active=arrayFill(n, false);
+        let out:string[]=[];
+        if(!this.emitRegion(blocks, starts, 0, -1, "", emitted, active, out)){ return []; }
+        return out;
+    }
+    private function decompileMethod(ctx:Naming, p:Program, f:Func, ms:MethodState):string[] {
+        let starts=this.blockStarts(f);
+        let body:string[]=[];
+        if((starts.length == 1 || this.isLinearBody(f)) && !ms.hasExc){
+            body = this.trySingleBlock(ctx, p, f, ms);
+        }else if(!ms.hasExc){
+            body = this.tryStructured(ctx, p, f, ms, starts);
+            if(body.length == 0){
+                ms.tmpCounter = 0;
+                ms.tmpNames = [];
+                ms.tmpTypes = [];
+                ms.spillDepths = [];
+                ms.spillTypes = [];
+                ms.spillNames = [];
+                body = this.emitDispatcher(ctx, p, f, ms, starts);
+            }
+        }else{
+            body = this.emitDispatcher(ctx, p, f, ms, starts);
+        }
+        let decls:string[]=[];
+        for(slot in f.params..f.locals.length){
+            let ty=f.locals[slot];
+            decls.push("let " + ms.localNames[slot] + ": " + Fmt.tyName(ctx, p, ty, false) + " = " + Fmt.defaultValue(ctx, p, ty, []) + ";");
+        }
+        for(i in 0..ms.tmpNames.length){
+            let ty=ms.tmpTypes[i];
+            decls.push("let " + ms.tmpNames[i] + ": " + Fmt.tyName(ctx, p, ty, false) + " = " + Fmt.defaultValue(ctx, p, ty, []) + ";");
+        }
+        for(i in 0..ms.spillNames.length){
+            let ty=ms.spillTypes[i];
+            decls.push("let " + ms.spillNames[i] + ": " + Fmt.tyName(ctx, p, ty, false) + " = " + Fmt.defaultValue(ctx, p, ty, []) + ";");
+        }
+        if(ms.needsCatch){ decls.push("let __catch_err: string = \"\";"); }
+        return decls.concat(body);
+    }
+    function emit(p:Program):string {
+        let ctx=Fmt.buildNaming(p);
+        let lines:string[]=[
+            "// Decompiled from binary PGI v" + StringUtils.intToString(p.version) + " (" + StringUtils.intToString(p.fileBytes) + " bytes, " + StringUtils.intToString(p.methods.length) + " methods, strict=" + (p.strict ? "true" : "false") + ")"
+        ];
+        if(p.entries.length > 0){
+            let es:string[]=[];
+            for(en of p.entries){ es.push(en.alias + " -> " + ctx.methodNames[en.methodId]); }
+            lines.push("// Public entries: " + StringUtils.join(es, ", "));
+        }
+        lines.push("");
+        for(i in 0..p.records.length){
+            let r=p.records[i];
+            let fs:string[]=[];
+            for(j in 0..r.types.length){ fs.push(ctx.recordFields[i][j] + ": " + Fmt.tyName(ctx, p, r.types[j], false)); }
+            lines.push("struct " + ctx.recordNames[i] + " { " + StringUtils.join(fs, ", ") + " }" + (r.opaque ? " // opaque instance" : ""));
+        }
+        if(p.records.length > 0){ lines.push(""); }
+        for(i in 0..p.enums.length){
+            lines.push("enum " + ctx.enumNames[i] + " { " + StringUtils.join(ctx.enumMembers[i], ", ") + " }");
+        }
+        if(p.enums.length > 0){ lines.push(""); }
+        lines.push("component " + ctx.componentName + " {");
+        if(p.globals.length > 0){
+            lines.push("    state {");
+            for(i in 0..p.globals.length){
+                let g=p.globals[i];
+                lines.push("        " + ctx.globalNames[i] + ": " + Fmt.tyName(ctx, p, g.ty, false) + " = " + Fmt.formatInitial(ctx, p, g.value, g.ty) + ";");
+            }
+            lines.push("    }");
+        }
+        let effectTargets:int[]=[];
+        if(p.effects.length > 0){
+            lines.push("    effects {");
+            for(ef of p.effects){
+                effectTargets.push(ef.target);
+                let efFunc=p.methods[ef.target];
+                let efMs=this.freshMethod(ctx, efFunc);
+                let rawBody=this.decompileMethod(ctx, p, efFunc, efMs);
+                let efBody:string[]=[];
+                for(ln of rawBody){
+                    if(ln != "return;"){ efBody.push(ln); }
+                }
+                if(efBody.length == 1){
+                    lines.push("        on " + ctx.globalNames[ef.slot] + " change => { " + efBody[0] + " }");
+                }else{
+                    lines.push("        on " + ctx.globalNames[ef.slot] + " change => {");
+                    for(ln of efBody){ lines.push("            " + ln); }
+                    lines.push("        }");
+                }
+            }
+            lines.push("    }");
+        }
+        for(f of p.methods){
+            if(Fmt.containsInt(effectTargets, f.id) && f.visibility == 0 && f.params == 0){ continue; }
+            let ms=this.freshMethod(ctx, f);
+            let firstDef=f.params - f.defaults.length;
+            let pparts:string[]=[];
+            for(i in 0..f.params){
+                let pt=Fmt.tyName(ctx, p, f.locals[i], false);
+                if(i >= firstDef){
+                    let dv=Fmt.formatInitial(ctx, p, f.defaults[i - firstDef], f.locals[i]);
+                    pparts.push(ms.localNames[i] + ": " + pt + " = " + dv);
+                }else{
+                    pparts.push(ms.localNames[i] + ": " + pt);
+                }
+            }
+            lines.push("    // " + f.name + (f.visibility == 1 ? " | entry" : ""));
+            lines.push("    function " + ctx.methodNames[f.id] + "(" + StringUtils.join(pparts, ", ") + "): " + Fmt.tyName(ctx, p, f.result, false) + " {");
+            for(bl of this.decompileMethod(ctx, p, f, ms)){
+                lines.push("        " + bl);
+            }
+            lines.push("    }");
+        }
+        lines.push("}");
+        return StringUtils.join(lines, "\n") + "\n";
+    }
+}
+
+export {Emitter}

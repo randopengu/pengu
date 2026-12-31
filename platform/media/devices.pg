@@ -1,3 +1,4 @@
+import {Storage,SaveSlot} from "./storage.pg";
 import {Method} from "./bindings.pg";
 import {Resources,Assets} from "./resources.pg";
 import {Display,Window} from "./window.pg";
@@ -11,13 +12,14 @@ import {IO} from "../../native/sys/io.pg";
 // how sampled input, audio clips and GPU commands map to its own state.
 struct MediaSession {
     title:string,assets:Assets,methods:Method[],display:Display,replay:Trace,
-    closed:bool,calls:long
+    closed:bool,calls:long,slot:SaveSlot
 }
 component Devices {
     function configure(path:string,tier:string,args:string[],methods:Method[]):MediaSession {
         let r=Resources.load(path);
+        let replay=Replay.parse(args);
         let session:MediaSession={title:r.title+"  /  "+tier,assets:r,methods:methods,
-            display:Window.empty(r),replay:Replay.parse(args),closed:false,calls:0};
+            display:Window.empty(r),replay:replay,slot:Storage.create(r.saveId,replay.enabled),closed:false,calls:0};
         return session;
     }
     function close(s:MediaSession):void {
@@ -89,6 +91,7 @@ component Devices {
         if(s.closed){throw "closed media session";}
         s.calls++;
         let m=s.methods[id].name;
+        if(id>=54 && id<=58){return Storage.call(s.slot,m,p.length>0?p[0]:0);}
         if(m=="openWindow"){Window.open(s.display,s.title,p);return 1;}
         if(m=="closeWindow"){this.finish(s);return 0;}
         if(m=="fail"){throw "application error "+p[0];}

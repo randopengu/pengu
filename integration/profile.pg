@@ -36,10 +36,9 @@ component Profile {
         Fs.binary(path,packet.slice(1,end));
         Fs.createLines(dir+"/lines.json",[Json.dump(Json.words(packet.slice(end,packet.length)))]);
         if(debug){
-            let sources=Json.object();let start=0;
+            let sources=Json.object();
             for(i in 0..g.paths.length){
-                Json.set(sources,g.paths[i],StringUtils.fromUnits(g.src.slice(start,g.ends[i])));
-                start=g.ends[i];
+                Json.set(sources,g.paths[i],StringUtils.fromUnits(g.sources[i]));
             }
             Fs.createLines(dir+"/lines.json.sources",[Json.dump(sources)]);
         }

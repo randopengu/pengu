@@ -1,0 +1,30 @@
+import {ByteText} from "packages/binary";
+import {CodecReader,CodecWriter,JsonCodec,PackCodec} from "packages/codec";
+import {SaveChecksum,SaveFormat} from "packages/save";
+
+component CodecSaveExample {
+    function main():int {
+        if(SaveChecksum.crc32Hex(ByteText.encode("123456789"))!="cbf43926"){return 1;}
+        let w=CodecWriter();
+        w.beginObject();
+        w.putString("hero","Ada");
+        w.putInt("hp",42);
+        w.putLong("seed",9007199254740993);
+        w.putInts("pos",[3,-7]);
+        w.key("mode");w.writeUnitEnum("Explore");
+        w.endObject();
+        let doc=w.finish();
+        let j=SaveFormat.encodeJson("RPG",1,doc);
+        let ej=SaveFormat.decodeJson(j,"RPG");
+        let b=SaveFormat.encodeBinary("RPG",1,doc);
+        let eb=SaveFormat.decodeBinary(b,"RPG");
+        let rj=CodecReader.open(ej.payload);
+        let rb=CodecReader.open(eb.payload);
+        if(CodecReader.intField(rj,"hp")!=CodecReader.intField(rb,"hp")){return 2;}
+        if(CodecReader.longField(rj,"seed")!=CodecReader.longField(rb,"seed")){return 3;}
+        if(CodecReader.readUnitOrTag(CodecReader.field(rb,"mode")).tag!="Explore"){return 4;}
+        return CodecReader.intField(rj,"hp");
+    }
+}
+
+export {CodecSaveExample}

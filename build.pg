@@ -45,6 +45,7 @@ component ProjectBuild {
         if(name=="inventory"){Build.task("tools/inventory.pg",args);return;}
         if(["--help","help","-h"].includes(name)){
             IO.print("pengu make [core [--test] | native | wasm | media | test [--demos]]");
+            IO.print("pengu make media [OUT_DIR] | media --aot OUT_DIR IMAGE.pgi");
             IO.print("pengu make devtools | ranker | profile-frostline EVENT NEW_DIRECTORY");
             IO.print("pengu make inventory [--files]");
             IO.print("pengu make demos [--web] | frostline [--web] | qwen-chat | test-demos");

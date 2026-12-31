@@ -75,7 +75,7 @@ owner changes, after 128 methods, or before adding a method that would
 exceed 32,768 code words. A larger method gets a section of its own. The
 linker never splits a method. [ImageLimit](../compiler/image-limit.pg)
 defines the budgets. They include a 524,288-word section limit, a
-2,097,152-word directory limit, an 8,388,608-word working limit and a
+2,097,152-word directory limit and a
 16 MiB encoded file limit. The verifier also bounds methods, instructions
 and verification work.
 
@@ -84,3 +84,11 @@ and [directory parser](../native/image/directory.pg) implement the format.
 A [fixed byte fixture](../native/tests/binary.pg) describes one complete
 program independently of the compiler. The browser's `compileProject` with
 `target: 'bytecode'` returns the same bytes as a `Uint8Array`.
+
+## Global state
+
+A program can declare up to 4096 component state fields across all its
+modules. The frontend diagnoses an excess with `PGB404`. Native image
+readers and the verifier apply the same limit before execution. The
+WASM backend counts its own runtime globals separately. This limit does
+not change the binary PGI format or the per-method local variable limit.

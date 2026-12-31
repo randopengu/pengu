@@ -1,3 +1,4 @@
+import {Dynamic} from "./dynamic.pg";
 import {Series} from "./series.pg";
 import {Construct} from "./construct.pg";
 import {Receivers} from "./receivers.pg";
@@ -10,6 +11,7 @@ import {Operators} from "./operators.pg";
 import {Locals} from "./locals.pg";
 // Recursive descent and precedence climbing share the same typed emitter.
 import {Tasks} from "./tasks.pg";
+import {Promises} from "./promises.pg";
 import {Mapping} from "./mapping.pg";
 import {Values} from "./values.pg";
 import {Packed} from "./packed.pg";
@@ -37,8 +39,7 @@ component Expr {
         return Lambda.finish(c,f);
     }
     function vector(c:C,want:int):int {
-        Context.need(c,91);
-        let el=Construct.element(want);let n=0;
+        Context.need(c,91);let el=Construct.element(want);let n=0;
         while(!Context.eat(c,93)){
             el=this.read(c,el);
             if(el==3){Context.fail(c,164);}
@@ -48,44 +49,38 @@ component Expr {
         return Construct.vector(c,el,n);
     }
     function object(c:C,want:int):int {
-        let slots=Construct.fields(c,want);
+        let rec=Construct.recordTarget(c,want);let slots=Construct.fields(c,rec);
         while(!Context.eat(c,125)){
-            let key=Construct.field(c,want,slots);
-            let ty=this.read(c,c.shapes[want-100].fields[key].ty);
-            Construct.assign(c,slots,key,ty);
+            let key=Construct.field(c,rec,slots);
+            Construct.assign(c,slots,key,this.read(c,c.shapes[rec-100].fields[key].ty));
         }
-        return Members.finish(c,want,slots);
+        Members.finish(c,rec,slots);if(rec!=want){Unions.convert(c,want,rec,37);}return want;
     }
     function fill(c:C,want:int):int {
-        let named=Construct.start(c);
-        this.read(c,1);
-        let el=this.read(c,Construct.value(c,want,named));
-        return Construct.filled(c,want,el);
+        let named=Construct.start(c);this.read(c,1);
+        let el=this.read(c,Construct.value(c,want,named));return Construct.filled(c,want,el);
     }
-    function invoke(c:C,id:int):int {
-        let f=Types.descriptor(c,id);
-        let args=Generics.arguments(c,id);
-        Context.need(c,40);
+    function invoke(c:C,id:int,waiting:bool=false):int {
+        let f=Types.descriptor(c,id);let args=Generics.arguments(c,id);Context.need(c,40);
         let n=f.receiver!=0 && f.flavor!=6?1:0;
         while(!Context.eat(c,41)){
             if(n>=f.types.length){Context.fail(c,166);}
             let got=this.read(c,Generics.want(c,f.types[n],args));
-            Generics.infer(c,f.types[n],got,args);
-            n=n+1;
+            Generics.infer(c,f.types[n],got,args);n=n+1;
             if(Context.peek(c)!=41){Context.need(c,44);}
         }
-        return Tasks.invoke(c,id,args,n);
+        return Tasks.invoke(c,id,args,n,waiting);
     }
-    function named(c:C):int {
+    function named(c:C,waiting:bool=false):int {
         let id=Members.value(c);
+        if(waiting && id<0){return Promises.resolve(c,this.continueWith(c,-id,false));}
         if(id<0){return -id;}
-        return this.invoke(c,id);
+        return this.invoke(c,id,waiting);
     }
     // A receiver already occupies the first argument slot. Use the same
     // signature, type checks and opcode as the functional spelling.
     function builtin(c:C,id:int,receiver:int):int {
-        let types=Receivers.arguments(c,id,receiver);
-        let first=receiver==0?0:1;
+        let types=Receivers.arguments(c,id,receiver);let first=receiver==0?0:1;
         if(first==1){Types.need(c,types[0],receiver);}
         Context.need(c,40);
         if(id==123 && Context.eat(c,41)){Write.two(c,5,1004,1);return 1004;}
@@ -93,15 +88,14 @@ component Expr {
         while(i<types.length){
             if(first==1 && Context.peek(c)==41 && Receivers.omitted(c,id,i)){i=i+1;continue;}
             if(i!=first){Context.need(c,44);}
-            this.read(c,types[i]);
-            i=i+1;
+            this.read(c,types[i]);i=i+1;
         }
-        Context.need(c,41);
-        return Receivers.result(c,id,receiver);
+        Context.need(c,41);return Receivers.result(c,id,receiver);
     }
     function atom(c:C,want:int):int {
         let k=Context.peek(c);
         if(Lambda.starts(c)){return this.lambda(c,want,false);}
+        if((k==91 || k==123) && Dynamic.active(c,want)){return this.dynamicLiteral(c,want,k);}
         if(k==91){return this.vector(c,want);}
         if(k==123){return this.object(c,want);}
         if(Intrinsics.supported(k)){
@@ -117,8 +111,7 @@ component Expr {
         if(k==40){
             let count=Lambda.groups(c);let ty=0;
             while(count>0){
-                ty=this.parsed(c,want==8?8:0,ty);
-                Context.need(c,41);count=count-1;
+                ty=this.parsed(c,want==8?8:0,ty);Context.need(c,41);count=count-1;
             }
             return ty;
         }
@@ -130,12 +123,9 @@ component Expr {
     }
     function packed(c:C,ty:int):int {
         if(Context.eat(c,252)){this.argument(c);Packed.clear(c);return 3;}
-        let kind=ty;
-        let offset=0;
-        let dynamic=false;
+        let kind=ty;let offset=0;let dynamic=false;
         while(kind!=1){
-            let item=Packed.field(c,kind);
-            offset=offset+item.start;
+            let item=Packed.field(c,kind);offset=offset+item.start;
             if(item.count>0){
                 if(Context.eat(c,46)){
                     let key=Packed.property(c,dynamic);
@@ -153,10 +143,36 @@ component Expr {
         }
         Write.one(c,1,offset);
         if(dynamic){Write.two(c,15,43,1);}
-        Write.one(c,8,1001);
-        return 1;
+        Write.one(c,8,1001);return 1;
     }
 
+    function dynamicLiteral(c:C,t:int,k:int):int {
+        Context.take(c);
+        if(k==91){return this.dynamicList(c,t,93);}
+        Dynamic.invoke(c,t,"record");
+        while(!Context.eat(c,125)){
+            Dynamic.key(c,t);Context.need(c,58);this.read(c,t);Dynamic.invoke(c,t,"define");
+            if(Context.peek(c)!=125){Context.need(c,44);}
+        }
+        return t;
+    }
+    function dynamicList(c:C,t:int,end:int):int {
+        Dynamic.invoke(c,t,"list");
+        while(!Context.eat(c,end)){
+            this.read(c,t);Dynamic.invoke(c,t,"appendItem");
+            if(Context.peek(c)!=end){Context.need(c,44);}
+        }
+        return t;
+    }
+    function dynamicTail(c:C,t:int,discard:bool):int {
+        if(Context.eat(c,301)){return Dynamic.test(c,t,Types.single(c,false));}
+        if(Context.eat(c,306)){return Dynamic.cast(c,t,Types.single(c,false));}
+        if(Context.eat(c,46)){Dynamic.key(c,t);}
+        else{Context.need(c,91);this.read(c,t);Context.need(c,93);}
+        if(discard && Context.eat(c,61)){this.read(c,t);return Dynamic.invoke(c,t,"assign");}
+        if(Context.eat(c,40)){this.dynamicList(c,t,41);return Dynamic.invoke(c,t,"invokeMethod");}
+        return Dynamic.invoke(c,t,"readKey");
+    }
     function concat(c:C,ty:int):int {
         let parts=[Locals.save(c,ty)];
         while(!Context.eat(c,41)){
@@ -184,9 +200,7 @@ component Expr {
         if(op>=3){this.read(c,1);}
         if(op==3 || op==5){Context.need(c,44);}
         if(op%2==1){this.read(c,ty-1000);}
-        Context.need(c,41);
-        Write.two(c,6,ty,op);
-        return op%2==0?ty-1000:3;
+        Context.need(c,41);Write.two(c,6,ty,op);return op%2==0?ty-1000:3;
     }
     function member(c:C,ty:int):int {
         if(ModelTable.packed(ty)){return this.packed(c,ty);}
@@ -199,34 +213,34 @@ component Expr {
         if(id>=0 && Generics.invocation(c)){return this.invoke(c,id);}
         return Members.project(c,ty,k,id);
     }
+    function awaited(c:C):int {
+        if(Tasks.worker(c)){return Tasks.join(c);}
+        if(Context.peek(c)==40){return Promises.resolve(c,this.prefix(c,0));}
+        return this.named(c,true);
+    }
     function prefix(c:C,want:int):int {
         let k=Context.peek(c);
-        if(Context.eat(c,292)){
-            if(Tasks.direct(c)){return Tasks.wait(c,this.named(c));}
-            return Tasks.join(c);
-        }
+        if(Context.eat(c,292)){return this.awaited(c);}
         if(Context.eat(c,303)){
-            let id=Mapping.start(c);
-            this.read(c,1001);Context.need(c,44);this.read(c,1);
+            let id=Mapping.start(c);this.read(c,1001);Context.need(c,44);this.read(c,1);
             return Mapping.reduce(c,id);
         }
         if(k==45 && c.tok[c.pos+1]==1){return this.continueWith(c,Values.number(c,want),false);}
         if(Mutations.adjacent(c)){
-            Context.take(c);Context.take(c);
-            let ty=this.prefix(c,0);
+            Context.take(c);Context.take(c);let ty=this.prefix(c,0);
             return Mutations.before(c,k,ty,want== -1);
         }
         if(Operators.unarySign(k)){
-            Context.take(c);
-            return Operators.unary(c,k,this.prefix(c,want==8?8:0));
+            Context.take(c);return Operators.unary(c,k,this.prefix(c,want==8?8:0));
         }
         return this.continueWith(c,this.atom(c,want),want== -1);
     }
+    function dynamicSuffix(c:C,ty:int):bool {return Dynamic.active(c,ty) && Dynamic.suffix(c);}
     function continueWith(c:C,first:int,discard:bool):int {
-        let ty=first;
-        let more=true;
+        let ty=first;let more=true;
         while(more){
-            if(ModelTable.callable(ty) && Context.peek(c)==40){ty=this.builtin(c,ty,0);}
+            if(this.dynamicSuffix(c,ty)){ty=this.dynamicTail(c,ty,discard);}
+            else if(ModelTable.callable(ty) && Context.peek(c)==40){ty=this.builtin(c,ty,0);}
             else if(Context.eat(c,91)){this.read(c,1);ty=Members.element(c,ty);}
             else if(Context.eat(c,46)){ty=this.member(c,ty);}
             else if(Context.eat(c,301)){Unions.convert(c,ty,Types.single(c,false),38);ty=2;}
@@ -237,21 +251,16 @@ component Expr {
         return ty;
     }
     function logic(c:C,level:int,left:int):int {
-        Locals.decision(c);
-        Types.need(c,2,left);
-        let guard=Guards.current(c);
+        Locals.decision(c);Types.need(c,2,left);let guard=Guards.current(c);
         let skip=Branches.begin(c,2);
         if(level==3){
-            Guards.select(c,guard);
-            Types.need(c,2,this.binary(c,level+1,2));
+            Guards.select(c,guard);Types.need(c,2,this.binary(c,level+1,2));
         }else{Write.one(c,2,1);}
         let end=Branches.otherwise(c,skip);
         if(level==2){
-            Guards.select(c,-guard);
-            Types.need(c,2,this.binary(c,level+1,2));
+            Guards.select(c,-guard);Types.need(c,2,this.binary(c,level+1,2));
         }else{Write.one(c,2,0);}
-        Branches.close(c,end);
-        Guards.clear(c,guard);
+        Branches.close(c,end);Guards.clear(c,guard);
         if(level==3){Guards.conjunction(c,guard);}
         return 2;
     }
@@ -270,23 +279,15 @@ component Expr {
         return ty;
     }
     function choice(c:C,want:int,ty:int):int {
-        Locals.decision(c);
-        Types.need(c,2,ty);
-        let guard=Guards.current(c);Guards.select(c,guard);
-        let mark=Write.mark(c,4,0);let no=Write.branch(c,19);
-        let t=this.read(c,want);
+        Locals.decision(c);Types.need(c,2,ty);let guard=Guards.current(c);Guards.select(c,guard);
+        let mark=Write.mark(c,4,0);let no=Write.branch(c,19);let t=this.read(c,want);
         if(mark>=0){c.marks[mark]=t;}
-        let end=Branches.otherwise(c,no);
-        Context.need(c,58);
-        Guards.select(c,-guard);
-        this.read(c,t);
-        Guards.clear(c,guard);Branches.close(c,end);return t;
+        let end=Branches.otherwise(c,no);Context.need(c,58);Guards.select(c,-guard);
+        this.read(c,t);Guards.clear(c,guard);Branches.close(c,end);return t;
     }
     function fallbackValue(c:C,ty:int):int {
-        let t=Unions.nonNull(c,ty);let end=Branches.fallback(c,ty,t);
-        this.read(c,t);
-        Branches.close(c,end);
-        return t;
+        let t=Unions.nonNull(c,ty);let end=Branches.fallback(c,ty,t);this.read(c,t);
+        Branches.close(c,end);return t;
     }
     function parsed(c:C,want:int,first:int=0):int {
         let ty=this.binary(c,2,want,first);

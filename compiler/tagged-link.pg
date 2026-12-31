@@ -1,0 +1,223 @@
+import {C, Context} from "./context.pg";
+import {Chars} from "./chars.pg";
+import {TagVariant,TagEnum,TagScan} from "./tagged-parse.pg";
+
+struct NamedArgs { args:string[], closeAt:int }
+struct Expanded { buf:int[], map:int[] }
+
+// Cross-module enum import/export expansion and named variant construction
+// (Enum.Variant { field: expr, ... }). Kept separate from tagged.pg so each
+// compiler module stays under the seed compiler's 300-line limit.
+component TagLink {
+    private function defaultFor(ty:string,nullable:bool):string {
+        if(nullable){return "null";}if(ty.endsWith("[]")){return "[]";}
+        if(ty=="int" || ty=="long"){return "0";}if(ty=="f32"){return "0.0 as f32";}
+        if(ty=="decimal"){return "0.0";}if(ty=="bool"){return "false";}
+        if(ty=="string"){return "\"\"";}return "null";
+    }
+    function ctorName(en:TagEnum,vr:TagVariant):string {return "__pg_ev_"+en.name+"_"+vr.name;}
+    private function appendCtorFields(ov:TagVariant,activeTag:int,params:string[],init:string[]):void {
+        for(f of ov.fields){
+            if(ov.tag==activeTag){params.push(f.name+":"+f.ty);init.push(f.fieldName+":"+f.name);}
+            else{init.push(f.fieldName+":"+this.defaultFor(f.ty,f.nullable));}
+        }
+    }
+    private function emitCtor(en:TagEnum,vr:TagVariant):string {
+        let exp=en.exposed?"export ":"";let params:string[]=[];let init:string[]=["__pg_tag:"+vr.tag];
+        for(ov of en.variants){this.appendCtorFields(ov,vr.tag,params,init);}
+        return exp+"function "+this.ctorName(en,vr)+"("+params.join(",")+"):"+en.name+" { return {"+init.join(",")+"}; }\n";
+    }
+    function emitEnum(en:TagEnum):string {
+        let exp=en.exposed?"export ":"";let fields:string[]=["__pg_tag:int"];
+        for(vr of en.variants){for(f of vr.fields){fields.push(f.fieldName+":"+f.storageTy);}}
+        let out=exp+"struct "+en.name+" { "+fields.join(", ")+" }\n";
+        for(vr of en.variants){out=out+this.emitCtor(en,vr);}
+        return out;
+    }
+    private function findField(vr:TagVariant,name:string):int {
+        for(let i=0;i<vr.fields.length;i++){
+            if(vr.fields[i].name==name){return i;}
+        }
+        return -1;
+    }
+    private function parseNamedOne(c:C,src:int[],p0:int,bClose:int,vr:TagVariant,seen:bool[],args:string[]):int {
+        let fw=TagScan.wordEnd(src,p0,bClose);
+        if(fw==p0){Context.failAt(c,103,p0);}
+        let fIdx=this.findField(vr,TagScan.sliceText(src,p0,fw));
+        if(fIdx<0){Context.failAt(c,134,p0);}
+        if(seen[fIdx]){Context.failAt(c,141,p0);}
+        let p=TagScan.skipWs(src,fw,bClose);
+        if(p>=bClose || src[p]!=58){Context.failAt(c,102,p);}
+        let vStart=TagScan.skipWs(src,p+1,bClose);
+        let q=TagScan.scanComma(src,vStart,bClose);
+        let val=TagScan.sliceText(src,vStart,q).trim();
+        if(val.length==0){Context.failAt(c,168,vStart);}
+        seen[fIdx]=true;args[fIdx]=val;
+        return q<bClose && src[q]==44?TagScan.skipWs(src,q+1,bClose):q;
+    }
+    function parseNamedArgs(c:C,src:int[],openAt:int,end:int,vr:TagVariant):NamedArgs {
+        let bClose=TagScan.findBalanced(src,openAt,end,123,125);
+        if(bClose<0){Context.failAt(c,101,openAt);}
+        let seen:bool[]=arrayFill(vr.fields.length,false);
+        let args:string[]=arrayFill(vr.fields.length,"");
+        let p=TagScan.skipWs(src,openAt+1,bClose);
+        while(p<bClose){p=this.parseNamedOne(c,src,p,bClose,vr,seen,args);}
+        for(let i=0;i<seen.length;i++){if(!seen[i]){Context.failAt(c,165,openAt);}}
+        return {args:args,closeAt:bClose};
+    }
+    private function ctorList(en:TagEnum):string[] {
+        let out:string[]=[];
+        if(!en.hasPayload){return out;}
+        for(vr of en.variants){out.push("__pg_ev_"+en.name+"_"+vr.name);}
+        return out;
+    }
+    private function readBraceNames(src:int[],openAt:int,closeAt:int):string[] {
+        let out:string[]=[];
+        let p=TagScan.skipWs(src,openAt+1,closeAt);
+        while(p<closeAt){
+            let w=TagScan.wordEnd(src,p,closeAt);
+            if(w==p){break;}
+            out.push(TagScan.sliceText(src,p,w));
+            p=TagScan.skipWs(src,w,closeAt);
+            if(p<closeAt && src[p]==44){p=TagScan.skipWs(src,p+1,closeAt);}
+        }
+        return out;
+    }
+    private function hasName(list:string[],name:string):bool {
+        for(s of list){if(s==name){return true;}}
+        return false;
+    }
+    function collectExportList(src:int[],start:int,end:int):string[] {
+        let out:string[]=[];let p=start;
+        while(p<end){
+            let skip=TagScan.nonCodeEnd(src,p,end);
+            if(skip>0){p=skip;continue;}
+            if(!TagScan.matchKw(src,p,end,"export")){p=p+1;continue;}
+            let q=TagScan.skipWs(src,p+6,end);
+            if(q>=end || src[q]!=123){p=q;continue;}
+            let bClose=TagScan.findBalanced(src,q,end,123,125);
+            if(bClose<0){return out;}
+            for(nm of this.readBraceNames(src,q,bClose)){out.push(nm);}
+            p=bClose+1;
+        }
+        return out;
+    }
+    private function isExportedIn(en:TagEnum,expList:string[]):bool {
+        return en.exposed || this.hasName(expList,en.name);
+    }
+    private function pushMissing(extras:string[],names:string[],en:TagEnum):void {
+        for(ct of this.ctorList(en)){
+            if(!this.hasName(names,ct)){extras.push(ct);}
+        }
+    }
+    private function addImportFrom(names:string[],target:int,allEnums:TagEnum[][],allExp:string[][],visible:TagEnum[]):string[] {
+        let extras:string[]=[];
+        if(target<0 || target>=allEnums.length){return extras;}
+        let tEnums=allEnums[target];let tExp=allExp[target];
+        for(nm of names){
+            let ei=TagScan.findEnum(tEnums,nm);
+            if(ei<0 || !this.isExportedIn(tEnums[ei],tExp)){continue;}
+            let en=tEnums[ei];
+            if(TagScan.findEnum(visible,en.name)<0){visible.push(en);}
+            this.pushMissing(extras,names,en);
+        }
+        return extras;
+    }
+    private function pushRange(dst:int[],dstMap:int[],src:int[],a:int,b:int):void {
+        let k=a;while(k<b){dst.push(src[k]);dstMap.push(k);k=k+1;}
+    }
+    private function pushExtras(dst:int[],dstMap:int[],names:string[],extras:string[],anchor:int):void {
+        if(extras.length==0){return;}
+        let txt=(names.length>0?",":"")+extras.join(",");
+        for(j in 0..txt.length){dst.push(txt[j]);dstMap.push(anchor);}
+    }
+    private function handleImport(src:int[],p:int,end:int,target:int,allEnums:TagEnum[][],allExp:string[][],visible:TagEnum[],dst:int[],dstMap:int[]):int {
+        let q=TagScan.skipWs(src,p+6,end);
+        if(q>=end || src[q]!=123){return -1;}
+        let bClose=TagScan.findBalanced(src,q,end,123,125);
+        if(bClose<0){return -1;}
+        let names=this.readBraceNames(src,q,bClose);
+        let extras=this.addImportFrom(names,target,allEnums,allExp,visible);
+        this.pushRange(dst,dstMap,src,p,bClose);
+        this.pushExtras(dst,dstMap,names,extras,p);
+        dst.push(125);dstMap.push(bClose);
+        return bClose+1;
+    }
+    private function handleExport(src:int[],p:int,end:int,unitEnums:TagEnum[],dst:int[],dstMap:int[]):int {
+        let q=TagScan.skipWs(src,p+6,end);
+        if(q>=end || src[q]!=123){return -1;}
+        let bClose=TagScan.findBalanced(src,q,end,123,125);
+        if(bClose<0){return -1;}
+        let names=this.readBraceNames(src,q,bClose);
+        let extras:string[]=[];
+        for(nm of names){
+            let ei=TagScan.findEnum(unitEnums,nm);
+            if(ei>=0 && !unitEnums[ei].exposed){this.pushMissing(extras,names,unitEnums[ei]);}
+        }
+        this.pushRange(dst,dstMap,src,p,bClose);
+        this.pushExtras(dst,dstMap,names,extras,p);
+        dst.push(125);dstMap.push(bClose);
+        return bClose+1;
+    }
+    private function tryReexportOne(nm:string,tEnums:TagEnum[],tExp:string[],uEnums:TagEnum[],uExp:string[]):int {
+        if(!this.hasName(uExp,nm) || TagScan.findEnum(uEnums,nm)>=0){return 0;}
+        let ei=TagScan.findEnum(tEnums,nm);
+        if(ei<0 || !this.isExportedIn(tEnums[ei],tExp)){return 0;}
+        let en=tEnums[ei];
+        uEnums.push({name:en.name,exposed:false,hasPayload:en.hasPayload,variants:en.variants});
+        return 1;
+    }
+    private function propagateFromImport(src:int[],p:int,end:int,target:int,u:int,allEnums:TagEnum[][],allExp:string[][]):int {
+        let q=TagScan.skipWs(src,p+6,end);
+        if(q>=end || src[q]!=123){return 0;}
+        let bClose=TagScan.findBalanced(src,q,end,123,125);
+        if(bClose<0 || target<0 || target>=allEnums.length){return 0;}
+        let names=this.readBraceNames(src,q,bClose);let added=0;
+        for(nm of names){
+            if(this.tryReexportOne(nm,allEnums[target],allExp[target],allEnums[u],allExp[u])!=0){added=1;}
+        }
+        return added;
+    }
+    private function propagateUnit(src:int[],start:int,end:int,links:int[],u:int,allEnums:TagEnum[][],allExp:string[][]):int {
+        let p=start;let impIdx=0;let added=0;
+        while(p<end){
+            let skip=TagScan.nonCodeEnd(src,p,end);
+            if(skip>0){p=skip;continue;}
+            if(TagScan.matchKw(src,p,end,"import")){
+                let target=impIdx<links.length?links[impIdx]:-1;impIdx=impIdx+1;
+                if(this.propagateFromImport(src,p,end,target,u,allEnums,allExp)!=0){added=1;}
+            }
+            p=p+1;
+        }
+        return added;
+    }
+    function propagateReexports(c:C,allEnums:TagEnum[][],allExp:string[][]):void {
+        let changed=true;
+        while(changed){
+            changed=false;
+            for(let u=0;u<c.sources.length;u++){
+                let links:int[]=u<c.links.length?c.links[u]:[];
+                let usrc=c.sources[u];
+                if(this.propagateUnit(usrc,0,usrc.length,links,u,allEnums,allExp)!=0){changed=true;}
+            }
+        }
+    }
+    function expandUnit(src:int[],start:int,end:int,links:int[],unitEnums:TagEnum[],allEnums:TagEnum[][],allExp:string[][],visible:TagEnum[]):Expanded {
+        let dst:int[]=[];let dstMap:int[]=[];let p=start;let impIdx=0;
+        while(p<end){
+            let skip=TagScan.nonCodeEnd(src,p,end);
+            if(skip>0){this.pushRange(dst,dstMap,src,p,skip);p=skip;continue;}
+            if(TagScan.matchKw(src,p,end,"import")){
+                let target=impIdx<links.length?links[impIdx]:-1;impIdx=impIdx+1;
+                let after=this.handleImport(src,p,end,target,allEnums,allExp,visible,dst,dstMap);
+                if(after>0){p=after;continue;}
+            }else if(TagScan.matchKw(src,p,end,"export")){
+                let after=this.handleExport(src,p,end,unitEnums,dst,dstMap);
+                if(after>0){p=after;continue;}
+            }
+            dst.push(src[p]);dstMap.push(p);p=p+1;
+        }
+        return {buf:dst,map:dstMap};
+    }
+}
+export {NamedArgs,TagLink}

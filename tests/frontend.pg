@@ -100,19 +100,17 @@ component FrontendTest {
     function intern():void {
         let compiler=Check.file("bin/pengu-compiler.pgi");
         let src:int[]=[];
-        for(i in 0..4096){
+        let count=5000;
+        for(i in 0..count){
             let name="identifier"+i+" ";
             for(ch of name){src.push(ch);}
         }
-        for(ch of "identifier0"){src.push(ch);}
+        for(ch of "identifier0 identifier4999"){src.push(ch);}
         let tokens=Invoke.unary(compiler,"tokenize",src);
-        Check.expect(tokens[0]==0 && tokens.length==8197,"token count at name limit");
-        for(i in 0..4096){Check.expect(tokens[1+2*i]==100000+i,"first token ID "+i);}
-        Check.expect(tokens[8193]==tokens[1],"existing identifier in full name table");
-        let pos=src.length+1;
-        for(ch of " extra"){src.push(ch);}
-        let error=Invoke.unary(compiler,"tokenize",src);
-        Check.expect(error[0]== -1 && error[1]==114 && error[3]==pos,"distinct name limit and location");
+        Check.expect(tokens[0]==0 && tokens.length==2*count+7,"token count above 4096 names");
+        for(i in 0..count){Check.expect(tokens[1+2*i]==100000+i,"first token ID "+i);}
+        Check.expect(tokens[1+2*count]==tokens[1],"first name reused");
+        Check.expect(tokens[3+2*count]==tokens[2*count-1],"last name reused");
     }
     function main():void {
         let dir=Check.temp();

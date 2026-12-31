@@ -19,7 +19,11 @@ component Incremental {
         if(key.length!=64 || StringUtils.contains(key,"/")){return input;}
         let old=Cache.read(c,"images",key);
         if(old!=0 && Json.count(Json.item(old,1))>0){
-            for(i in 0..3){Json.push(input,Json.item(old,i));}
+            // The compiler expects one source per module, then the ranges
+            // and image. Keep offsets local, including in a one-file project.
+            let sources=Json.item(old,0);
+            for(i in 0..Json.count(sources)){Json.push(input,Json.item(sources,i));}
+            Json.push(input,Json.item(old,1));Json.push(input,Json.item(old,2));
         }
         return input;
     }

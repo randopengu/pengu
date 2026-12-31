@@ -11,21 +11,23 @@ import {Generics} from "./generics.pg";
 import {Mapping} from "./mapping.pg";
 import {Tasks} from "./tasks.pg";
 import {Dependencies} from "./dependencies.pg";
+import {DeriveAst} from "./derive-ast.pg";
 component Headers {
     function record(c:C,id:int):void {
         let shape=c.shapes[id];
         Context.need(c,123);
         while(!Context.eat(c,125)){
+            let fPos=c.pos;
             let name=Context.name(c);
             let j=0;
             while(j<shape.fields.length){
                 if(name==shape.fields[j].name){Context.fail(c,141);}
                 j=j+1;
             }
-            if(j>=64){Context.fail(c,142);}
             Context.need(c,58);
             let field:Field={name:name,ty:Types.read(c,false)};
             shape.fields.push(field);
+            for(spec of c.ext.derives){if(spec.shapeIdx==id){spec.fieldPos.push(fPos);}}
             if(Context.peek(c)!=125){Context.need(c,44);}
         }
         if(shape.fields.length==0){Context.fail(c,142);}
@@ -86,9 +88,13 @@ component Headers {
         let device=Bindings.prefix(c);
         Context.need(c,201);
         let start=c.pos;
+        let before=c.methods.length;
         this.method(c,owner,Context.name(c),hidden,device);
         if(isStatic){this.staticBody(c,start);}
-        if(task){Bindings.task(c,device);Tasks.declare(c,c.methods[c.methods.length-1]);}
+        if(task){
+            if(c.methods.length==before){Context.failAt(c,389,c.at[start]);}
+            Bindings.task(c,device);Tasks.declare(c,c.methods[c.methods.length-1]);
+        }
         c.ext.receiver=old;
     }
     function methods(c:C,owner:int):void {
@@ -119,7 +125,7 @@ component Headers {
             let s=c.symbols[i];
             c.unit=s.unit;
             c.pos=s.start;
-            if(s.category==1){
+            if(s.category==1 && s.target>=0){
                 c.ext.receiver=s.target;
                 this.methods(c,s.name);
                 c.ext.receiver=0;
@@ -128,6 +134,7 @@ component Headers {
             i=i+1;
         }
         Lifecycle.finish(c);
+        DeriveAst.headers(c);
     }
 }
 export {Headers}

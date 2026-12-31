@@ -2,6 +2,7 @@ import {W,Bytes} from "../../compiler/wasm/bytes.pg";
 import {C,Context,Method} from "../../compiler/context.pg";
 import {Instructions} from "../../compiler/instructions.pg";
 import {Chars} from "../../compiler/chars.pg";
+import {Names} from "../../compiler/names.pg";
 import {IR,Sink} from "../llvm/ir.pg";
 
 struct Frame {
@@ -12,10 +13,7 @@ component Slots {
     function ident(c:C,key:int):string {
         if(key==0){return "";}
         if(key>=1000000){return "special"+key;}
-        if(key<100000){return c.keys[key-200];}
-        let at=c.at[key-100000];
-        let end=Chars.word(c.src,at,c.src.length);
-        return StringUtils.fromUnits(c.src.slice(at,end));
+        return Names.text(c,key);
     }
     function create(c:C,o:Sink):Frame {
         let s:Frame={c:c,o:o,f:c.methods[0],labels:[],stack:arrayFill(8193,0),top:0,

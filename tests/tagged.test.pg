@@ -1,0 +1,144 @@
+import {Assert,TestRunner} from "packages/test";
+
+export struct Vec2 { x:int, y:int }
+
+export enum Dir { North, South, East, West }
+
+export enum Event {
+    Quit,
+    Write(text:string),
+    Move { x:int, y:int },
+    Color(int, int, int),
+    Jump { at:Vec2, steps:int[] },
+}
+
+export enum Opcode {
+    Nop, Add, Sub, Mul, Div, Mod, Neg, Push(int), Pop, Load(int), Store(int), Halt,
+}
+
+component TaggedTests {
+    private function dirScore(d:Dir):int {
+        return match (d) {
+            Dir.West => 4,
+            Dir.North => 1,
+            Dir.East => 3,
+            Dir.South => 2,
+        };
+    }
+    private function dirWild(d:Dir):int {
+        return match (d) {
+            Dir.East => 10,
+            _ => -1,
+        };
+    }
+    private function evalEvent(ev:Event, scale:int):int {
+        return match (ev) {
+            Event.Quit => 0,
+            Event.Write(s) => s.length * scale,
+            Event.Move(x, y) => (x + y) * scale,
+            Event.Color(r, g, b) => r + g + b,
+            Event.Jump(p, steps) => p.x + p.y + steps.length,
+        };
+    }
+    private function evalWildFirst(ev:Event):int {
+        return match (ev) {
+            _ => 99,
+            Event.Quit => 0,
+            Event.Move(x, y) => x * y,
+        };
+    }
+    private function evalNested(a:Event, b:Dir):int {
+        return match (a) {
+            Event.Move(x, y) => match (b) {
+                Dir.North => x + y,
+                Dir.South => x - y,
+                Dir.East => x * y,
+                Dir.West => y - x,
+            },
+            _ => 0,
+        };
+    }
+    private function evalBlock(ev:Event):int {
+        let acc=0;
+        match (ev) {
+            Event.Quit => { acc=1; }
+            Event.Write(s) => { acc=s.length; }
+            Event.Move(x, y) => {
+                let inner=match (Dir.East) {
+                    Dir.North => 0,
+                    Dir.South => 0,
+                    Dir.East => x,
+                    Dir.West => 0,
+                };
+                acc=inner+y;
+            }
+            Event.Color(r, g, b) => { acc=r*2+g+b; }
+            Event.Jump(p, steps) => { acc=p.x*10+p.y+steps[0]; }
+        }
+        return acc;
+    }
+    private function evalOp(op:Opcode):int {
+        return match (op) {
+            Opcode.Nop => 0,
+            Opcode.Add => 1,
+            Opcode.Sub => 2,
+            Opcode.Mul => 3,
+            Opcode.Div => 4,
+            Opcode.Mod => 5,
+            Opcode.Neg => 6,
+            Opcode.Push(v) => 100 + v,
+            Opcode.Pop => 8,
+            Opcode.Load(k) => 200 + k,
+            Opcode.Store(k) => 300 + k,
+            Opcode.Halt => 999,
+        };
+    }
+    private function applyOne(x:int, fn:(v:int)=>int):int {
+        return fn(x);
+    }
+    private function evalLambdaArm(ev:Event):int {
+        return match (ev) {
+            Event.Move(x, y) => this.applyOne(x, (x:int)=>x * 10) + y,
+            _ => -1,
+        };
+    }
+    function main():void {
+        let suite=TestRunner.suite("Tagged Enums & Exhaustive Match");
+        TestRunner.test(suite,"unit enum match and wildcard",()=>{
+            Assert.equal(this.dirScore(Dir.North),1);
+            Assert.equal(this.dirScore(Dir.East),3);
+            Assert.equal(this.dirScore(Dir.West),4);
+            Assert.equal(this.dirWild(Dir.East),10);
+            Assert.equal(this.dirWild(Dir.South),-1);
+        });
+        TestRunner.test(suite,"payload variants: unit, named tuple, struct, tuple, nested",()=>{
+            Assert.equal(this.evalEvent(Event.Quit,2),0);
+            Assert.equal(this.evalEvent(Event.Write("hi"),2),4);
+            Assert.equal(this.evalEvent(Event.Move(3,4),2),14);
+            Assert.equal(this.evalEvent(Event.Color(1,2,3),2),6);
+            let p:Vec2={x:1,y:2};
+            Assert.equal(this.evalEvent(Event.Jump(p,[5,6]),2),5);
+        });
+        TestRunner.test(suite,"wildcard order, nested match, and block arms",()=>{
+            Assert.equal(this.evalWildFirst(Event.Quit),0);
+            Assert.equal(this.evalWildFirst(Event.Move(6,7)),42);
+            Assert.equal(this.evalWildFirst(Event.Color(1,2,3)),99);
+            Assert.equal(this.evalNested(Event.Move(6,7),Dir.East),42);
+            Assert.equal(this.evalNested(Event.Quit,Dir.East),0);
+            Assert.equal(this.evalBlock(Event.Move(3,4)),7);
+            let p:Vec2={x:1,y:2};
+            Assert.equal(this.evalBlock(Event.Jump(p,[5,6])),17);
+        });
+        TestRunner.test(suite,"12-variant payload enum and shadowing lambda arm",()=>{
+            Assert.equal(this.evalOp(Opcode.Nop),0);
+            Assert.equal(this.evalOp(Opcode.Push(7)),107);
+            Assert.equal(this.evalOp(Opcode.Store(5)),305);
+            Assert.equal(this.evalOp(Opcode.Halt),999);
+            Assert.equal(this.evalLambdaArm(Event.Move(4,2)),42);
+            Assert.equal(this.evalLambdaArm(Event.Quit),-1);
+        });
+        TestRunner.finish(suite);
+    }
+}
+
+export {TaggedTests}

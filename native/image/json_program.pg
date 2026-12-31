@@ -1,3 +1,4 @@
+import {ImageLimit} from "../../compiler/image-limit.pg";
 import {Json,JSON} from "../sys/json.pg";
 import {Program,Model,Func,Closure,Effect,Signature,Ty} from "./model.pg";
 import {Names,Operation} from "./operation.pg";
@@ -28,7 +29,7 @@ component JsonProgram {
         for(item of Fields.list(j,"records",4096)){
             Fields.check(item,["name","fields","instance"]);
             let r=Model.fields(JSON.key(item,"name"));r.opaque=JSON.boolKey(item,"instance");
-            for(field of Fields.list(item,"fields",64,true)){
+            for(field of Fields.list(item,"fields",262144,true)){
                 Fields.check(field,["name","ty"]);
                 r.names.push(JSON.key(field,"name"));r.types.push(Fields.ty(field));
             }
@@ -42,7 +43,7 @@ component JsonProgram {
         }
         for(item of Fields.list(j,"sums",4096)){
             Fields.check(item,["members"]);
-            p.sums.push(Fields.types(item,"members",8));
+            p.sums.push(Fields.types(item,"members",JSON.check(JSON.at(item,"members"),7).items.length));
         }
     }
     function calls(p:Program,j:Json):void {
@@ -68,7 +69,7 @@ component JsonProgram {
         if(JSON.intKey(j,"version")!=1){throw "unsupported program version";}
         let p=Model.program();p.version=1;
         this.nominal(p,j);this.calls(p,j);
-        for(item of Fields.list(j,"state",256,true)){p.globals.push(JsonValues.global(p,item));}
+        for(item of Fields.list(j,"state",ImageLimit.globals(),true)){p.globals.push(JsonValues.global(p,item));}
         let names=Operation.names();
         for(item of Fields.list(j,"functions",16384,true)){p.methods.push(this.method(item,names));}
         return p;

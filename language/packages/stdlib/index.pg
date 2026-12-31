@@ -5,6 +5,7 @@
 // Import all components
 import { ArrayList } from './arraylist';
 import { HashMap } from './hashmap';
+import { Dictionary } from './dictionary';
 import { Set } from './set';
 import { Queue } from './queue';
 import { Stack } from './stack';
@@ -13,6 +14,7 @@ import { StringUtils } from './strings';
 // Export all components
 export { ArrayList };
 export { HashMap };
+export { Dictionary };
 export { Set };
 export { Queue };
 export { Stack };

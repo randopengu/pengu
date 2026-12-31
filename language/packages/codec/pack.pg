@@ -1,0 +1,85 @@
+import {MessagePack,PackDocument,PackValue} from "packages/msgpack";
+import {CodecValue,CodecDoc,CodecTypes} from "./value.pg";
+
+component PackCodec {
+    private function importMap(src:PackValue,all:PackValue[]):CodecValue {
+        if(src.children.length%2!=0){throw "codec: odd MessagePack map length";}
+        let n=CodecTypes.make("object");
+        for(let i=0;i<src.children.length;i+=2){
+            let k=all[src.children[i]];
+            if(k.kind!="string"){throw "codec: non-string MessagePack map key";}
+            n.keys.push(k.text);
+            n.children.push(src.children[i+1]);
+        }
+        return n;
+    }
+    private function importScalar(src:PackValue):CodecValue {
+        let k=src.kind;
+        if(k=="nil"){return CodecTypes.nullValue();}
+        if(k=="true" || k=="false"){return CodecTypes.boolValue(k=="true");}
+        if(k=="int"){return CodecTypes.intValue(src.integer);}
+        if(k=="uint64"){return CodecTypes.uint64Value(src.integer);}
+        if(k=="float32"){let n=CodecTypes.make("float32");n.real=src.real;return n;}
+        if(k=="float64"){return CodecTypes.f64Value(src.real);}
+        if(k=="string"){return CodecTypes.stringValue(src.text);}
+        if(k=="binary"){return CodecTypes.bytesValue(src.bytes);}
+        throw "codec: unsupported MessagePack kind "+k;
+    }
+    private function importNode(src:PackValue,all:PackValue[]):CodecValue {
+        if(src.kind=="array"){let n=CodecTypes.make("array");n.children=src.children.slice();return n;}
+        if(src.kind=="map"){return this.importMap(src,all);}
+        return this.importScalar(src);
+    }
+    function fromPack(doc:PackDocument):CodecDoc {
+        let out:CodecValue[]=[];
+        for(node of doc.nodes){out.push(this.importNode(node,doc.nodes));}
+        return {nodes:out,root:doc.root};
+    }
+    function toDoc(bytes:int[]):CodecDoc {
+        return this.fromPack(MessagePack.decode(bytes));
+    }
+    private function exportNode(src:CodecValue,out:PackValue[]):void {
+        let k=src.kind;
+        if(k=="null"){out.push(MessagePack.value("nil"));return;}
+        if(k=="bool"){out.push(MessagePack.value(src.integer!=0?"true":"false"));return;}
+        if(k=="int" || k=="uint64"){
+            let p=MessagePack.value(k);p.integer=src.integer;out.push(p);return;
+        }
+        if(k=="float32" || k=="float64"){
+            let p=MessagePack.value(k);p.real=src.real;out.push(p);return;
+        }
+        if(k=="string"){let p=MessagePack.value("string");p.text=src.text;out.push(p);return;}
+        if(k=="bytes"){let p=MessagePack.value("binary");p.bytes=src.bytes.slice();out.push(p);return;}
+        throw "codec: unsupported MessagePack scalar "+k;
+    }
+    function toPack(doc:CodecDoc):PackDocument {
+        if(doc.root<0 || doc.root>=doc.nodes.length){throw "codec: empty or invalid document";}
+        let out:PackValue[]=[];
+        let map:int[]=arrayFill(doc.nodes.length,-1);
+        for(let id=0;id<doc.nodes.length;id++){
+            let src=doc.nodes[id];
+            if(src.kind=="array"){
+                let p=MessagePack.value("array");
+                for(cid of src.children){p.children.push(map[cid]);}
+                out.push(p);
+            }else if(src.kind=="object"){
+                if(src.keys.length!=src.children.length){throw "codec: mismatched object keys";}
+                let p=MessagePack.value("map");
+                for(let i=0;i<src.keys.length;i++){
+                    let kv=MessagePack.value("string");kv.text=src.keys[i];
+                    out.push(kv);
+                    p.children.push(out.length-1);
+                    p.children.push(map[src.children[i]]);
+                }
+                out.push(p);
+            }else{this.exportNode(src,out);}
+            map[id]=out.length-1;
+        }
+        return {nodes:out,root:map[doc.root]};
+    }
+    function fromDoc(doc:CodecDoc):int[] {
+        return MessagePack.encode(this.toPack(doc));
+    }
+}
+
+export {PackCodec}

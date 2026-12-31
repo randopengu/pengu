@@ -1,0 +1,67 @@
+import {Pthread} from "./thread.pg";
+import {Arena,Memory} from "./memory.pg";
+import {Utf} from "./utf8.pg";
+
+component DirLib {
+    host function opendir(path:long):long;
+    host function closedir(dir:long):int;
+    host function readdir(dir:long):long;
+    host function dlsym(scope:long,symbol:long):long;
+}
+component Indirect {
+    host function errnoAddress(symbol:long):long;
+    host function dyldPath(symbol:long,buf:long,n:long):int;
+}
+
+// Cache the accessor, never the thread-local errno pointer. Offsets are
+// offsetof(utsname, machine) and offsetof(dirent, d_name) on these two ABIs.
+struct DirectoryABI {offset:int,accessor:long}
+component Dirent {
+    function isLinux(abi:DirectoryABI):bool {
+        this.detect(abi);
+        return abi.offset==19;
+    }
+    function errorLocation(abi:DirectoryABI):long {
+        this.detect(abi);
+        return Indirect.errnoAddress(abi.accessor);
+    }
+    function executableName(buf:long,n:long):int {
+        let symbol=DirLib.dlsym(-2,Utf.cstr("_NSGetExecutablePath"));
+        if(symbol==0){throw "Executable path service unavailable";}
+        return Indirect.dyldPath(symbol,buf,n);
+    }
+    function detect(abi:DirectoryABI):void {
+        if(abi.accessor!=0){return;}
+        let buf=Arena.alloc(2048);
+        if(Pthread.uname(buf)!=0){throw "Cannot detect directory ABI";}
+        let os=Utf.stringOf(buf);
+        if(os=="Darwin" && Utf.stringOf(buf+1024)=="arm64"){
+            abi.offset=21;abi.accessor=DirLib.dlsym(-2,Utf.cstr("__error"));
+        }else if(os=="Linux" && Utf.stringOf(buf+260)=="x86_64"){
+            abi.offset=19;abi.accessor=DirLib.dlsym(0,Utf.cstr("__errno_location"));
+        }else{throw "Unsupported directory ABI";}
+        if(abi.accessor==0){throw "Cannot resolve errno accessor";}
+    }
+    function open(abi:DirectoryABI,path:long):long {
+        this.detect(abi);
+        let dir=DirLib.opendir(path);
+        if(dir==0){throw "Cannot open directory";}
+        return dir;
+    }
+    function next(abi:DirectoryABI,dir:long):string {
+        let err=Indirect.errnoAddress(abi.accessor);
+        while(true){
+            Memory.put32(err,0);
+            let entry=DirLib.readdir(dir);
+            if(entry==0){
+                if(Memory.get32(err)!=0){throw "Cannot read directory";}
+                return "";
+            }
+            let name=Utf.stringOf(entry+abi.offset);
+            if(name!="." && name!=".."){return name;}
+        }
+        return "";
+    }
+    function close(dir:long):int {return DirLib.closedir(dir);}
+}
+export {DirectoryABI,Dirent}

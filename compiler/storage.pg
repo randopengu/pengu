@@ -1,3 +1,4 @@
+import {ImageLimit} from "./image-limit.pg";
 import {C, Context, Cell} from "./context.pg";
 import {Write} from "./write.pg";
 import {Values} from "./values.pg";
@@ -39,6 +40,12 @@ component Storage {
         if(!constant){
             Context.need(c,58);
             ty=Types.read(c,false);
+            // The injected WebAssembly runtime has its own state (e.g. the heap cursor).
+            // Bound it separately so it cannot consume the program's global slots.
+            if(c.web && c.unit>=c.systemUnit){
+                if(c.ext.runtimeStates>=ImageLimit.globals()){Context.fail(c,405);}
+                c.ext.runtimeStates+=1;
+            }else if(c.stateCount-c.ext.runtimeStates>=ImageLimit.globals()){Context.fail(c,405);}
             slot=c.stateCount;
             c.stateCount=slot+1;
         }

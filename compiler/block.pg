@@ -1,3 +1,4 @@
+import {Dynamic} from "./dynamic.pg";
 import {C, Context} from "./context.pg";
 import {Expr} from "./expr.pg";
 import {Simple} from "./simple.pg";
@@ -27,7 +28,7 @@ component Block {
         let live=c.live;
         c.base=live;
         c.depth=c.depth+1;
-        if(c.depth>3){Context.fail(c,176);}
+        if(c.lint && c.depth>3){Context.fail(c,176);}
         let ended=this.body(c);
         c.depth=c.depth-1;
         c.base=old;
@@ -216,6 +217,17 @@ component Block {
         Context.need(c,59);
         return false;
     }
+    function logValue(c:C):void {
+        Context.need(c,40);
+        let ty=Expr.read(c,0);
+        Context.need(c,41);
+        Context.need(c,59);
+        if(Dynamic.active(c,ty)){ty=Dynamic.invoke(c,ty,"describe");}
+        if(ty==8){ty=Operators.widen(c,6,ty);}
+        if(ty==3 || ty>6){Context.fail(c,173);}
+        c.ext.logging=c.ext.logging|(1<<ty);
+        Write.one(c,24,ty);
+    }
     function statement(c:C):bool {
         if(c.profileMap.length>0){
             c.profileMap.push(c.pc);c.profileMap.push(Functions.sourceLine(c));
@@ -228,14 +240,7 @@ component Block {
         if(Context.eat(c,204)){return this.branch(c);}
         if(Context.eat(c,241)){return this.select(c);}
         if(Context.eat(c,236)){
-            Context.need(c,40);
-            let ty=Expr.read(c,0);
-            Context.need(c,41);
-            Context.need(c,59);
-            if(ty==8){ty=Operators.widen(c,6,ty);}
-            if(ty==3 || ty>6){Context.fail(c,173);}
-            c.ext.logging=c.ext.logging|(1<<ty);
-            Write.one(c,24,ty);
+            this.logValue(c);
             return false;
         }
         return this.other(c,Context.peek(c));

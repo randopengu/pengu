@@ -1,6 +1,13 @@
 import {Model,Program,Closure,Signature} from "../image/model.pg";
 import {Verify} from "../image/verify.pg";
 import {Graph} from "../image/graph.pg";
+import {Run} from "../vm/state.pg";
+import {Runtime} from "../vm/runtime.pg";
+import {Arrays} from "../vm/arrays.pg";
+import {Wire} from "../vm/wire.pg";
+import {JSON,Json} from "../sys/json.pg";
+import {Out} from "../sys/writer.pg";
+import {Utf} from "../sys/utf8.pg";
 import {Arena} from "../sys/memory.pg";
 import {Check,Fixture} from "./check.pg";
 
@@ -50,12 +57,90 @@ component TypeTests {
         code[0]=Fixture.cell(7,1);code[1].y=1;Check.reject(p,"invalid null encoding");
         code[0]=Fixture.cell(7,0);Verify.program(p);
         let r=Model.fields("Recursive");r.names=["next"];r.types=[30000];p.records.push(r);
-        p.sums[0].push(100);Check.reject(p,"recursive union");p.sums[0].pop();
+        p.sums[0].push(100);Verify.program(p);
+        code[0]=Fixture.intValue(42);code[1].y=0;
+        p.sums[0]=[1,4,100];Verify.program(p);Check.tiers(p,"main","42");
+        let branch=Model.fields("Branch");branch.names=["next"];branch.types=[30000];
+        p.records.push(branch);p.sums[0]=[100,101];
+        Check.reject(p,"recursive union without a leaf","recursive record layout");
+        branch.names.push("label");branch.types.push(4);
+        Check.reject(p,"one scalar field cannot complete a recursive record","recursive record layout");
+        p.records.pop();
+        p.sums[0]=[1,7,4,100];
         let sig:Signature={types:[],result:1};p.signatures.push(sig);p.sums[0].push(40000);
         p.globals.push(Fixture.variable("v",30000,0));Check.reject(p,"union with callable state","persist");
+        p.globals[0].ty=100;Check.reject(p,"recursive record with callable via nullable union","persist");
+        p.globals.pop();p.sums[0].pop();
+        let rec=p.records[0];
+        let op=Model.fields("Hidden");op.names=["v"];op.types=[1];op.opaque=true;p.records.push(op);
+        let cycleB=Model.fields("CycleB");cycleB.names=["back","secret"];cycleB.types=[30000,101];p.records.push(cycleB);
+        p.sums[0]=[7,100,102];p.methods[0].result=100;
+        Check.reject(p,"cyclic opaque leak via nullable union","opaque instance at public ABI");
+        p.records.pop();p.records.pop();p.records[0]=rec;p.sums[0]=[1,7,4];p.methods[0].result=1;
+    }
+    function nodeProgram():Program {
+        let p=Fixture.single([Fixture.intValue(0),Fixture.ret()],1);
+        let node=Model.fields("Node");node.names=["v","next"];node.types=[1,30000];
+        p.records.push(node);p.sums.push([7,100]);
+        return p;
+    }
+    function jsonNode(depth:int):Json {
+        let cur=JSON.make(0);
+        for(i in 0..depth){
+            let obj=JSON.make(8);
+            let num=JSON.make(1);num.value=i+1;
+            obj.keys.push("v");obj.items.push(num);
+            obj.keys.push("next");obj.items.push(cur);
+            cur=obj;
+        }
+        return cur;
+    }
+    function writeReject(r:Run,t:int,v:long,needle:string):void {
+        let w=Out.make(65536);r.wire=262144;
+        try{Wire.write(w,r,t,v);}
+        catch(e){Check.ok(StringUtils.contains(e,needle),"wire write "+needle+" got "+e);return;}
+        throw "expected wire write failure: "+needle;
+    }
+    function recursion():void {
+        let p=this.nodeProgram();Verify.program(p);
+        let s=Runtime.open(p,16,0,0,0);let r=s.r;
+        // 1. Single-pass Node|null chain of length 30 (exponential under old matches->put).
+        r.wire=262144;let chain=Wire.put(r,30000,this.jsonNode(30));
+        let w=Out.make(65536);r.wire=262144;Wire.write(w,r,30000,chain);
+        Check.ok(Utf.decode(w.data,w.n).length>60,"30-node nullable chain serialized");
+        // 1b. Single-pass int|null|string|Node chain of length 36 (previously >6s exponential).
+        let p4=Fixture.single([Fixture.intValue(0),Fixture.ret()],1);
+        let n4=Model.fields("Node4");n4.names=["v","next"];n4.types=[1,30000];
+        p4.records.push(n4);p4.sums.push([1,7,4,100]);Verify.program(p4);
+        let s4=Runtime.open(p4,16,0,0,0);let r4=s4.r;
+        r4.wire=262144;let chain36=Wire.put(r4,30000,this.jsonNode(36));
+        let w4=Out.make(65536);r4.wire=262144;Wire.write(w4,r4,30000,chain36);
+        Check.ok(Utf.decode(w4.data,w4.n).length>70,"36-node multi-variant union chain serialized");
+        // 2. Input depth limit (>128).
+        r.wire=262144;
+        let deepRejected=false;
+        try{Wire.put(r,30000,this.jsonNode(70));}
+        catch(e){deepRejected=StringUtils.contains(e,"wire value nesting limit");}
+        Check.ok(deepRejected,"wire input nesting limit");
+        // 3. Shared child (DAG) allowed on output.
+        let leaf=Arrays.newObject(r,2);r.data[leaf+1]=21;r.data[leaf+2]=Arrays.pack(r,0,0);
+        let opt=Arrays.pack(r,1,leaf);
+        let pair=Model.fields("Pair");pair.names=["a","b"];pair.types=[30000,30000];p.records.push(pair);
+        let ph=Arrays.newObject(r,2);r.data[ph+1]=opt;r.data[ph+2]=opt;
+        let wp=Out.make(4096);r.wire=262144;Wire.write(wp,r,101,ph);
+        Check.text(Utf.decode(wp.data,wp.n),"{\"a\":{\"v\":21,\"next\":null},\"b\":{\"v\":21,\"next\":null}}","shared DAG child");
+        // 4. Cyclic value rejected on output.
+        let cyc=Arrays.newObject(r,2);r.data[cyc+1]=1;r.data[cyc+2]=Arrays.pack(r,1,cyc);
+        this.writeReject(r,100,cyc,"cyclic wire value");
+        // 5. Output depth limit (>128).
+        let cur=Arrays.pack(r,0,0);
+        for(i in 0..70){
+            let nh=Arrays.newObject(r,2);r.data[nh+1]=i;r.data[nh+2]=cur;cur=Arrays.pack(r,1,nh);
+        }
+        this.writeReject(r,30000,cur,"wire value nesting limit");
     }
     function run():void {
-        let m=Arena.mark();this.closures();Arena.release(m);this.variants();
+        let m=Arena.mark();this.closures();Arena.release(m);this.variants();Arena.release(m);this.recursion();
     }
 }
 export {TypeTests}

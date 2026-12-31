@@ -1,0 +1,45 @@
+import {C, Context} from "./context.pg";
+import {Functions} from "./functions.pg";
+import {Types} from "./types.pg";
+import {Operators} from "./operators.pg";
+import {ModelTable} from "./model.pg";
+
+// Start and wait are separate Wasm imports. The start signature takes
+// the original arguments, the wait signature decodes the exact result.
+// Unlike worker futures, these values can be copied and awaited again.
+component Promises {
+    function service(c:C,host:int,key:int,types:int[],res:int):int {
+        let i=0;
+        while(i<c.methods.length){
+            let f=c.methods[i];
+            if(f.host==host && f.aux== -1-key){return i;}
+            i=i+1;
+        }
+        let f=Functions.fresh(c,0);
+        f.host=host;f.aux= -1-key;
+        f.start=c.pos-1;f.types=types;f.res=res;
+        c.methods.push(f);
+        return i;
+    }
+    function begin(c:C,target:int):int {
+        let f=c.methods[target];
+        let token=Types.promise(c,f.res);
+        c.throwing=true;
+        Operators.call(c,this.service(c,-4,target,f.types,token));
+        return token;
+    }
+    function expectCaller(c:C):void {
+        let caller=c.methods[c.current];
+        if(!caller.tasks || caller.flavor==8){Context.fail(c,387);}
+        caller.flavor=9;
+    }
+    function resolve(c:C,ty:int):int {
+        if(!ModelTable.promise(ty)){Context.fail(c,388);}
+        this.expectCaller(c);
+        c.throwing=true;
+        let res=c.ext.promises[ty-45000];
+        Operators.call(c,this.service(c,-5,ty,[ty],res));
+        return res;
+    }
+}
+export {Promises}

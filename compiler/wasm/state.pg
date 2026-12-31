@@ -8,6 +8,8 @@ import {Updates} from "./updates.pg";
 import {ValuesWasm} from "./values.pg";
 import {ModelTable} from "../model.pg";
 import {Parallel} from "./parallel.pg";
+import {PromiseWasm} from "./promises.pg";
+import {ABI} from "./abi.pg";
 component StateWasm {
     function slot(w:W,ty:int):void {
         w.out.push(Bytes.kind(ty));
@@ -65,10 +67,11 @@ component StateWasm {
             i=i+1;
         }
     }
-    function explicit(w:W):bool {return Parallel.external(w) || w.c.ext.logging!=0;}
+    function explicit(w:W):bool {return Parallel.external(w) || (w.c.ext.logging & 126)!=0;}
     function exposeException(w:W):bool {return w.c.throwing && (w.c.profile==1 || w.c.profile==11);}
     function count(w:W):int {
-        let n=4+w.visible;
+        let n=4+w.visible+PromiseWasm.entries(w,false)+ABI.callbacks(w,false);
+        if(w.sys[43]>=0 && !Parallel.external(w)){n=n+1;}
         if(this.exposeException(w)){n=n+1;}
         if(Parallel.external(w)){n=n+w.c.ext.kernels.length;}
         let i=0;
@@ -80,12 +83,20 @@ component StateWasm {
         if(this.explicit(w)){n=n+1;}
         return n;
     }
+    function extensions(w:W):void {
+        if(Parallel.external(w)){Parallel.exports(w);}
+        else if(w.sys[43]>=0){
+            Bytes.name(w,"__pengu_collect");Bytes.arg(w,0,w.index[w.sys[43]]);
+        }
+    }
     function entries(w:W):void {
         let at=Bytes.section(w,7);
         let i=0;
         Bytes.u(w,this.count(w));
         if(this.explicit(w)){Bytes.name(w,"__pengu_start");Bytes.arg(w,0,w.start);}
-        if(Parallel.external(w)){Parallel.exports(w);}
+        this.extensions(w);
+        PromiseWasm.entries(w,true);
+        ABI.callbacks(w,true);
         Bytes.name(w,"memory");Bytes.arg(w,2,0);
         Bytes.name(w,"__pengu_array");Bytes.arg(w,0,w.index[w.sys[10]]);
         Bytes.name(w,"__pengu_view");Bytes.arg(w,0,w.index[w.sys[11]]);

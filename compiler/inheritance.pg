@@ -98,7 +98,7 @@ component Inheritance {
         while(i<c.symbols.length){
             let s=c.symbols[i];
             if(s.category==8 || s.category==9){this.abstractLayer(c,i);}
-            if(s.category==1 && c.tok[s.start]!=123){starts[i]=this.specialize(c,i);}
+            if(s.category==1 && s.target>=0 && c.tok[s.start]!=123){starts[i]=this.specialize(c,i);}
             i=i+1;
         }
         i=0;

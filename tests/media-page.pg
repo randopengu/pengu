@@ -1,0 +1,36 @@
+// Run from the SDK root with pengu node tests/media-page.pg.
+import {Fs,System,Process,IO} from "packages/node";
+
+component MediaPageCheck {
+    function pack(dir:string,fail:bool):void {
+        let a=[System.sdk()+"/tools/portable.mjs","web","--media","media.json","--out","out.html"];
+        let r=Process.at(Process.node(),a,dir,false,"",60000);
+        if(fail){System.require(r.status!=0 && r.stderr.includes("payload"),"Expected missing payload");}
+        else{System.require(r.status==0,r.stderr);}
+    }
+    function check(dir:string,n:int):void {
+        let data=arrayFill(n,0);
+        for(i in 0..n){data[i]=(17+i*53)&255;}
+        let file=dir+"/packet";
+        Fs.binary(file,data);
+        this.pack(dir,false);
+        let page=Fs.utf8(dir+"/out.html");
+        let pieces=page.split("const PACK = \"");
+        System.require(pieces.length==2,"Expected one resource");
+        System.require(pieces[1].startsWith(Fs.base64(file)+"\";"),"Corrupt data at "+n);
+        System.require(page.includes("Café") && page.endsWith("</html>"),"Lost page content");
+    }
+    function main():void {
+        let dir=Fs.temp("");
+        Fs.write(dir+"/media.json","{\"module\":\"code\",\"title\":\"Café\",\"payload\":\"packet\",\"programs\":[]}");
+        Fs.write(dir+"/index.html","<html><body><pengu-root></pengu-root></body></html>");
+        Fs.binary(dir+"/code",[0,97,115,109,1,0,0,0]);
+        for(n of [0,1,196607,196608,196609,393218]){this.check(dir,n);}
+        let expected=Fs.hash(dir+"/out.html");
+        Fs.remove(dir+"/packet");
+        this.pack(dir,true);
+        System.require(expected==Fs.hash(dir+"/out.html"),"Lost prior page on error");
+        IO.print("Media pages passed");
+    }
+}
+export {MediaPageCheck}

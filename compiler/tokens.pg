@@ -16,7 +16,11 @@ component Tokens {
             c.code[0]=c.used-1;
             let i=0;
             while(i<c.count){
-                Write.word(c,c.tok[i]);
+                // Cached tokens use the first local occurrence, independent
+                // of the intern slot assigned when the graph is restored.
+                let k=c.tok[i];
+                if(k>=100000){k=100000+Names.sourceToken(c,k);}
+                Write.word(c,k);
                 Write.word(c,c.at[i]);
                 i=i+1;
             }
@@ -28,22 +32,22 @@ component Tokens {
         let ix=k-100000;
         if(ix<local){return c.tok[c.first[c.unit]+ix];}
         if(ix!=local){Context.fail(c,390);}
-        return Names.id(c,source,Chars.word(c.src,source,c.ends[c.unit]));
+        let src=c.sources[c.unit];
+        return Names.id(c,source,Chars.word(src,source,src.length));
     }
     function restore(c:C,streams:int[][]):void {
         let unit=0;
-        let offset=0;
         while(unit<streams.length){
             c.unit=unit;
+            c.src=c.sources[unit];
             c.first[unit]=c.count;
             let pairs=streams[unit];
             let i=0;
             while(i<pairs.length){
-                let source=pairs[i+1]+offset;
+                let source=pairs[i+1];
                 Lexer.token(c,source,this.key(c,pairs[i],i/2,source));
                 i=i+2;
             }
-            offset=c.ends[unit];
             unit=unit+1;
         }
     }

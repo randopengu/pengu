@@ -1,0 +1,99 @@
+// Only the runner that opted into a process directory may call chdir.
+// Resolve symlinks on the target filesystem. Never normalize a string in lieu of realpath.
+import {Port} from "../vm/ports.pg";
+import {Files,FileWire} from "./file-wire.pg";
+import {Wire} from "./wire.pg";
+import {Memory,Arena,Allocator} from "../sys/memory.pg";
+import {Utf,Bytes} from "../sys/utf8.pg";
+import {Dirent} from "../sys/dirent.pg";
+
+component PathIO {
+    host function stat(path:long,buffer:long):int;
+    host function readlink(path:long,buffer:long,size:long):long;
+    host function realpath(path:long,buffer:long):long;
+    host function chdir(path:long):int;
+    host function strerror(code:int):long;
+}
+
+component LocalPaths {
+    function failed(f:Files,err:long):int {
+        let code=Memory.get32(err);
+        if(code<=0){throw "Missing path error code";}
+        let message=Utf.stringOf(PathIO.strerror(code));
+        if(message.length==0 || message.length>256){throw "Invalid process file error";}
+        Wire.remember(f.error,message);
+        return -code;
+    }
+
+    function resolve(f:Files,req:Port,p:long,err:long):int {
+        let buf=PathIO.realpath(p,0);
+        if(buf==0){return this.failed(f,err);}
+        try{
+            let n=Bytes.strlen(buf);
+            if(n<=0 || n>req.n-4){throw "Resolved path exceeds the UTF-8 buffer";}
+            Utf.decode(buf,bridgeNarrow(n));
+            return Wire.write(buf,req.x+32,bridgeNarrow(n));
+        }finally{Allocator.free(buf);}
+    }
+
+    // stat follows symbolic links. Do not open the path (it might be a FIFO).
+    function kind(f:Files,p:long):int {
+        let linux=Dirent.isLinux(f.abi);
+        let buf=Arena.alloc(256);
+        if(PathIO.stat(p,buf)!=0){return 0;}
+        // offsetof(stat,st_mode) for x86_64 Linux and arm64 Darwin.
+        let bits=Memory.get32(buf+(linux?24:4)) & 61440;
+        if(bits==32768){return 1;}
+        if(bits==16384){return 2;}
+        return 0;
+    }
+    function appleExecutable(f:Files,req:Port):int {
+        let err=Dirent.errorLocation(f.abi);
+        let size=Arena.alloc(4);
+        Memory.put32(size,0);
+        let probe=Dirent.executableName(0,size);
+        let length=Memory.get32(size);
+        if(probe!=-1 || length<2){throw "Invalid executable size";}
+        if(length-1>req.n-4){throw "Executable path exceeds the UTF-8 buffer";}
+        let buf=Arena.alloc(bridgeZeroExtend(length));
+        if(Dirent.executableName(buf,size)!=0){return this.failed(f,err);}
+        if(Memory.get32(size)!=length || Bytes.strlen(buf)!=length-1){throw "Invalid executable path";}
+        Utf.decode(buf,length-1);
+        return Wire.write(buf,req.x+32,length-1);
+    }
+    function executable(f:Files,req:Port,n:int):int {
+        if(n!=0){throw "Unexpected executable input";}
+        if(!Dirent.isLinux(f.abi)){return this.appleExecutable(f,req);}
+        let link=Utf.cstr("/proc/self/exe");
+        let buf=Arena.alloc(8192);
+        let err=Dirent.errorLocation(f.abi);
+        let count=PathIO.readlink(link,buf,8192);
+        if(count<0){return this.failed(f,err);}
+        if(count==0 || count>=8192 || count>req.n-4){throw "Executable path exceeds the UTF-8 buffer";}
+        Utf.decode(buf,bridgeNarrow(count));
+        return Wire.write(buf,req.x+32,bridgeNarrow(count));
+    }
+    function perform(f:Files,req:Port,op:int,n:int):int {
+        if(op==15){return this.executable(f,req,n);}
+        if(op==11 && !f.cwd){throw "Changing directory requires --process-directory";}
+        let p=n==0?Utf.cstr(""):FileWire.pathUnits(req,n);
+        if(op==14){return this.kind(f,p);}
+        let err=Dirent.errorLocation(f.abi);
+        if(op==10){return this.resolve(f,req,p,err);}
+        if(op!=11){throw "Unexpected path operation";}
+        return this.change(f,p,err);
+    }
+    function change(f:Files,p:long,err:long):int {
+        let ok=PathIO.chdir(p);
+        if(ok!=0){return this.failed(f,err);}
+        return 0;
+    }
+    function dispatch(f:Files,req:Port,op:int,n:int):int {
+        if(n<0 || n>req.n-4 || Memory.get64(req.x+24)!=0){throw "Invalid process path packet";}
+        let status=this.perform(f,req,op,n);
+        // A missing marker distinguishes an unsupported host or protocol fault from an OS error.
+        Memory.put64(req.x+24,1);
+        return status;
+    }
+}
+export {LocalPaths}

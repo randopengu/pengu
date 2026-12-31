@@ -1,6 +1,8 @@
 // Node's JSON implementation. Keep large trees on the host and copy only requested spans.
+import {writeFileSync} from 'node:fs';
+import {resolve} from 'node:path';
 import {isDeepStrictEqual} from 'node:util';
-export function jsonPorts(mem){
+export function jsonPorts(mem,base){
   const {string:s,encode:e,array,view,strings}=mem;
   const values=[undefined];
   const ref=x=>x===undefined?0:values.push(x)-1;
@@ -33,8 +35,25 @@ export function jsonPorts(mem){
       return ref(JSON.parse(text,(_,v,c)=>typeof v==='number'&&/^-?\d{16,}$/.test(c.source)?BigInt(c.source):v));
     }catch{return 0;}
   }
-  const dump=(id,n)=>e(JSON.stringify(value(id),(_,v)=>typeof v==='bigint'?JSON.rawJSON(v.toString()):v,n));
+  const stringify=(id,n)=>JSON.stringify(value(id),(_,v)=>typeof v==='bigint'?JSON.rawJSON(v.toString()):v,n);
+  const dump=(id,n)=>e(stringify(id,n));
   return {
+    // JavaScript JSON.parse rounds numbers to Number. Keep Json.read's
+    // lossless wide-integer mode separate for native Pengu callers.
+    Fs_createJson:(p,id)=>writeFileSync(resolve(base,s(p)),stringify(id,0),{flag:'wx'}),
+    Json_jsParse:p=>ref(JSON.parse(s(p))),
+    Json_jsNumber:n=>ref(n),
+    Json_jsText:i=>e(String(i===0?undefined:value(i))),
+    Json_jsSame:(a,b)=>+((a===0?undefined:value(a))===(b===0?undefined:value(b))),
+    Json_jsType:i=>e(typeof (i===0?undefined:value(i))),
+    Json_jsTruth:i=>+(i!==0&&!!value(i)),
+    Json_jsSet:(i,k,x)=>{
+      const obj=value(i),key=s(k);
+      if(!obj||typeof obj!=='object')throw TypeError('Expected JSON container');
+      if(key==='__proto__'&&!Object.hasOwn(obj,key))throw TypeError('Prototype assignment is not a JSON operation');
+      obj[key]=value(x);
+    },
+    Json_has:(i,k)=>+Object.hasOwn(value(i),s(k)),
     Json_same:(a,b)=>+isDeepStrictEqual(value(a),value(b)),
     Json_read:parse,Json_dump:id=>dump(id,0),Json_pretty:id=>dump(id,2),Json_quote:p=>e(JSON.stringify(s(p))),
     Json_kind:i=>{

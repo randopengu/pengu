@@ -1,0 +1,34 @@
+import {FilePort} from "packages/streams/port";
+import {StreamFile} from "./stream-file.pg";
+
+component UnlinkTest {
+    private function failed(path:string):bool {
+        return FilePort.unlink(path)==-1 && FilePort.error().length>0;
+    }
+    function denied(root:string):int {
+        if(!root.startsWith("unlink-")){return 99;}
+        if(!this.failed(root+"/keep")){return 1;}
+        return 42;
+    }
+    function main(root:string):int {
+        if(!root.startsWith("unlink-")){return 99;}
+        if(!this.failed(root+"/missing")){return 1;}
+        if(!this.failed(root+"/empty")){return 2;}
+        if(!this.failed(root+"/keep"+StringUtils.fromUnits([0])+"end")){return 3;}
+        if(FilePort.error()!="Invalid file path"){return 4;}
+        if(!this.failed(root+"/keep/")){return 5;}
+        if(FilePort.error()=="Invalid file path"){return 6;}
+        return this.remove(root);
+    }
+    private function remove(root:string):int {
+        if(FilePort.unlink(root+"/сейв🌙")!=0){return 7;}
+        if(FilePort.unlink(root+"/link")!=0){return 8;}
+        if(FilePort.unlink(root+"/alias/../name")!=0){return 9;}
+        // Opening the path just removed must fail even if root/name exists.
+        if(FilePort.open(root+"/alias/../name","r")>=0){return 11;}
+        if(FilePort.open(root+"/keep/","r")>=0){return 12;}
+        if(StreamFile.exercise(root+"/stream")!=42){return 10;}
+        return 42;
+    }
+}
+export {UnlinkTest}

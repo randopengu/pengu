@@ -110,7 +110,7 @@ component Value {
         Frame.push(c,IR.expr(c.o,"call i64 @pg_port(i64 %run, i32 $, i32 %v#, i32 ~)",k,at,q.arity));
     }
     function intrinsic(c:Context,q:Op):void {
-        if(q.tag==33 || q.x>=24){this.ports(c,q);return;}
+        if(q.tag==33 || (q.x>=24 && q.x<38)){this.ports(c,q);return;}
         let x=Frame.arg(c,0);
         let y=q.arity==2?Frame.arg(c,1):0;
         if(q.tag==34){

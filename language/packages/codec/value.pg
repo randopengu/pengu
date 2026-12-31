@@ -1,0 +1,45 @@
+// Format-agnostic typed DOM shared by JSON, MessagePack and Save envelopes.
+struct CodecValue {
+    kind:string,
+    text:string,
+    integer:long,
+    real:decimal,
+    bytes:int[],
+    keys:string[],
+    children:int[]
+}
+
+struct CodecDoc {
+    nodes:CodecValue[],
+    root:int
+}
+
+component CodecTypes {
+    function make(kind:string):CodecValue {
+        return {kind:kind,text:"",integer:0,real:0.0,bytes:[],keys:[],children:[]};
+    }
+    function nullValue():CodecValue {return this.make("null");}
+    function boolValue(v:bool):CodecValue {
+        let n=this.make("bool");n.text=v?"true":"false";n.integer=v?1:0;return n;
+    }
+    function intValue(v:long):CodecValue {
+        let n=this.make("int");n.integer=v;n.text=""+v;return n;
+    }
+    function uint64Value(v:long):CodecValue {
+        let n=this.make("uint64");n.integer=v;return n;
+    }
+    function f32Value(v:f32):CodecValue {
+        let n=this.make("float32");n.real=v as decimal;return n;
+    }
+    function f64Value(v:decimal):CodecValue {
+        let n=this.make("float64");n.real=v;return n;
+    }
+    function stringValue(v:string):CodecValue {
+        let n=this.make("string");n.text=v;return n;
+    }
+    function bytesValue(v:int[]):CodecValue {
+        let n=this.make("bytes");n.bytes=v.slice();return n;
+    }
+}
+
+export {CodecValue,CodecDoc,CodecTypes}

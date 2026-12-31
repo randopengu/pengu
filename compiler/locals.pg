@@ -71,7 +71,7 @@ component Locals {
     }
     function decision(c:C):void {
         c.decisions=c.decisions+1;
-        if(c.decisions>10){Context.fail(c,153);}
+        if(c.lint && c.decisions>32){Context.fail(c,153);}
     }
 }
 export {Locals}

@@ -1,0 +1,46 @@
+import {Media} from "./media.pg";
+
+component Session {
+    private function check(ok:bool,n:int):void {if(!ok){Media.fail(n);}}
+    private function rejected():void {
+        this.check(Media.saveLoad()==-1,10);
+        this.check(Media.saveRead(0)==-1,11);
+        this.check(Media.saveBegin(1)==-1,12);
+        this.check(Media.saveWrite(1)==-1,13);
+        this.check(Media.saveCommit()==-1,14);
+    }
+    private function verify(n:int):void {
+        this.check(Media.saveLoad()==n,20);
+        for(i in 0..n){this.check(Media.saveRead(i)==i-12345,21);}
+        this.check(Media.saveRead(-1)==0 && Media.saveRead(n)==0,22);
+    }
+    private function invalid():void {
+        this.check(Media.saveBegin(16385)==-1,30);
+        this.check(Media.saveBegin(2)==1 && Media.saveWrite(8)==1,31);
+        this.check(Media.saveCommit()==-1,32);
+        this.check(Media.saveBegin(1)==1 && Media.saveWrite(7)==1,33);
+        this.check(Media.saveWrite(9)==-1 && Media.saveCommit()==-1,34);
+        this.check(Media.saveBegin(0)==1 && Media.saveCommit()==-1,35);
+    }
+    function enter():int {
+        let n=Media.readWord(0);
+        if(n<0){this.rejected();return 1;}
+        this.verify(n);
+        this.invalid();
+        this.verify(n);
+        let count=Media.readWord(4);
+        this.check(Media.saveBegin(count)==1,40);
+        for(i in 0..count){this.check(Media.saveWrite(i-12345)==1,41);}
+        return 1;
+    }
+    function pump():int {
+        let count=Media.readWord(4);
+        if(count>0){
+            this.check(Media.saveCommit()==1,50);
+            this.verify(count);
+        }
+        Media.closeWindow();
+        return 1;
+    }
+}
+export {Session}

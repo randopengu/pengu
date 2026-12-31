@@ -46,7 +46,10 @@ component NativeBuild {
     }
     function program(name:string):void {
         let file="main";let out="native";let libs=this.none();
-        if(name=="runner"){libs.push("-lsqlite3");libs.push("-lz");}
+        if(name=="runner"){
+            libs.push("-lsqlite3");libs.push("-lz");
+            if(System.os()=="linux"){libs.push("-ldl");}
+        }
         else if(name=="stream"){file="stream";out="stream";}
         else if(name=="protocol"){file="protocol";out="runtime";}
         else{System.fail("unknown native host: "+name);}

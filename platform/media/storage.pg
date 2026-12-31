@@ -1,0 +1,125 @@
+import {Arena,Memory,Allocator} from "../../native/sys/memory.pg";
+import {Utf} from "../../native/sys/utf8.pg";
+import {IO,Posix,Buffer} from "../../native/sys/io.pg";
+import {Sys,FS} from "./sys.pg";
+import {Zlib} from "./resources.pg";
+
+// These native bindings are private to the media host. No guest-provided
+// filename, offset, folder, or filesystem capability crosses this boundary.
+component SlotOS {
+    host function open(path:long,flags:int):int;
+    host function close(fd:int):int;
+    host function fsync(fd:int):int;
+    host function getpid():int;
+    host function renameat(dir:int,src:long,target:int,dst:long):int;
+    host function unlinkat(dir:int,path:long,flags:int):int;
+    host function dlsym(scope:long,name:long):long;
+}
+component Variadic {
+    host function openat(dir:int,path:long,flags:int,mode:int):int;
+}
+component Indirect {host function errorPointer(address:long):long;}
+
+struct SaveSlot {
+    id:string,loaded:long,staged:long,count:int,expected:int,used:int
+}
+component Storage {
+    function valid(id:string):bool {
+        if(id.length<1 || id.length>48){return false;}
+        for(i in 0..id.length){
+            let c=id[i];
+            if(i!=0 && (c==45 || c==95)){continue;}
+            if(!bridgeU32Lt(c-48,10) && !bridgeU32Lt(c-97,26)){return false;}
+        }
+        return true;
+    }
+    function create(name:string,replay:bool):SaveSlot {
+        let id=replay || !this.valid(name)?"":name;
+        let size=id==""?0:65548;
+        let s:SaveSlot={id:id,loaded:Arena.alloc(size),staged:Arena.alloc(size),count:0,expected:0,used:0};
+        return s;
+    }
+    function errorPointer(mac:bool):long {
+        let address=SlotOS.dlsym(mac?-2:0,Utf.cstr(mac?"__error":"__errno_location"));
+        if(address==0){throw "missing errno accessor";}
+        return Indirect.errorPointer(address);
+    }
+    function folder(mac:bool,err:long,create:bool):int {
+        let home=IO.env("HOME");
+        if(home.length<2 || home[0]!=47){throw "missing home";}
+        let path=Utf.cstr(home+"/.pengu-media");
+        if(create){FS.mkdir(path,448);}
+        // O_RDONLY | O_DIRECTORY | O_NOFOLLOW on Darwin and Linux.
+        let dir=SlotOS.open(path,mac?1048832:196608);
+        if(dir<0 && (create || Memory.get32(err)!=2)){throw "save directory unavailable";}
+        return dir;
+    }
+    function decode(s:SaveSlot,b:Buffer):int {
+        if(b.n<16 || b.n>65548 || Memory.get32(b.data)!=827541328){return -1;}
+        let n=Memory.get32(b.data+4);
+        if(n<1 || n>16384 || n*4+12!=b.n){return -1;}
+        if(bridgeNarrow(Zlib.crc32(0,b.data+12,n*4))!=Memory.get32(b.data+8)){return -1;}
+        Allocator.memcpy(s.loaded,b.data+12,n*4);
+        s.count=n;
+        return n;
+    }
+    function load(s:SaveSlot):int {
+        s.count=0;
+        let mac=Sys.darwin();let err=this.errorPointer(mac);
+        let dir=this.folder(mac,err,false);
+        if(dir<0){return 0;}
+        try{
+            // O_RDONLY | O_NOFOLLOW | O_NONBLOCK, so a link or FIFO cannot redirect a load.
+            let fd=Variadic.openat(dir,Utf.cstr(s.id+".pgs"),mac?260:133120,0);
+            if(fd<0){return Memory.get32(err)==2?0:-1;}
+            try{return this.decode(s,IO.read(fd,65548));}
+            finally{SlotOS.close(fd);}
+        }finally{SlotOS.close(dir);}
+    }
+    function writeFile(fd:int,s:SaveSlot,n:int):void {
+        try{
+            Memory.put32(s.staged,827541328);
+            Memory.put32(s.staged+4,n);
+            Memory.put32(s.staged+8,bridgeNarrow(Zlib.crc32(0,s.staged+12,n*4)));
+            IO.write(fd,s.staged,n*4+12);
+            if(SlotOS.fsync(fd)!=0){throw "save flush failed";}
+        }finally{if(SlotOS.close(fd)!=0){throw "save close failed";}}
+    }
+    function replace(dir:int,s:SaveSlot,n:int,mac:bool):int {
+        let target=Utf.cstr(s.id+".pgs");
+        let temp=Utf.cstr(s.id+"."+SlotOS.getpid()+"."+StringUtils.longToString(IO.nanos())+".tmp");
+        // O_WRONLY | O_CREAT | O_EXCL, mode 0600. Only our new file is removed on failure.
+        let fd=Variadic.openat(dir,temp,mac?2561:193,384);
+        if(fd<0){return -1;}
+        try{
+            this.writeFile(fd,s,n);
+            if(SlotOS.renameat(dir,temp,dir,target)!=0){throw "save replace failed";}
+            return 1;
+        }catch(e){SlotOS.unlinkat(dir,temp,0);return -1;}
+    }
+    function commit(s:SaveSlot):int {
+        let n=s.expected;s.expected=0;
+        if(n==0 || n!=s.used){return -1;}
+        let mac=Sys.darwin();
+        let dir=this.folder(mac,this.errorPointer(mac),true);
+        try{return this.replace(dir,s,n,mac);}
+        finally{SlotOS.close(dir);}
+    }
+    function begin(s:SaveSlot,n:int):int {
+        s.expected=0;s.used=0;
+        if(n<0 || n>16384){return -1;}
+        s.expected=n;return 1;
+    }
+    function call(s:SaveSlot,m:string,value:int):int {
+        if(s.id==""){return -1;}
+        if(m=="saveRead"){return bridgeU32Lt(value,s.count)?Memory.get32(s.loaded+4*value):0;}
+        if(m=="saveBegin"){return this.begin(s,value);}
+        if(m=="saveWrite"){
+            if(s.used>=s.expected){s.expected=0;return -1;}
+            Memory.put32(s.staged+12+s.used*4,value);s.used++;return 1;
+        }
+        try{return m=="saveLoad"?this.load(s):this.commit(s);}
+        catch(e){s.expected=0;return -1;}
+    }
+}
+export {Storage,SaveSlot}

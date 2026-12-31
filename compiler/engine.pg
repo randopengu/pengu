@@ -13,6 +13,18 @@ import {Tokens} from "./tokens.pg";
 import {Memo} from "./memo.pg";
 component Compiler {
     function tokenize(src:int[]):int[] {return Tokens.index(src);}
+    function incrementalUnits(sources:int[][],paths:int[][],links:int[][],
+                              streams:int[][],previous:int[][],strict:bool):int[] {
+        let c=Context.createUnits(sources,paths,links);
+        c.strict=strict;
+        try {
+            Tokens.restore(c,streams);
+            this.declarations(c);
+            Memo.plan(c,previous);
+            Emit.program(c);
+            return Memo.packet(c);
+        }catch(e){return Context.problem(c);}
+    }
     function incremental(src:int[],ends:int[],paths:int[][],links:int[][],
                          streams:int[][],previous:int[][],strict:bool):int[] {
         let c=Context.create(src,ends,paths,links);
@@ -26,15 +38,72 @@ component Compiler {
         }catch(e){return Context.problem(c);}
     }
     function schema(src:int[]):int[] {return Schema.read(src);}
+    function webUnits(sources:int[][],paths:int[][],links:int[][],systemUnit:int,profile:int):int[] {
+        let c=Context.createUnits(sources,paths,links);
+        c.web=true;
+        c.systemUnit=systemUnit;
+        c.lint=profile>=20;
+        c.strict=profile%20>=10;
+        c.profile=profile%10;
+        if(c.profile==5){c.simd=true;c.profile=1;}
+        return this.build(c);
+    }
     function web(src:int[],ends:int[],paths:int[][],links:int[][],systemUnit:int,profile:int):int[] {
         let c=Context.create(src,ends,paths,links);
         c.web=true;
         c.systemUnit=systemUnit;
-        c.strict=profile>=10;
+        c.lint=profile>=20;
+        c.strict=profile%20>=10;
         c.profile=profile%10;
         // Profile 5 retains the Web ABI and opts into SIMD128 code generation.
         if(c.profile==5){c.simd=true;c.profile=1;}
         return this.build(c);
+    }
+    function compileUnits(sources:int[][],paths:int[][],links:int[][]):int[] {
+        let c=Context.createUnits(sources,paths,links);
+        return this.build(c);
+    }
+    function compileOwnedUnits(sources:int[][],paths:int[][],links:int[][]):int[] {
+        let c=Context.createUnits(sources,paths,links);
+        c.strict=true;
+        return this.build(c);
+    }
+    function compileLintUnits(sources:int[][],paths:int[][],links:int[][]):int[] {
+        let c=Context.createUnits(sources,paths,links);
+        c.lint=true;
+        return this.build(c);
+    }
+    function compileOwnedLintUnits(sources:int[][],paths:int[][],links:int[][]):int[] {
+        let c=Context.createUnits(sources,paths,links);
+        c.lint=true;c.strict=true;
+        return this.build(c);
+    }
+    function compileProfileUnits(sources:int[][],paths:int[][],links:int[][],owned:bool):int[] {
+        return this.mappedUnits(sources,paths,links,owned,0);
+    }
+    function compileDebugUnits(sources:int[][],paths:int[][],links:int[][],owned:bool):int[] {
+        return this.mappedUnits(sources,paths,links,owned,1);
+    }
+    function mappedUnits(sources:int[][],paths:int[][],links:int[][],owned:bool,mode:int):int[] {
+        let c=Context.createUnits(sources,paths,links);
+        c.strict=owned;
+        c.profileMap.push(mode);
+        let image=this.build(c);
+        if(image[0]==-1){return image;}
+        let packet=arrayFill(image.length+c.profileMap.length,0);
+        packet[0]=image.length;
+        let i=0;
+        while(i<image.length){packet[i+1]=image[i];i=i+1;}
+        i=1;
+        while(i<c.profileMap.length){packet[image.length+i]=c.profileMap[i];i=i+1;}
+        return packet;
+    }
+    function inspectUnits(sources:int[][],paths:int[][],links:int[][]):int[] {
+        let c=Context.createUnits(sources,paths,links);
+        try {
+            this.register(c);
+            return [c.count,c.symbols.length,c.shapes.length,c.methods.length];
+        }catch(e){return Context.problem(c);}
     }
     function compile(src:int[],ends:int[],paths:int[][],links:int[][]):int[] {
         let c=Context.create(src,ends,paths,links);
@@ -43,6 +112,17 @@ component Compiler {
     function compileOwned(src:int[],ends:int[],paths:int[][],links:int[][]):int[] {
         let c=Context.create(src,ends,paths,links);
         c.strict=true;
+        return this.build(c);
+    }
+    function compileLint(src:int[],ends:int[],paths:int[][],links:int[][]):int[] {
+        let c=Context.create(src,ends,paths,links);
+        c.lint=true;
+        return this.build(c);
+    }
+    function compileOwnedLint(src:int[],ends:int[],paths:int[][],links:int[][]):int[] {
+        let c=Context.create(src,ends,paths,links);
+        c.strict=true;
+        c.lint=true;
         return this.build(c);
     }
     // Separate statement metadata from the verified image. The first word
@@ -70,9 +150,12 @@ component Compiler {
     function build(c:C):int[] {
         try {
             this.register(c);
+            // Sections.pack reads this buffer and installs a new, ordered word stream.
+            // Once packing finishes the original storage can hold the encoded image.
+            let emitted=c.code;
             Emit.program(c);
             if(c.web){return Wasm.module(c);}
-            if(c.profile==0){return ImageBytes.encode(Context.done(c));}
+            if(c.profile==0){return ImageBytes.encodeInto(Context.done(c),emitted);}
             return Context.done(c);
         }catch(e){return Context.problem(c);}
     }

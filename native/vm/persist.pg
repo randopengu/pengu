@@ -6,9 +6,10 @@ import {Arena,Memory,Allocator} from "../sys/memory.pg";
 struct Snapshot { data:long[],roots:long[],used:int }
 struct Copy { r:Run,to:Snapshot,seen:long }
 component Persistent {
-    function snapshot(p:Program):Snapshot {
+    function snapshot(p:Program,mib:int=2):Snapshot {
+        if(mib<1 || mib>32){throw "invalid persistent heap limit";}
         let count=0;
-        for(g of p.globals){if(!Ty.scalar(g.ty)){count=262144;break;}}
+        for(g of p.globals){if(!Ty.scalar(g.ty)){count=mib*131072;break;}}
         let image:Snapshot={data:arrayFill(count,0),roots:arrayFill(p.globals.length,0),used:0};
         return image;
     }
@@ -19,7 +20,7 @@ component Persistent {
         Allocator.memcpy(r.globalPtr,State.address(image.roots),8*image.roots.length);
     }
     function reserve(c:Copy,n:int):int {
-        if(n<0 || n>262144-c.to.used){throw "persistent heap limit";}
+        if(n<0 || n>c.to.data.length-c.to.used){throw "persistent heap limit";}
         let h=c.to.used;
         c.to.used+=n;return h;
     }

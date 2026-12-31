@@ -1,3 +1,5 @@
+import {BigInts} from "./bigints.pg";
+import {Dynamic} from "./dynamic.pg";
 import {Guards} from "./guards.pg";
 import {Branches} from "./branches.pg";
 import {C, Context} from "./context.pg";
@@ -30,6 +32,7 @@ component Operators {
     }
     function unarySign(k:int):bool {return k==33 || k==43 || k==45;}
     function unary(c:C,k:int,ty:int):int {
+        if(k==45 && BigInts.active(c,ty)){return Dynamic.invoke(c,ty,"negate");}
         if(k==33){Types.need(c,2,ty);}
         else if(!this.number(ty)){Context.fail(c,162);}
         let guard=Guards.current(c);
@@ -70,7 +73,9 @@ component Operators {
         return (a==8 && b==6) || (b==8 && a==6);
     }
     function binary(c:C,k:int,a:int,b:int):int {
+        if(Dynamic.active(c,a) || Dynamic.active(c,b)){return Dynamic.binary(c,k,a,b,this.compare(k)!=0);}
         if(ModelTable.unionType(a)){return this.variants(c,k,a,b);}
+        if(a==b && BigInts.active(c,a)){return BigInts.binary(c,k,a,this.compare(k)!=0);}
         if(a==b){return this.sameType(c,k,a,b);}
         let t=this.common(c,k,a,b);
         if(a!=t){
@@ -129,10 +134,15 @@ component Operators {
         Write.patch(c,end);Write.mark(c,11,0);c.last=-1;
         return 2;
     }
+    function reference(c:C,ty:int):bool {
+        if((ty>=100 && ty<1000) || ModelTable.enumeration(ty)){return true;}
+        if(!c.web || c.profile!=1){return false;}
+        return ModelTable.promise(ty) || ModelTable.callable(ty);
+    }
     function sameType(c:C,k:int,a:int,b:int):int {
         Types.need(c,a,b);
         if(a==4){return this.text(c,k);}
-        if(((a>=100 && a<1000) || ModelTable.enumeration(a)) && this.compare(k)==7){Write.two(c,15,k,a);return 2;}
+        if(this.reference(c,a) && this.compare(k)==7){Write.two(c,15,k,a);return 2;}
         return this.numeric(c,k,a);
     }
     function numeric(c:C,k:int,a:int):int {
@@ -153,6 +163,7 @@ component Operators {
     }
     function widen(c:C,want:int,ty:int):int {
         if(want==0 || want==ty){return ty;}
+        if(Dynamic.active(c,want)){return Dynamic.box(c,want,ty);}
         if(ModelTable.unionType(want)){
             if(ModelTable.unionType(ty)){Branches.widen(c,want,ty);}
             else{Unions.convert(c,want,ty,37);}

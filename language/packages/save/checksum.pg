@@ -1,0 +1,51 @@
+import {ByteText} from "packages/binary";
+
+// Pure portable checksums (IEEE CRC32 and FNV-1a 64-bit) with zero host crypto imports.
+component SaveChecksum {
+    private function hexDigit(n:int):string {
+        return "0123456789abcdef".charAt(n&15);
+    }
+    function crc32Bytes(bytes:int[]):int {
+        ByteText.check(bytes);
+        let crc:int=-1;
+        for(b of bytes){
+            crc=crc^b;
+            for(j in 0..8){
+                let mask:int=(crc&1)!=0?-306674912:0;
+                crc=((crc>>1)&2147483647)^mask;
+            }
+        }
+        return crc^(-1);
+    }
+    function crc32Text(text:string):int {
+        return this.crc32Bytes(ByteText.encode(text));
+    }
+    function hex32(value:int):string {
+        let out:string="";
+        for(let shift=28;shift>=0;shift-=4){
+            out=out+this.hexDigit((value>>shift)&15);
+        }
+        return out;
+    }
+    function crc32Hex(bytes:int[]):string {return this.hex32(this.crc32Bytes(bytes));}
+    function fnv1a64Bytes(bytes:int[]):long {
+        ByteText.check(bytes);
+        // Offset basis 0xcbf29ce484222325, prime 0x100000001b3.
+        let h:long=bridgeI64Bits(-873292572,-2078137563);
+        let prime:long=bridgeI64Bits(256,435);
+        for(b of bytes){
+            h=(h^bridgeZeroExtend(b))*prime;
+        }
+        return h;
+    }
+    function hex64(value:long):string {
+        let out:string="";
+        for(let shift=60;shift>=0;shift-=4){
+            out=out+this.hexDigit(bridgeNarrow(value>>shift)&15);
+        }
+        return out;
+    }
+    function fnv1a64Hex(bytes:int[]):string {return this.hex64(this.fnv1a64Bytes(bytes));}
+}
+
+export {SaveChecksum}

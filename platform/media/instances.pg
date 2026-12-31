@@ -1,0 +1,83 @@
+// Instance attributes come from validated slices of the same media payload.
+// A draw consumes the records queued since the preceding instanced draw.
+import {GL} from "./gl.pg";
+import {Assets,Resources} from "./resources.pg";
+import {Allocator,Memory} from "../../native/sys/memory.pg";
+
+struct InstanceStream {buffer:int,records:long,limit:int,stride:int,used:int,elements:int,total:int}
+component Instances {
+    function empty():InstanceStream {
+        let stream:InstanceStream={buffer:0,records:0,limit:0,stride:0,used:0,elements:0,total:0};
+        return stream;
+    }
+    function create(s:InstanceStream,vbo:int,stride:int,capacity:int):void {
+        if(vbo==0 || s.buffer!=0 || s.records!=0){throw "invalid instance setup";}
+        if(stride<4 || stride>252 || stride%4!=0 || capacity<1 || capacity>16777216/stride){
+            throw "invalid instance capacity";
+        }
+        let n=capacity*stride;
+        s.records=Allocator.malloc(n);
+        if(s.records==0){throw "cannot allocate instance stream";}
+        let name=GL.slot();
+        GL.glGenBuffers(1,name);
+        s.buffer=Memory.get32(name);s.stride=stride;s.limit=capacity;
+        GL.glBindBuffer(34962,s.buffer);
+        GL.glBufferData(34962,n,0,35040);
+        GL.glBindBuffer(34962,vbo);
+        GL.check("instance buffer");
+    }
+    function close(s:InstanceStream):void {
+        if(s.elements!=0){GL.glDeleteBuffers(1,GL.slot(s.elements));s.elements=0;}
+        s.total=0;
+        if(s.buffer!=0){GL.glDeleteBuffers(1,GL.slot(s.buffer));s.buffer=0;}
+        if(s.records!=0){Allocator.free(s.records);s.records=0;}
+        s.limit=0;s.stride=0;s.used=0;
+    }
+    function attribute(s:InstanceStream,vbo:int,slot:int,n:int,offset:int):void {
+        if(s.buffer==0 || slot<1 || slot>15 || n<1 || n>4 || offset<0 || offset%4!=0 || offset>s.stride-4*n){
+            throw "invalid instance attribute";
+        }
+        GL.glBindBuffer(34962,s.buffer);
+        GL.glEnableVertexAttribArray(slot);
+        GL.glVertexAttribPointer(slot,n,5126,0,s.stride,offset);
+        GL.glVertexAttribDivisor(slot,1);
+        GL.glBindBuffer(34962,vbo);
+        GL.check("instance attribute");
+    }
+    function append(s:InstanceStream,r:Assets,offset:int,count:int):void {
+        if(s.buffer==0 || count<1 || count>s.limit-s.used){throw "invalid instance range";}
+        let n=count*s.stride;
+        let src=Resources.slice(r,offset,n);
+        Allocator.memcpy(s.records+s.used*s.stride,src,n);
+        s.used+=count;
+    }
+    function indices(s:InstanceStream,r:Assets,offset:int,count:int,vertices:int):void {
+        if(s.elements!=0 || count<1 || count>r.size/4 || vertices<=0 || vertices==2147483647){
+            throw "invalid index buffer";
+        }
+        let src=Resources.slice(r,offset,count*4);
+        for(k in 0..count){
+            if(!bridgeU32Lt(Memory.get32(src+k*4),vertices)){throw "bad vertex index";}
+        }
+        let name=GL.slot();
+        GL.glGenBuffers(1,name);s.elements=Memory.get32(name);s.total=count;
+        GL.glBindBuffer(34963,s.elements);
+        GL.glBufferData(34963,count*4,src,35044);
+        GL.check("index buffer");
+    }
+    function fromIndices(s:InstanceStream,vbo:int,first:int,count:int,many:bool):void {
+        if(s.elements==0 || first<0 || count<0 || count>s.total-first){throw "invalid index range";}
+        if(many){this.draw(s,vbo,first,count,true);}
+        else{GL.glDrawElements(4,count,5125,first*4);}
+    }
+    function draw(s:InstanceStream,vbo:int,first:int,count:int,indexed:bool):void {
+        if(s.buffer==0 || s.used==0){throw "instance queue is empty";}
+        GL.glBindBuffer(34962,s.buffer);
+        GL.glBufferData(34962,s.used*s.stride,s.records,35040);
+        GL.glBindBuffer(34962,vbo);
+        if(indexed){GL.glDrawElementsInstanced(4,count,5125,first*4,s.used);}
+        else{GL.glDrawArraysInstanced(4,first,count,s.used);}
+        s.used=0;
+    }
+}
+export {Instances,InstanceStream}

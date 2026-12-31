@@ -1,0 +1,5 @@
+component NodeIntl {
+    wasm function segmenter(locale:string,granularity:string):int;
+    wasm function segments(handle:int,text:string):string[];
+}
+export {NodeIntl}

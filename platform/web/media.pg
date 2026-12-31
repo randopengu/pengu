@@ -42,11 +42,11 @@ component MediaPage {
         let page=StringUtils.replace(html,"<pengu-root",head+"<style>"+view.css+"</style>\n<pengu-root");
         return StringUtils.replace(page,"</pengu-root>",view.html+Surface.html(data)+"</pengu-root>");
     }
-    function pack(out:int[],html:string,file:string):void {
+    function pack(out:int[],tail:int[],html:string,file:string):string {
         let data=IO.text(file);let root=Path.parent(file);
-        let bytes=IO.bytes(root+"/"+JsonData.text(data,"payload"));
+        let payload=root+"/"+JsonData.text(data,"payload");
         let code=IO.bytes(root+"/"+JsonData.text(data,"module"));
-        out.resize((bytes.length+code.length)*4/3+196608,0);
+        out.resize(code.length*4/3+196608,0);
         out.resize(0,0);
         let page=this.loadingPage(html,data);
         Page.start(out,page);
@@ -59,16 +59,18 @@ component MediaPage {
         Page.text(out,"const WASM = ");
         Page.base64(out,code);
         Page.text(out,";\nconst PACK = ");
-        Page.base64(out,bytes);
-        Page.text(out,";\n");
-        Page.text(out,"const SCANS = "+Keyboard.table()+";\nconst PLAYER = ");
-        Page.base64(out,Project.entry(System.sdk()+"/platform/media/web/player.pg",false));
-        Page.text(out,";\n");
-        Page.script(out,"abi.mjs");
-        Page.script(out,"media/session.mjs");
+        out.push(34);
+        tail.push(34);
+        Page.text(tail,";\n");
+        Page.text(tail,"const SCANS = "+Keyboard.table()+";\nconst PLAYER = ");
+        Page.base64(tail,Project.entry(System.sdk()+"/platform/media/web/player.pg",false));
+        Page.text(tail,";\n");
+        Page.script(tail,"abi.mjs");
+        Page.script(tail,"media/session.mjs");
         let scripts:string[]=["gl","media","sound","input","player"];
-        for(script of scripts){Page.script(out,"media/web/"+script+".mjs");}
-        Page.end(out,page);
+        for(script of scripts){Page.script(tail,"media/web/"+script+".mjs");}
+        Page.end(tail,page);
+        return payload;
     }
 }
 export {MediaPage}

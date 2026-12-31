@@ -1,0 +1,42 @@
+// Result carries the OS status separately from device or protocol failures.
+import {LocalPaths} from "./paths.pg";
+import {Dirent} from "../sys/dirent.pg";
+import {Wire} from "./wire.pg";
+import {Port} from "../vm/ports.pg";
+import {Memory,Arena} from "../sys/memory.pg";
+import {Posix} from "../sys/io.pg";
+import {Utf} from "../sys/utf8.pg";
+import {FileWire,Files} from "./file-wire.pg";
+
+component FileReader {
+    function readOpen(f:Files,req:Port,n:int):int {
+        if(n<0 || n!=req.n-4 || Memory.get64(req.x+24)!=0){throw "Invalid file path packet";}
+        let slot=f.numbers.indexOf(0);
+        if(slot<0 || f.next==2147483647){throw "File handle limit";}
+        let path=n==0?Utf.cstr(""):FileWire.pathUnits(req,n);
+        let err=Dirent.errorLocation(f.abi);
+        let h=Posix.fopen(path,Utf.cstr("rb"));
+        if(h==0){return LocalPaths.failed(f,err);}
+        f.dirs[slot]=false;f.next++;f.numbers[slot]=f.next;f.handles[slot]=h;
+        return f.next;
+    }
+    function readChunk(f:Files,req:Port,id:int):int {
+        let slot=f.numbers.indexOf(id);
+        if(slot<0 || id<=0 || f.dirs[slot]){throw "Invalid read handle";}
+        let n=req.n-4;
+        if(n<=0 || Memory.get64(req.x+24)!=0){throw "Invalid file read packet";}
+        let buf=Arena.alloc(n);
+        let err=Dirent.errorLocation(f.abi);
+        let fd=Posix.fileno(f.handles[slot]);
+        let count=Posix.read(fd,buf,n);
+        while(count<0 && Memory.get32(err)==4){count=Posix.read(fd,buf,n);}
+        if(count<0){return LocalPaths.failed(f,err);}
+        return Wire.write(buf,req.x+32,bridgeNarrow(count));
+    }
+    function readRequest(f:Files,req:Port,op:int,id:int):int {
+        let result=op==12?this.readOpen(f,req,id):this.readChunk(f,req,id);
+        Memory.put64(req.x+24,1);
+        return result;
+    }
+}
+export {FileReader}

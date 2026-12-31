@@ -7,7 +7,7 @@ import {Words,Word} from "./words.pg";
 struct Section {offset:int,bytes:int,words:int,data:int[]}
 struct Directory {
     image:Program, sections:Section[], ids:int[], starts:int[], widths:int[],
-    names:int, ops:int, total:int, end:int
+    names:int, end:int
 }
 component Index {
     function method(r:Words,d:Directory,prefix:string,start:int):int {
@@ -20,8 +20,6 @@ component Index {
         let tail=Word.index(r);
         let n=Word.index(r);
         if(n<1 || n>8192 || width<n || width>ImageLimit.block()-start){throw "invalid PGI method size";}
-        d.ops+=n;
-        if(d.ops>4000000){throw "program instruction budget";}
         f.deferred=n;
         let at=r.at;
         Decode.declare(r,d.image,f);
@@ -36,14 +34,14 @@ component Index {
         let words=Word.index(r);
         let bytes=Word.index(r);
         ImageRange.span(words,bytes,ImageLimit.block());
-        if(words>ImageLimit.total()-d.total){throw "PGI total word budget";}
+        if(bytes>d.image.fileBytes-d.end){throw "PGI image length mismatch";}
         let prefix=Word.name(r);
         let offset=0;
         for(i in 0..count){offset=this.method(r,d,prefix,offset);}
         if(offset!=words){throw "PGI section length mismatch";}
         let block:Section={offset:d.end,bytes:bytes,words:words,data:[]};
         d.sections.push(block);
-        d.total+=words;d.end+=bytes;
+        d.end+=bytes;
         return left-count;
     }
     function read(s:Source):Directory {
@@ -52,8 +50,8 @@ component Index {
         let p=Decode.preamble(r);
         p.indexBytes=s.read;p.fileBytes=s.size;
         let d:Directory={image:p,sections:[],ids:[],starts:[],widths:[],
-            names:0,ops:0,total:data.length,end:p.indexBytes};
-        let left=Word.count(r,16384);
+            names:0,end:p.indexBytes};
+        let left=Word.count(r,data.length-r.at);
         if(left==0){throw "empty PGI method table";}
         while(left>0){left=this.section(r,d,left);}
         Decode.metadata(r,p);

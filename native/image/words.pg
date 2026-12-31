@@ -57,7 +57,7 @@ component Word {
     }
     function record(r:Words):FieldList {
         let fields=Model.fields(this.name(r));
-        let n=this.count(r,64);
+        let n=this.count(r,262144);
         for(i in 0..n){fields.names.push(this.name(r));fields.types.push(this.ty(r));}
         return fields;
     }
@@ -91,7 +91,7 @@ component Word {
         let v=Model.initial(tag);
         if(tag==1){v.bits=this.index(r);return v;}
         if(tag<2 || tag>3){throw "invalid PGI initializer";}
-        let n=this.count(r,tag==2?262144:64);
+        let n=this.count(r,262144);
         for(i in 0..n){
             if(tag==3){v.fields.push(this.name(r));}
             v.items.push(this.initializer(r,depth+1));

@@ -1,0 +1,116 @@
+import {CodecValue,CodecDoc,CodecTypes} from "./value.pg";
+
+struct CodecFrame {
+    node:CodecValue,
+    expectKey:bool,
+    pendingKey:string
+}
+
+// Structured serializer inspired by serde::ser and Utf8JsonWriter.
+// Uses an explicit stack (depth <= 64) and emits nodes in post-order.
+component CodecWriter {
+    @instance state {
+        nodes:CodecValue[]=[];
+        stack:CodecFrame[]=[];
+        root:int=-1;
+        done:bool=false;
+    }
+    private function attach(id:int):void {
+        if(this.done){throw "codec: writer already finished";}
+        if(this.stack.length==0){
+            if(this.root>=0){throw "codec: multiple root values";}
+            this.root=id;
+            return;
+        }
+        let top=this.stack[this.stack.length-1];
+        if(top.node.kind=="object"){
+            if(top.expectKey){throw "codec: expected object key before value";}
+            top.node.keys.push(top.pendingKey);
+            top.expectKey=true;
+            top.pendingKey="";
+        }
+        top.node.children.push(id);
+    }
+    private function pushScalar(v:CodecValue):void {
+        this.nodes.push(v);
+        this.attach(this.nodes.length-1);
+    }
+    function key(name:string):void {
+        if(this.stack.length==0){throw "codec: key outside object";}
+        let top=this.stack[this.stack.length-1];
+        if(top.node.kind!="object" || !top.expectKey){throw "codec: unexpected key \""+name+"\"";}
+        top.pendingKey=name;
+        top.expectKey=false;
+    }
+    function beginObject():void {
+        if(this.stack.length>=64){throw "codec: depth exceeds 64";}
+        this.stack.push({node:CodecTypes.make("object"),expectKey:true,pendingKey:""});
+    }
+    function endObject():void {
+        if(this.stack.length==0){throw "codec: unexpected endObject";}
+        let top=this.stack[this.stack.length-1];
+        if(top.node.kind!="object" || !top.expectKey){throw "codec: unbalanced object";}
+        this.stack.pop();
+        this.nodes.push(top.node);
+        this.attach(this.nodes.length-1);
+    }
+    function beginArray():void {
+        if(this.stack.length>=64){throw "codec: depth exceeds 64";}
+        this.stack.push({node:CodecTypes.make("array"),expectKey:false,pendingKey:""});
+    }
+    function endArray():void {
+        if(this.stack.length==0){throw "codec: unexpected endArray";}
+        let top=this.stack[this.stack.length-1];
+        if(top.node.kind!="array"){throw "codec: unbalanced array";}
+        this.stack.pop();
+        this.nodes.push(top.node);
+        this.attach(this.nodes.length-1);
+    }
+    function writeNull():void {this.pushScalar(CodecTypes.nullValue());}
+    function writeBool(v:bool):void {this.pushScalar(CodecTypes.boolValue(v));}
+    function writeInt(v:int):void {this.pushScalar(CodecTypes.intValue(v));}
+    function writeLong(v:long):void {this.pushScalar(CodecTypes.intValue(v));}
+    function writeUint64(v:long):void {this.pushScalar(CodecTypes.uint64Value(v));}
+    function writeF32(v:f32):void {this.pushScalar(CodecTypes.f32Value(v));}
+    function writeDecimal(v:decimal):void {this.pushScalar(CodecTypes.f64Value(v));}
+    function writeString(v:string):void {this.pushScalar(CodecTypes.stringValue(v));}
+    function writeBytes(v:int[]):void {this.pushScalar(CodecTypes.bytesValue(v));}
+    function putNull(name:string):void {this.key(name);this.writeNull();}
+    function putBool(name:string,v:bool):void {this.key(name);this.writeBool(v);}
+    function putInt(name:string,v:int):void {this.key(name);this.writeInt(v);}
+    function putLong(name:string,v:long):void {this.key(name);this.writeLong(v);}
+    function putUint64(name:string,v:long):void {this.key(name);this.writeUint64(v);}
+    function putF32(name:string,v:f32):void {this.key(name);this.writeF32(v);}
+    function putDecimal(name:string,v:decimal):void {this.key(name);this.writeDecimal(v);}
+    function putString(name:string,v:string):void {this.key(name);this.writeString(v);}
+    function putBytes(name:string,v:int[]):void {this.key(name);this.writeBytes(v);}
+    function putInts(name:string,items:int[]):void {
+        this.key(name);this.beginArray();
+        for(v of items){this.writeInt(v);}
+        this.endArray();
+    }
+    function putLongs(name:string,items:long[]):void {
+        this.key(name);this.beginArray();
+        for(v of items){this.writeLong(v);}
+        this.endArray();
+    }
+    function putStrings(name:string,items:string[]):void {
+        this.key(name);this.beginArray();
+        for(v of items){this.writeString(v);}
+        this.endArray();
+    }
+    function writeUnitEnum(variant:string):void {this.writeString(variant);}
+    function beginEnumPayload(variant:string):void {this.beginObject();this.key(variant);}
+    function endEnumPayload():void {this.endObject();}
+    function beginInternalTag(tagKey:string,variant:string):void {
+        this.beginObject();this.putString(tagKey,variant);
+    }
+    function finish():CodecDoc {
+        if(this.stack.length>0){throw "codec: unclosed container";}
+        if(this.root<0){throw "codec: empty document";}
+        this.done=true;
+        return {nodes:this.nodes,root:this.root};
+    }
+}
+
+export {CodecWriter}

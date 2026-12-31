@@ -1,3 +1,4 @@
+import {JitOutput} from "./output.pg";
 import {Profiler} from "../vm/profile.pg";
 import {Program} from "../image/model.pg";
 import {Graph} from "../image/graph.pg";
@@ -24,6 +25,9 @@ component JIT {
         return true;
     }
     function emit(e:Engine,p:Program,id:int,osr:int,limit:int,profile:long=0):void {
+        EngineAPI.parse(e,this.source(e,p,id,osr,limit,profile,false));
+    }
+    function source(e:Engine,p:Program,id:int,osr:int,limit:int,profile:long,local:bool):Sink {
         let ids=Graph.reachable(p,id);
         let ops=0;
         for(index of ids){ops+=p.methods[index].code.length;}
@@ -31,18 +35,17 @@ component JIT {
         // multiplication, and grow estimates up to the actual byte budget.
         let estimate=limit;
         if(ops<(limit-65536)/1200){estimate=ops*1200+65536;}
-        let o=IR.create(estimate+4096);
-        // The formatter reserves space for decimal expansion. This slack
-        // is never part of the logical byte budget or the diagnostic.
-        o.limit=limit+4096;o.budget=limit;
+        let o=JitOutput.create(estimate,limit,local);
         if(profile!=0){API.profile(o);}
         API.declarations(o);IndexIR.declare(o);IntrinsicsIR.declarations(o);
         let large=ids.length>=64;let fuelScope=false;
+        if(large && profile==0){Frame.chargeHelper(o);}
         for(index of ids){
             // SSA names and block labels are local to each LLVM function.
             o.serial=0;
             let c:Context={points:Profiler.points(profile,index),p:p,f:p.methods[index],id:index,pc:0,o:o,slot:0,live:false,
-                osr:index==id?osr:0,fastEnd:0,induction:0,direct:[],shareExits:false,loopStart:0,loopEnd:p.methods[index].code.length,views:[],fresh:false};
+                osr:index==id?osr:0,fastEnd:0,induction:0,direct:[],shareExits:false,loopStart:0,loopEnd:p.methods[index].code.length,views:[],fresh:false,forward:[]};
+            if(large && c.osr==0 && profile==0){Frame.forwardSlots(c);}
             // In large call graphs, duplicating whole entry points also
             // duplicates their stack, status and fuel checks. Keep calls
             // at those boundaries. Internal runtime helpers can still inline.
@@ -54,11 +57,12 @@ component JIT {
             Control.body(c);
             fuelScope=this.scope(o,fuelScope,c.fresh);
         }
-        IR.text(o,"define i64 @pengu_entry(i64 %run,i32 %base) {\n");
+        IR.text(o,local?"define internal ":"define ");
+        IR.text(o,"i64 @pengu_entry(i64 %run,i32 %base) {\n");
         IR.fmt(o,"  %v = call i64 @f$(i64 %run, i32 %base, i1 true)\n  ret i64 %v\n}\n",id);
-        if(o.n>limit){throw IR.exceeded(o,false);}
+        if(o.n>limit-o.committed){throw IR.exceeded(o,false);}
         e.functions=ids.length;
-        EngineAPI.parse(e,o);
+        return o;
     }
     function compile(p:Program,id:int,limit:int,osr:int=0):Engine {
         let e=EngineAPI.empty();
@@ -66,7 +70,7 @@ component JIT {
         return e;
     }
     function compileInto(e:Engine,p:Program,id:int,limit:int,osr:int=0,profile:long=0):void {
-        if(limit<2097152 || limit>33554432){throw "invalid LLVM IR limit";}
+        if(limit<2097152 || limit>JitOutput.maxMiB()*1048576){throw "invalid LLVM IR limit";}
         let mark=Arena.mark();
         try{
             API.register();
