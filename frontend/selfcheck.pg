@@ -21,9 +21,9 @@ component SelfCheck {
         try{
             let count=Json.count(Guest.load(id,wasm));
             System.require(count==0,"Expected a standalone compiler");
-            let program=Guest.compile(id,"compile",source);
+            let program=Guest.compile(id,"compileUnits",source);
             this.compare(program,IO.bytes(compiler),"Compiler bytecode");
-            let module=Guest.compile(id,"web",full);
+            let module=Guest.compile(id,"webUnits",full);
             this.compare(module,IO.bytes(wasm),"WebAssembly compiler");
             let report=Json.object();
             Json.setInt(report,"imports",count);Json.setInt(report,"image_bytes",program.length);

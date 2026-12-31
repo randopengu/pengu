@@ -38,7 +38,24 @@ export async function loadPenguModule(bytes, unused, options = {}) {
     __console_log_bool: x => log(Boolean(x)),
     __console_log_float: log,
     __console_log_i64: x => log(String(x)),
-    __console_log_units: p => log(stringAt(p))
+    __console_log_units: p => log(stringAt(p)),
+    __pengu_f32_sin: x => Math.fround(Math.sin(Math.fround(x))),
+    __pengu_f32_cos: x => Math.fround(Math.cos(Math.fround(x))),
+    __pengu_f32_atan2: (y, x) => Math.fround(Math.atan2(Math.fround(y), Math.fround(x))),
+    __pengu_f32_hypot: (x, y) => Math.fround(Math.hypot(Math.fround(x), Math.fround(y))),
+    __pengu_f32_powf: (x, y) => {
+      const a = Math.fround(x), b = Math.fround(y);
+      if (b === 0 || (a === 1 && !Number.isFinite(b))) return 1;
+      return Math.fround(Math.pow(a, b));
+    },
+    __pengu_f32_asin: x => Math.fround(Math.asin(Math.fround(x))),
+    __pengu_f32_exp: x => Math.fround(Math.exp(Math.fround(x))),
+    __pengu_f64_sin: Math.sin,
+    __pengu_f64_cos: Math.cos,
+    __pengu_f64_asin: Math.asin,
+    __pengu_f64_acos: Math.acos,
+    __pengu_f64_atan2: Math.atan2,
+    __pengu_f64_powf: (a, b) => (b === 0 || (a === 1 && !Number.isFinite(b))) ? 1 : Math.pow(a, b)
   };
   const instance = await WebAssembly.instantiate(module, {env: {...imports, ...io, ...dom?.imports}});
   const raw = instance.exports;
@@ -51,21 +68,30 @@ export async function loadPenguModule(bytes, unused, options = {}) {
   catch (cause) { pool?.close(); throw cause; }
   finally { pool?.release(); }
   const api = Object.create(null);
+  let busy = false;
+  function failure(cause) {
+    if (cause instanceof WebAssembly.RuntimeError) {
+      if (raw.__pengu_fault?.value === 1) throw new RangeError('array index out of bounds', {cause});
+      const message = raw.__pengu_exception?.value;
+      if (message) throw new Error(stringAt(message), {cause});
+    }
+    throw cause;
+  }
   for (const [name, value] of Object.entries(raw)) {
     if (typeof value !== 'function') {
       api[name] = value;
       continue;
     }
+    const promised = options.asyncEntries?.has(name) ? WebAssembly.promising(value) : null;
     api[name] = (...args) => {
+      if (busy) throw Error('Cannot reenter a suspended Pengu instance');
+      if (promised) {
+        busy = true;
+        return promised(...args).catch(failure).finally(() => {busy = false; pool?.release();});
+      }
       try { return value(...args); }
-      catch (cause) {
-        if (cause instanceof WebAssembly.RuntimeError) {
-          if (raw.__pengu_fault?.value === 1) throw new RangeError('array index out of bounds', {cause});
-          const message = raw.__pengu_exception?.value;
-          if (message) throw new Error(stringAt(message), {cause});
-        }
-        throw cause;
-      } finally { pool?.release(); }
+      catch (cause) { failure(cause); }
+      finally { pool?.release(); }
     };
   }
   const runtime = {module, instance, workerStats, exports: api, memory: raw.memory};
@@ -80,8 +106,8 @@ export async function loadPenguModule(bytes, unused, options = {}) {
     if (typeof raw[name] !== 'function' || raw[name].length !== args.length)
       throw new TypeError('Invalid Pengu entry or argument count: ' + name);
     const value = api[name](...args);
-    if (strings.has(name)) return stringAt(value);
-    return booleans.has(name) ? Boolean(value) : value;
+    const decode = result => strings.has(name) ? stringAt(result) : booleans.has(name) ? Boolean(result) : result;
+    return options.asyncEntries?.has(name) ? value.then(decode) : decode(value);
   };
   runtime.dispose = () => pool?.close();
   if (dom) runtime.reactive = dom.connect(api);

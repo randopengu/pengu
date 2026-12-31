@@ -1,0 +1,59 @@
+// Values are scoped to a single running Node program.
+struct any { ref:int }
+component AnyOps {
+    private wasm function fromHostRef(id:int):int;
+    private wasm function toHostRef(id:int):int;
+    function fromHost(id:int):any {return {ref:this.fromHostRef(id)};}
+    function toHost(x:any):int {return this.toHostRef(x.ref);}
+    private wasm function builtinRef(name:string):int;
+    function builtin(name:string):any {return {ref:this.builtinRef(name)};}
+    private wasm function intRef(n:int):int;
+    private wasm function boolRef(b:bool):int;
+    private wasm function textRef(s:string):int;
+    private wasm function numberRef(n:decimal):int;
+    private wasm function make(array:bool):int;
+    private wasm function spreadRef(a:int,b:int):int;
+    private wasm function addItem(id:int,value:int):void;
+    private wasm function getItem(id:int,key:int):int;
+    private wasm function putItem(id:int,key:int,value:int,own:bool):void;
+    private wasm function callItem(id:int,key:int,args:int):int;
+    private wasm function testType(id:int,t:int):bool;
+    private wasm function readInt(id:int):int;
+    private wasm function readNumber(id:int):decimal;
+    private wasm function readText(id:int):string;
+    private wasm function readBool(id:int):bool;
+    private wasm function display(id:int):string;
+    private wasm function typeName(id:int):string;
+    private wasm function truthOf(id:int):bool;
+    private wasm function arrayTest(id:int):bool;
+    private wasm function keyList(id:int):string[];
+    private wasm function op(a:int,b:int,k:int):int;
+    private wasm function checkOp(a:int,b:int,k:int):bool;
+    function fromInt(n:int):any {return {ref:this.intRef(n)};}
+    function fromBool(b:bool):any {return {ref:this.boolRef(b)};}
+    function fromNumber(n:decimal):any {return {ref:this.numberRef(n)};}
+    function fromText(s:string):any {return {ref:this.textRef(s)};}
+    function nullValue():any {return {ref:1};}
+    function absent():any {return {ref:0};}
+    function record():any {return {ref:this.make(false)};}
+    function spreadOwn(a:any,b:any):any {return {ref:this.spreadRef(a.ref,b.ref)};}
+    function list():any {return {ref:this.make(true)};}
+    function appendItem(x:any,v:any):any {this.addItem(x.ref,v.ref);return x;}
+    function define(x:any,k:any,v:any):any {this.putItem(x.ref,k.ref,v.ref,true);return x;}
+    function assign(x:any,k:any,v:any):void {this.putItem(x.ref,k.ref,v.ref,false);}
+    function readKey(x:any,k:any):any {return {ref:this.getItem(x.ref,k.ref)};}
+    function invokeMethod(x:any,k:any,args:any):any {return {ref:this.callItem(x.ref,k.ref,args.ref)};}
+    function matches(x:any,t:int):bool {return this.testType(x.ref,t);}
+    function asText(x:any):string {return this.readText(x.ref);}
+    function asBool(x:any):bool {return this.readBool(x.ref);}
+    function asInt(x:any):int {return this.readInt(x.ref);}
+    function asNumber(x:any):decimal {return this.readNumber(x.ref);}
+    function describe(x:any):string {return this.display(x.ref);}
+    function kind(x:any):string {return this.typeName(x.ref);}
+    function truth(x:any):bool {return this.truthOf(x.ref);}
+    function isArray(x:any):bool {return this.arrayTest(x.ref);}
+    function keys(x:any):string[] {return this.keyList(x.ref);}
+    function binary(x:any,y:any,k:int):any {return {ref:this.op(x.ref,y.ref,k)};}
+    function compare(x:any,y:any,k:int):bool {return this.checkOp(x.ref,y.ref,k);}
+}
+export {any,AnyOps}

@@ -1,3 +1,4 @@
+import {HeapSchema} from "./heap-schema.pg";
 import {Context} from "../context.pg";
 import {W, Bytes} from "./bytes.pg";
 
@@ -15,6 +16,12 @@ component Builtins {
         if(id==5){Bytes.arg(w,35,0);return;}
         if(id==6){w.out.push(0);return;}
         if(id==7){Bytes.val(w,1);Bytes.arg(w,36,2);return;}
+        this.heap(w,id);
+    }
+    function heap(w:W,id:int):void {
+        if(id==39){HeapSchema.emit(w);return;}
+        if(id==40){HeapSchema.roots(w);return;}
+        if(id==41){HeapSchema.reset(w);return;}
         Context.mismatch(w.c,321,id,0);
     }
 }

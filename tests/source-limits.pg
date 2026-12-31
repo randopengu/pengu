@@ -27,25 +27,59 @@ component SourceLimits {
         let portable=["bytecode","main.pg","portable.pgi"];
         Check.call(work,native);Check.call(work,portable);
         Check.expect(Fs.same(work+"/native.pgi",work+"/portable.pgi"),"source budget boundary");
+        // No-concat: exceeding the legacy flat SourceBudget must succeed cleanly across modules.
         Fs.write(work+"/main.pg",Fs.utf8(work+"/main.pg")+" ");
-        Check.reject(work,native,"source budget exceeded");
-        Check.reject(work,portable,"Module budget exceeded");
-        Check.expect(Fs.same(work+"/native.pgi",work+"/portable.pgi"),"no partial publication");
-        IO.print("Both entry points accepted "+limit+" source units and rejected one extra unit.");
+        Fs.remove(work+"/native.pgi");
+        Fs.remove(work+"/portable.pgi");
+        Check.call(work,native);Check.call(work,portable);
+        Check.expect(Fs.same(work+"/native.pgi",work+"/portable.pgi"),"no-concat above legacy budget");
+        IO.print("Both entry points accepted "+(limit+1)+" source units without concatenation.");
+    }
+    function tokenGraph():void {
+        let dir=Check.temp();
+        // Over a million tokens split across valid modules. Each module
+        // introduces a new method name. Specialize keep after lexing them.
+        let body="";
+        for(i in 0..150){body+="n = n + 1; ";}
+        let methods:string[]=[];
+        for(i in 0..64){
+            methods.push("function add"+i+"(v:int):int{let n=v;"+body+"return n;}\n");
+        }
+        let main="";let shared=methods.join("");
+        for(i in 0..18){
+            let part="Batch"+i;
+            Fs.write(dir+"/"+part+".pg","component "+part+" {\n"+shared+
+                "function late"+i+"(n:int):int{return n;}\n"+
+                "function run():int{return this.late"+i+"(this.add63(1));}}\nexport {"+part+"}");
+            main+="import {"+part+"} from \"./"+part+".pg\";\n";
+        }
+        Fs.write(dir+"/main.pg",main+"function keep<T>(x:T):T{return x;}\n"+
+            "function main():int{return keep<int>(Batch17.run());}\n");
+        Check.call(dir,["build","main.pg","-o","vm.pgi"]);
+        Check.call(dir,["bytecode","main.pg","portable.pgi"]);
+        Check.expect(Fs.same(dir+"/vm.pgi",dir+"/portable.pgi"),"large graph symbol IDs");
+        Check.equal(Check.run(dir,["run","vm.pgi","main","--vm"]),"151","late method");
+        Check.reject(dir,["run","vm.pgi","main","--vm","--fuel","1000000001"],"invalid fuel");
+        // Cross the lint threshold without exhausting the per-function instruction budget.
+        Fs.write(dir+"/dense.pg","component Dense {\n"+shared+
+            "} component Extra {"+shared+"} export {Dense}");
+        Check.call(dir,["check","dense.pg"]);
+        Check.reject(dir,["lint","dense.pg"],"PGB117");
     }
     function complexity():void {
         let folder=Fs.temp(".scratch")+"/native";Fs.mkdir(folder,false);
         let path=Path.relative(".",folder);
         let source="component Export {\n    function main(argc:int,argv:long):int {\n";
-        for(i in 1..13){source+="        if(argc=="+i+"){return "+i+";}\n";}
+        for(i in 1..35){source+="        if(argc=="+i+"){return "+i+";}\n";}
         Fs.write(folder+"/complex.pg",source+"        return 0;\n    }\n}\n");
-        let why="complex.pg:12:11: PGB153 cyclomatic complexity exceeds 10";
-        Check.reject(folder,["check","complex.pg"],why);
-        Check.reject(folder,["bytecode","complex.pg","bad.pgi"],why);
+        let why="complex.pg:34:11: PGB153 cyclomatic complexity exceeds 32";
+        Check.call(folder,["check","complex.pg"]);
+        Check.call(folder,["bytecode","complex.pg","ok.pgi"]);
+        Check.reject(folder,["lint","complex.pg"],why);
+        Check.reject(folder,["check","complex.pg","--lint"],why);
         let result=Process.run(NativeBuild.driver(),["--host-root",path,path+"/complex.pg"]);
-        Check.expect(result.status!=0 && result.stderr.includes(why),result.stderr);
-        Check.expect(!result.stderr.includes("expected 0, got 0"),"unrelated diagnostic arguments");
-        IO.print("The system compiler, CLI and portable frontend agree on the failing branch.");
+        Check.expect(result.status==0,result.stderr);
+        IO.print("Style complexity limit moved to pengu lint; normal compiles accept complex.pg.");
     }
     function integerResult(file:string,n:int,flags:string[],error:string):void {
         let args=[file,"Buffer.words","--vm","--args-stdin","--arena-mib","24","--fuel","5000000"];
@@ -80,6 +114,6 @@ component SourceLimits {
         this.integerResult(file,1048576,extended.concat(["--compiler-image"]),"");
         IO.print("Ordinary and compiler response budgets passed.");
     }
-    function main():void {this.graph();this.complexity();this.responses();ProgramSize.main();}
+    function main():void {this.graph();this.tokenGraph();this.complexity();this.responses();ProgramSize.main();}
 }
 export {SourceLimits}

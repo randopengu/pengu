@@ -1,0 +1,32 @@
+import {Assert,TestRunner} from "packages/test";
+import {bigint,BigInt} from "packages/math/bigint.pg";
+
+component BigIntTests {
+    function main():void {
+        let suite=TestRunner.suite("bigint");
+        TestRunner.test(suite,"decimal literals and signed arithmetic",()=>{
+            const x:bigint=-123456789012345678901234567890n;
+            const y=18446744073709551617n;
+            Assert.equal(BigInt.text(x*y),"-2277375791072698140371847627034907386912645778130");
+            Assert.equal(BigInt.text(x/y),"-6692605942");
+            Assert.equal(BigInt.text(x%y),"-14083847767144659676");
+            Assert.equal((x/y)*y+x%y==x,true);
+            Assert.equal(x<0n,true);
+            Assert.equal(-x>y,true);
+            Assert.equal(x-x==0n,true);
+        });
+        TestRunner.test(suite,"parsing and powers",()=>{
+            Assert.equal(BigInt.parse("0x10000000000000001")==18446744073709551617n,true);
+            Assert.equal(BigInt.text(BigInt.pow(2n,200n)),"1606938044258990275541962092341162602522202993782792835301376");
+            Assert.equal(BigInt.format(-65535n,16),"-ffff");
+            Assert.equal(BigInt.parse("-0")==0n,true);
+        });
+        TestRunner.test(suite,"zero divisor",()=>{
+            let caught=false;
+            try{BigInt.div(7n,0n);}catch(e){caught=true;}
+            Assert.equal(caught,true);
+        });
+        TestRunner.finish(suite);
+    }
+}
+export {BigIntTests}

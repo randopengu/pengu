@@ -19,16 +19,21 @@ struct ViewScan {
 component Views {
     function prepare(w:W):bool {
         w.view= -1;
-        w.views=[];
+        w.hasViews=false;
         if(w.c.profile!=1){return false;}
         let i=w.cursor;let marks=w.c.marks;
+        let size=w.c.methods[w.method].size;
         while(i<marks.length && marks[i]==w.method){
-            if(marks[i+2]==3){
-                w.views=arrayFill(w.c.methods[w.method].size,-1);
-                w.shifts=arrayFill(w.views.length,0);
-                return true;
+            if(marks[i+2]!=3){i=i+4;continue;}
+            if(w.views.length<size){
+                w.views=arrayFill(size,-1);
+                w.shifts=arrayFill(size,0);
+            }else{
+                let j=0;
+                while(j<size){w.views[j]= -1;w.shifts[j]=0;j=j+1;}
             }
-            i=i+4;
+            w.hasViews=true;
+            return true;
         }
         return false;
     }
@@ -174,13 +179,24 @@ component Views {
             }
         }
     }
+    function resetScan(w:W):ViewScan {
+        let i=0;
+        while(i<192){w.scanShifts[i]=0;w.scanStack[i]= -1;i=i+1;}
+        if(w.scanDirty.length<w.local){w.scanDirty=arrayFill(w.local,0);}
+        i=0;
+        while(i<w.local){w.scanDirty[i]=0;i=i+1;}
+        w.scanSlots.resize(0,0);
+        let s:ViewScan={read:false,mutation:-1,pop:false,lengthOp:-1,receiver:-1,width:0,
+            window:Windows.empty(),tail:0,shifts:w.scanShifts,dirty:w.scanDirty,
+            stack:w.scanStack,slots:w.scanSlots,cursor:0,count:0};
+        return s;
+    }
     function loop(w:W,start:int,pc:int,cursor:int):void {
         let p=start;
-        if(w.views.length==0){return;}
+        if(!w.hasViews){return;}
         this.batch(w,start,pc,cursor);
-        let s:ViewScan={read:false,mutation:-1,pop:false,lengthOp:-1,receiver:-1,width:0,
-            window:Windows.empty(),tail:0,shifts:arrayFill(192,0),dirty:arrayFill(w.local,0),
-            stack:arrayFill(192,-1),slots:[],cursor:cursor,count:0};
+        let s=this.resetScan(w);
+        s.cursor=cursor;
         let end=this.end(w,s,p,pc);
         let marks=w.c.marks;
         let m=cursor;
@@ -202,7 +218,7 @@ component Views {
     // the whole span without changing length or allocating ahead.
     function capacity(w:W,s:ViewScan):void {
         let x=s.window;let ptr=w.views[s.mutation];let n=ptr+1;
-        let trips=w.local;let max=(268435456-16)/s.width;
+        let trips=w.local;let max=(2147483640-16)/s.width;
         Bytes.get(w,x.limit);Bytes.get(w,x.counter);w.out.push(107);Bytes.set(w,trips);
         if(s.pop){
             Bytes.get(w,ptr);Bytes.val(w,12);w.out.push(79);w.out.push(113);

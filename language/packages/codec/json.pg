@@ -1,0 +1,114 @@
+import {PortableJson,JsonDocument,JsonNode} from "packages/json";
+import {CodecValue,CodecDoc,CodecTypes} from "./value.pg";
+import {CodecNumbers} from "./numbers.pg";
+
+struct JsonConvertFrame {id:int, next:int}
+
+component JsonCodec {
+    private function importNumber(text:string):CodecValue {
+        if(CodecNumbers.isIntText(text)){
+            try{return CodecTypes.intValue(CodecNumbers.parseLong(text));}
+            catch(e){
+                let v=CodecTypes.uint64Value(CodecNumbers.parseUint64(text));
+                v.text=text;return v;
+            }
+        }
+        let n=CodecTypes.f64Value(CodecNumbers.parseDecimal(text));
+        n.text=text;
+        return n;
+    }
+    private function importNode(src:JsonNode):CodecValue {
+        let k=src.kind;
+        if(k=="null"){return CodecTypes.nullValue();}
+        if(k=="bool"){return CodecTypes.boolValue(src.text=="true");}
+        if(k=="string"){return CodecTypes.stringValue(src.text);}
+        if(k=="number"){return this.importNumber(src.text);}
+        if(k=="array"){
+            let n=CodecTypes.make("array");n.children=src.children.slice();return n;
+        }
+        if(k=="object"){
+            let n=CodecTypes.make("object");
+            n.keys=src.keys.slice();n.children=src.children.slice();return n;
+        }
+        throw "codec: unknown JSON kind "+k;
+    }
+    function fromJson(doc:JsonDocument):CodecDoc {
+        let out:CodecValue[]=[];
+        for(node of doc.nodes){out.push(this.importNode(node));}
+        return {nodes:out,root:doc.root};
+    }
+    function toDoc(text:string):CodecDoc {
+        return this.fromJson(PortableJson.parse(text));
+    }
+    private function exportScalar(src:CodecValue):JsonNode {
+        let k=src.kind;
+        if(k=="null"){return {kind:"null",text:"null",keys:[],children:[]};}
+        if(k=="bool"){return {kind:"bool",text:src.integer!=0?"true":"false",keys:[],children:[]};}
+        if(k=="string"){return {kind:"string",text:src.text,keys:[],children:[]};}
+        if(k=="int"){return {kind:"number",text:""+src.integer,keys:[],children:[]};}
+        if(k=="uint64"){return {kind:"number",text:CodecNumbers.formatUint64(src.integer),keys:[],children:[]};}
+        if(k=="float32" || k=="float64"){
+            return {kind:"number",text:CodecNumbers.formatDecimal(src.real),keys:[],children:[]};
+        }
+        throw "codec: unsupported JSON scalar kind "+k;
+    }
+    private function appendBytesNode(out:JsonNode[],data:int[]):int {
+        let kids:int[]=[];
+        for(b of data){
+            if(b<0 || b>255){throw "codec: byte outside 0..255";}
+            out.push({kind:"number",text:""+b,keys:[],children:[]});
+            kids.push(out.length-1);
+        }
+        out.push({kind:"array",text:"",keys:[],children:kids});
+        return out.length-1;
+    }
+    private function convertNode(doc:CodecDoc,id:int,out:JsonNode[],map:int[]):int {
+        if(id<0 || id>=doc.nodes.length){throw "codec: invalid node index";}
+        if(map[id]>=0){return map[id];}
+        let src=doc.nodes[id];
+        let dest=0;
+        if(src.kind=="bytes"){
+            dest=this.appendBytesNode(out,src.bytes);
+        }else if(src.kind=="array" || src.kind=="object"){
+            let kids:int[]=[];
+            for(cid of src.children){kids.push(map[cid]);}
+            out.push({kind:src.kind,text:"",keys:src.keys.slice(),children:kids});
+            dest=out.length-1;
+        }else{
+            out.push(this.exportScalar(src));
+            dest=out.length-1;
+        }
+        map[id]=dest;
+        return dest;
+    }
+    private function pushChildren(doc:CodecDoc,id:int,stack:JsonConvertFrame[]):void {
+        if(stack.length>64){throw "codec: depth exceeds 64";}
+        stack.push({id:id,next:0});
+    }
+    function toJson(doc:CodecDoc):JsonDocument {
+        if(doc.root<0 || doc.root>=doc.nodes.length){throw "codec: empty or invalid document";}
+        let out:JsonNode[]=[];
+        let map:int[]=arrayFill(doc.nodes.length,-1);
+        let stack:JsonConvertFrame[]=[];
+        this.pushChildren(doc,doc.root,stack);
+        while(stack.length>0){
+            let f=stack[stack.length-1];
+            let node=doc.nodes[f.id];
+            let isContainer=node.kind=="array" || node.kind=="object";
+            if(isContainer && f.next<node.children.length){
+                let cid=node.children[f.next];f.next++;
+                if(cid<0 || cid>=doc.nodes.length){throw "codec: invalid child index";}
+                if(map[cid]<0){this.pushChildren(doc,cid,stack);}
+                continue;
+            }
+            this.convertNode(doc,f.id,out,map);
+            stack.pop();
+        }
+        return {nodes:out,root:map[doc.root]};
+    }
+    function fromDoc(doc:CodecDoc):string {
+        return PortableJson.stringify(this.toJson(doc));
+    }
+}
+
+export {JsonCodec}

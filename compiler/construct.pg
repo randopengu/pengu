@@ -39,6 +39,16 @@ component Construct {
         Write.two(c,5,el+1000,count);
         return el+1000;
     }
+    function recordTarget(c:C,want:int):int {
+        if(!ModelTable.unionType(want)){return want;}
+        let members=c.ext.sums[want-30000];let found=0;let i=0;
+        while(i<members.length){
+            let m=members[i];
+            if(m>=100 && m<1000){if(found!=0){return want;}found=m;}
+            i=i+1;
+        }
+        return found!=0?found:want;
+    }
     function fields(c:C,want:int):int[] {
         if(want<100 || want>=1000){Context.fail(c,133);}
         Context.need(c,123);

@@ -1,0 +1,13 @@
+import {ImageLimit} from "../../compiler/image-limit.pg";
+
+component CompilerArena {
+    function maximum():int {return 2048;}
+    function forSource(units:int):int {
+        // The VM uses eight bytes per word. Budget token, position, source
+        // and output arrays together, up to the largest supported VM arena.
+        let mib=units/6144;
+        if(mib<ImageLimit.arenaMiB()){return ImageLimit.arenaMiB();}
+        return mib>this.maximum()?this.maximum():mib;
+    }
+}
+export {CompilerArena}

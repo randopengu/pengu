@@ -22,7 +22,9 @@ component Operation {
                 "bridgeU32Div","bridgeU32Rem","bridgeU32Shr","bridgeU32Lt","bridgeU32Le","bridgeU32Gt",
                 "bridgeU32Ge","dotI8F32x32","portNumber","portReal","portInteger","portWords","portReals",
                 "portCheck","portRead","portMap","portDispatch","portReadPacked","dotPackedI8F32x32",
-                "hostInvoke","fixedIndex"]
+                "hostInvoke","fixedIndex",
+                "bridgeF32Sin","bridgeF32Cos","bridgeF32Hypot","bridgeF32Powf","bridgeF32Asin","bridgeF32Exp",
+                "bridgeF64Sin","bridgeF64Cos","bridgeF64Asin","bridgeF64Acos","bridgeF64Atan2","bridgeF64Powf","bridgeF32Atan2"]
         };
         return n;
     }

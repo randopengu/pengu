@@ -9,7 +9,7 @@ component MediaBuild {
         System.require(name=="darwin" || name=="linux","Pengu media requires macOS or Linux");
         let flags=Build.read("sdl2-config",["--libs"]).split(" ").filter(s=>s!="");
         if(name=="darwin"){return flags.concat(["-framework","OpenGL"]);}
-        return flags.concat(["-lGL"]);
+        return flags.concat(["-lGL","-ldl"]);
     }
     function addon(out:string):void {
         let flags=["-fPIC"];let libs=this.libs();
@@ -22,6 +22,25 @@ component MediaBuild {
             libs=libs.concat(["-Wl,--exclude-libs,libz.a",zlib]);
         }
         NativeBuild.compile("platform/media/node.pg",out,false,flags,libs,this.api());
+    }
+    function linked(dir:string,image:string):void {
+        let stage=Build.stage(dir);
+        let emitter=stage+"/emit";
+        let snapshot=stage+"/client.pgi";
+        Fs.copy(image,snapshot);
+        NativeBuild.compile("platform/media/emit.pg",emitter,true,Build.none(),Build.none(),Build.none());
+        let objects=Build.none();
+        for(entry of ["enter","pump"]){
+            let ir=stage+"/"+entry+".ll";
+            let object=stage+"/"+entry+".o";
+            Build.to(emitter,[snapshot,entry],ir);
+            Build.run(NativeBuild.cc(),["-Wno-override-module",NativeBuild.mode()=="-O0"?"-O0":"-O3","-c",ir,"-o",object]);
+            objects.push(object);
+        }
+        let host=stage+"/window";
+        NativeBuild.compile("platform/media/linked.pg",host,true,Build.none(),objects.concat(this.libs()).concat(["-lz"]),this.api());
+        System.require(Fs.same(snapshot,image),"PGI changed during media link");
+        Build.publish(host,dir+"/pengu-window-aot");
     }
     function install(dir:string):void {
         let stage=Build.stage(dir);

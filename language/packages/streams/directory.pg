@@ -1,0 +1,31 @@
+import {FilePort} from "./port.pg";
+
+// A borrowed synchronous frame returns one basename. Empty means EOF only.
+// Use try/finally to close each handle, including after an early return.
+component DirectoryPort {
+    // Scratch belongs to this VM and is only borrowed during a synchronous call.
+    state { entry:int[]=[]; }
+    function open(path:string):int {
+        if(path.length<1 || path.length>1048576){throw "Invalid directory path";}
+        let frame=arrayFill(4+path.length,0);
+        frame[0]=7;
+        for(i in 0..path.length){
+            if(path[i]==0){throw "Invalid directory path";}
+            frame[4+i]=path[i];
+        }
+        let id=FilePort.directory(frame);
+        if(id<=0){throw "Invalid directory handle";}
+        return id;
+    }
+    function next(id:int):string {
+        if(this.entry.length==0){this.entry.resize(1028,0);}
+        let frame=this.entry;
+        frame[0]=8;frame[1]=id;
+        let n=FilePort.directory(frame);
+        if(n>1024){throw "Invalid directory entry size";}
+        if(n==0){return "";}
+        return StringUtils.fromUnits(frame.slice(4,4+n));
+    }
+    function close(id:int):void {FilePort.directory([9,id,0,0]);}
+}
+export {DirectoryPort}

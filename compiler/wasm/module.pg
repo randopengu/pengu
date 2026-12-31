@@ -14,6 +14,7 @@ import {ValuesWasm} from "./values.pg";
 import {ModelTable} from "../model.pg";
 import {Dispatch} from "./dispatch.pg";
 import {Services} from "./services.pg";
+import {PromiseWasm} from "./promises.pg";
 import {Parallel} from "./parallel.pg";
 component Wasm {
     function arrayLocals(w:W):void {
@@ -45,7 +46,8 @@ component Wasm {
         w.c.unit=f.unit;
         w.c.pos=f.start;
         let at=Bytes.begin(w);
-        if(f.host== -3){Simd.dot(w,f.aux==35);}
+        if(f.flavor==11){PromiseWasm.run(w,f.aux);}
+        else if(f.host== -3){Simd.dot(w,f.aux==35);}
         else if(f.host!=0){
             w.out.push(0);
             Builtins.primitive(w,w.builtin[i]);
@@ -91,8 +93,19 @@ component Wasm {
         }
         Bytes.close(w,at);
     }
+    // VM array expansion retains the old backing store until the compilation
+    // ends. Assemble the final binary at its known size, including metadata.
+    function assemble(header:int[],code:int[],tail:int[]):int[] {
+        let bytes=arrayFill(header.length+code.length+tail.length,0);
+        let at=0;
+        for(part of [header,code,tail]){
+            for(b of part){bytes[at]=b;at=at+1;}
+        }
+        return bytes;
+    }
     function module(c:C):int[] {
         Services.bind(c);
+        PromiseWasm.bind(c);
         let w=Bytes.create(c);
         NamesWasm.bind(w);
         this.bodies(w);
@@ -104,16 +117,19 @@ component Wasm {
         Sections.memory(w);
         StateWasm.globals(w);
         StateWasm.entries(w);
-        let i=0;
-        while(i<code.length){w.out.push(code[i]);i=i+1;}
+        let header=w.out;
+        w.out=[];
         Sections.data(w);
         if(c.profile==1 || c.profile==11){
             ABI.results(w,4,"pengu.strings.v1");
             ABI.results(w,2,"pengu.booleans.v1");
+            ABI.results(w,-1,"pengu.suspending.v1");
+            ABI.results(w,-2,"pengu.async.v1");
+            ABI.results(w,-3,"pengu.suspending.i64.v1");
         }
         if(c.profile==2){ABI.manifest(w);}
         if(c.profile==3){ABI.header(w);}
-        return w.out;
+        return this.assemble(header,code,w.out);
     }
 }
 export {Wasm}

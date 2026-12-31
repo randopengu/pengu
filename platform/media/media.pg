@@ -46,5 +46,20 @@ component Media {
     host(44) function fail(reason:int):int;
     host(45) function clearColor(red:int,green:int,blue:int):int;
     host(46) function report(a:int,b:int,c:int,d:int):int;
+    host(47) function instanceBuffer(stride:int,capacity:int):int;
+    host(48) function instanceAttribute(slot:int,size:int,offset:int):int;
+    host(49) function instanceRange(offset:int,count:int):int;
+    host(50) function drawInstances(first:int,count:int):int;
+    host(51) function elementBuffer(offset:int,count:int):int;
+    host(52) function indexedTriangles(first:int,count:int):int;
+    host(53) function indexedInstances(first:int,count:int):int;
+    // Optional single slot selected by media.json saveId. Explicit saves only.
+    host(54) function saveLoad():int;
+    host(55) function saveRead(index:int):int;
+    host(56) function saveBegin(words:int):int;
+    host(57) function saveWrite(word:int):int;
+    host(58) function saveCommit():int;
+    // Single-level RGBA32F lookup data with clamp and nearest-point sampling.
+    host(59) function floatTexture(unit:int,width:int,height:int,offset:int):int;
 }
 export {Media}

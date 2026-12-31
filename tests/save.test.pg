@@ -1,0 +1,65 @@
+import {Assert,TestRunner} from "packages/test";
+import {ByteText} from "packages/binary";
+import {CodecDoc,CodecReader,CodecWriter,JsonCodec} from "packages/codec";
+import {SaveChecksum,SaveFormat} from "packages/save";
+
+component SaveTests {
+    private function sample():CodecDoc {
+        let w=CodecWriter();
+        w.beginObject();
+        w.putString("hero","Ada");
+        w.putInt("hp",18);
+        w.endObject();
+        return w.finish();
+    }
+    function main():void {
+        let suite=TestRunner.suite("Save");
+        TestRunner.test(suite,"standard IEEE CRC32 vector",()=>{
+            Assert.equal(SaveChecksum.crc32Hex(ByteText.encode("123456789")),"cbf43926");
+            Assert.equal(SaveChecksum.fnv1a64Hex(ByteText.encode("")),"cbf29ce484222325");
+        });
+        TestRunner.test(suite,"JSON envelope round-trip and tamper rejection",()=>{
+            let text=SaveFormat.encodeJson("RPGSAVE",1,this.sample());
+            let env=SaveFormat.decodeJson(text,"RPGSAVE");
+            Assert.equal(env.magic,"RPGSAVE");
+            Assert.equal(env.schemaVersion,1);
+            Assert.equal(CodecReader.intField(CodecReader.open(env.payload),"hp"),18);
+            Assert.throws(()=>{SaveFormat.decodeJson(text,"OTHER");},"magic mismatch");
+            let tampered=text.replace("18","99");
+            Assert.throws(()=>{SaveFormat.decodeJson(tampered,"RPGSAVE");},"crc32 mismatch");
+        });
+        TestRunner.test(suite,"binary envelope round-trip and tamper rejection",()=>{
+            let bytes=SaveFormat.encodeBinary("RPGSAVE",2,this.sample());
+            let env=SaveFormat.decodeBinary(bytes,"RPGSAVE");
+            Assert.equal(env.schemaVersion,2);
+            Assert.equal(CodecReader.strField(CodecReader.open(env.payload),"hero"),"Ada");
+            Assert.throws(()=>{SaveFormat.decodeBinary(bytes,"WRONG");},"magic mismatch");
+            let bad=bytes.slice();
+            bad[bad.length-1]=bad[bad.length-1]^1;
+            Assert.throws(()=>{SaveFormat.decodeBinary(bad,"RPGSAVE");},"crc32 mismatch");
+            Assert.throws(()=>{SaveFormat.decodeBinary(bytes.slice(0,bytes.length-1),"RPGSAVE");},"length mismatch");
+        });
+        TestRunner.test(suite,"sequential schema migration v1 -> v3",()=>{
+            let v1=SaveFormat.decodeJson(SaveFormat.encodeJson("RPGSAVE",1,this.sample()),"RPGSAVE");
+            let v3=SaveFormat.migrate(v1,3,(ver:int,doc:CodecDoc)=>{
+                let r=CodecReader.open(doc);
+                let w=CodecWriter();
+                w.beginObject();
+                w.putString("hero",CodecReader.strField(r,"hero"));
+                w.putInt("hp",CodecReader.intField(r,"hp"));
+                if(ver==1){w.putInt("mp",10);}
+                else{w.putInt("mp",CodecReader.intField(r,"mp"));w.putInt("gold",50);}
+                w.endObject();
+                return w.finish();
+            });
+            Assert.equal(v3.schemaVersion,3);
+            let r=CodecReader.open(v3.payload);
+            Assert.equal(CodecReader.intField(r,"mp"),10);
+            Assert.equal(CodecReader.intField(r,"gold"),50);
+            Assert.throws(()=>{SaveFormat.migrate(v3,2,(ver:int,doc:CodecDoc)=>{return doc;});},"downgrade");
+        });
+        TestRunner.finish(suite);
+    }
+}
+
+export {SaveTests}

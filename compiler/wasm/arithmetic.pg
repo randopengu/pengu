@@ -1,6 +1,7 @@
 import {Context} from "../context.pg";
 import {W, Bytes} from "./bytes.pg";
 import {Numbers} from "./numbers.pg";
+import {Services} from "./services.pg";
 
 component Arithmetic {
     function compare(k:int):int {
@@ -87,6 +88,7 @@ component Arithmetic {
         w.out.push(187);
     }
     function bridge(w:W,id:int):void {
+        if(id>=38){Services.call(w,12+(id-38));return;}
         if(id<6){this.bits(w,id);return;}
         if(id<17){this.floatOp(w,id);return;}
         let ops:int[]=[110,112,118,73,77,75,79];

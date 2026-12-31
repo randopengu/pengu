@@ -1,0 +1,130 @@
+import {C, Context, Shape, Method} from "./context.pg";
+import {DeriveSpec, DerivePlan} from "./model.pg";
+import {Names} from "./names.pg";
+import {Symbols} from "./symbols.pg";
+import {Types} from "./types.pg";
+import {Functions} from "./functions.pg";
+
+// Handles @derive(Codec | Serialize | Deserialize) directly during symbol
+// collection and header building (no pre-lex source rewriting).
+component DeriveAst {
+    private function findType(c:C,unit:int,name:string):int {
+        let sym=c.symbols[Symbols.resolve(c,unit,Names.internText(c,name))];
+        if(sym.category==2){return 100+sym.target;}
+        if(sym.category==1 && sym.target>=100){return sym.target;}
+        Context.fail(c,131);return 0;
+    }
+    private function findMethod(c:C,unit:int,comp:string,mname:string):int {
+        let sym=c.symbols[Symbols.resolve(c,unit,Names.internText(c,comp))];
+        let id=Types.method(c,sym.unit,sym.name,Names.internText(c,mname));
+        if(id<0){Context.fail(c,136);}
+        return id;
+    }
+    private function findFactory(c:C,writerTy:int):int {
+        for(inst of c.ext.instances){if(inst.shape==writerTy){return inst.factory;}}
+        Context.fail(c,136);return -1;
+    }
+    private function addMethod(c:C,spec:DeriveSpec,specIdx:int,role:int,mname:string,resTy:int,pNames:string[],pTys:int[]):int {
+        c.unit=spec.unit;c.pos=spec.pos;
+        let f=Functions.make(c,spec.codecName,Names.internText(c,mname),false,0);
+        f.flavor=12;f.res=resTy;f.start=spec.pos;f.aux=c.ext.derivePlans.length;
+        for(let i=0;i<pNames.length;i++){Functions.addParam(f,Names.internText(c,pNames[i]),pTys[i]);}
+        let id=c.methods.length;c.methods.push(f);
+        let plan:DerivePlan={specIdx:specIdx,role:role,docTy:0,cursorTy:0,writerTy:0,wOps:[],rOps:[],ownOps:[]};
+        c.ext.derivePlans.push(plan);
+        return id;
+    }
+    private function registerSpec(c:C,specIdx:int):int[] {
+        let spec=c.ext.derives[specIdx];let u=spec.unit;c.unit=u;c.pos=spec.pos;
+        let docTy=this.findType(c,u,"CodecDoc");
+        let cursorTy=spec.de?this.findType(c,u,"CodecCursor"):0;
+        let writerTy=spec.ser?this.findType(c,u,"CodecWriter"):0;
+        let shapeTy=100+spec.shapeIdx;
+        let ids:int[]=arrayFill(8,-1);
+        if(spec.ser){
+            ids[0]=this.addMethod(c,spec,specIdx,0,"encodeInto",3,["w","v"],[writerTy,shapeTy]);
+            ids[1]=this.addMethod(c,spec,specIdx,1,"encode",docTy,["v"],[shapeTy]);
+            ids[2]=this.addMethod(c,spec,specIdx,2,"toJson",4,["v"],[shapeTy]);
+            ids[3]=this.addMethod(c,spec,specIdx,3,"toPack",1001,["v"],[shapeTy]);
+        }
+        if(spec.de){
+            ids[4]=this.addMethod(c,spec,specIdx,4,"decodeAt",shapeTy,["r"],[cursorTy]);
+            ids[5]=this.addMethod(c,spec,specIdx,5,"decode",shapeTy,["doc"],[docTy]);
+            ids[6]=this.addMethod(c,spec,specIdx,6,"fromJson",shapeTy,["text"],[4]);
+            ids[7]=this.addMethod(c,spec,specIdx,7,"fromPack",shapeTy,["bytes"],[1001]);
+        }
+        return ids;
+    }
+    private function isScalar(ty:int):bool {
+        return ty==1 || ty==2 || ty==4 || ty==5 || ty==6 || ty==8;
+    }
+    private function isSimpleArr(ty:int):bool {
+        return ty==1001 || ty==1002 || ty==1004 || ty==1005 || ty==1006 || ty==1008;
+    }
+    private function resolveFieldOp(c:C,spec:DeriveSpec,idx:int,ty:int,mname:string):int {
+        if(this.isScalar(ty) || this.isSimpleArr(ty)){return -1;}
+        let fPos=idx<spec.fieldPos.length?spec.fieldPos[idx]:spec.pos;
+        c.pos=fPos;
+        let base=(ty>=1100 && ty<2000)?ty-1000:ty;
+        if(base<100 || base>=1000){Context.fail(c,131);return -1;}
+        let sName=Names.text(c,c.shapes[base-100].name);
+        return this.findMethod(c,spec.unit,sName+"Codec",mname);
+    }
+    private function resolveWriteOps(c:C,spec:DeriveSpec):int[] {
+        let u=spec.unit;let w="CodecWriter";
+        let names:string[]=["beginObject","endObject","key","beginArray","endArray",
+            "putInt","putLong","putF32","putDecimal","putBool","putString",
+            "putInts","putLongs","putStrings","writeBool","writeF32","writeDecimal"];
+        let out:int[]=[];for(nm of names){out.push(this.findMethod(c,u,w,nm));}
+        let fields=c.shapes[spec.shapeIdx].fields;
+        for(let i=0;i<fields.length;i++){out.push(this.resolveFieldOp(c,spec,i,fields[i].ty,"encodeInto"));}
+        c.pos=spec.pos;
+        return out;
+    }
+    private function resolveReadOps(c:C,spec:DeriveSpec):int[] {
+        let u=spec.unit;let r="CodecReader";
+        let names:string[]=["denyUnknown","field","arrayLen","index",
+            "intField","longField","f32Field","decimalField","boolField","strField",
+            "readInts","readLongs","readStrings","readBool","readF32","readDecimal"];
+        let out:int[]=[];for(nm of names){out.push(this.findMethod(c,u,r,nm));}
+        let fields=c.shapes[spec.shapeIdx].fields;
+        for(let i=0;i<fields.length;i++){out.push(this.resolveFieldOp(c,spec,i,fields[i].ty,"decodeAt"));}
+        c.pos=spec.pos;
+        return out;
+    }
+    private function setPlan(c:C,methodId:int,docTy:int,cursorTy:int,writerTy:int,wOps:int[],rOps:int[],ownOps:int[]):void {
+        if(methodId<0){return;}
+        let p=c.ext.derivePlans[c.methods[methodId].aux];
+        p.docTy=docTy;p.cursorTy=cursorTy;p.writerTy=writerTy;
+        p.wOps=wOps;p.rOps=rOps;p.ownOps=ownOps;
+    }
+    private function resolveSpec(c:C,specIdx:int,ids:int[]):void {
+        let spec=c.ext.derives[specIdx];let u=spec.unit;c.unit=u;c.pos=spec.pos;
+        let docTy=this.findType(c,u,"CodecDoc");
+        let cursorTy=spec.de?this.findType(c,u,"CodecCursor"):0;
+        let writerTy=spec.ser?this.findType(c,u,"CodecWriter"):0;
+        let wOps=spec.ser?this.resolveWriteOps(c,spec):[];
+        let rOps=spec.de?this.resolveReadOps(c,spec):[];
+        if(spec.ser){
+            this.setPlan(c,ids[0],docTy,cursorTy,writerTy,wOps,[],[]);
+            let encOwn:int[]=[this.findFactory(c,writerTy),wOps[0],wOps[1],this.findMethod(c,u,"CodecWriter","finish"),ids[0]];
+            this.setPlan(c,ids[1],docTy,cursorTy,writerTy,[],[],encOwn);
+            this.setPlan(c,ids[2],docTy,cursorTy,writerTy,[],[],[this.findMethod(c,u,"JsonCodec","fromDoc"),ids[1]]);
+            this.setPlan(c,ids[3],docTy,cursorTy,writerTy,[],[],[this.findMethod(c,u,"PackCodec","fromDoc"),ids[1]]);
+        }
+        if(spec.de){
+            this.setPlan(c,ids[4],docTy,cursorTy,writerTy,[],rOps,[]);
+            this.setPlan(c,ids[5],docTy,cursorTy,writerTy,[],[],[this.findMethod(c,u,"CodecReader","open"),ids[4]]);
+            this.setPlan(c,ids[6],docTy,cursorTy,writerTy,[],[],[this.findMethod(c,u,"JsonCodec","toDoc"),ids[5]]);
+            this.setPlan(c,ids[7],docTy,cursorTy,writerTy,[],[],[this.findMethod(c,u,"PackCodec","toDoc"),ids[5]]);
+        }
+    }
+    function headers(c:C):void {
+        if(c.ext.derives.length==0){return;}
+        let allIds:int[][]=[];
+        for(let i=0;i<c.ext.derives.length;i++){allIds.push(this.registerSpec(c,i));}
+        for(let i=0;i<c.ext.derives.length;i++){this.resolveSpec(c,i,allIds[i]);}
+    }
+}
+
+export {DeriveAst}

@@ -1,7 +1,7 @@
 import {C, Context} from "./context.pg";
 import {SourceBudget} from "./limits.pg";
-import {ImageLimit} from "./image-limit.pg";
 import {Chars} from "./chars.pg";
+import {Names} from "./names.pg";
 component Write {
     function physical(ty:int):int {
         if(ty>=10000 && ty<20000){return 1001;}
@@ -9,11 +9,14 @@ component Write {
     }
     // PGI can hold many bounded sections. Keep the web emitter independent.
     function grow(c:C):void {
-        let limit=c.web?SourceBudget.units(false)*2+2048:ImageLimit.total();
-        if(!c.web && c.used>=limit){Context.mismatch(c,401,limit,c.used+1);}
-        if(c.code.length>=limit){Context.fail(c,118);}
-        let size=c.code.length*2;
-        c.code.resize(size<limit?size:limit,0);
+        let capacity=c.code.length;
+        let size=capacity<=1073741823?capacity*2:2147483647;
+        if(c.web){
+            let limit=SourceBudget.units(false)*2+2048;
+            if(size>limit){size=limit;}
+        }
+        if(size<=capacity){Context.fail(c,118);}
+        c.code.resize(size,0);
     }
     function word(c:C,n:int):void {
         if(c.used>=c.code.length){this.grow(c);}
@@ -34,15 +37,23 @@ component Write {
             this.digits(c,key-1000000);
             return;
         }
+        if(key>=800000){
+            let text=c.ext.extraNames[key-800000];
+            let i=0;
+            while(i<text.length){this.word(c,text[i]);i=i+1;}
+            return;
+        }
         if(key<100000){
             let text=c.keys[key-200];
             let i=0;
             while(i<text.length){this.word(c,text[i]);i=i+1;}
             return;
         }
-        let start=c.at[key-100000];
-        let end=Chars.word(c.src,start,c.src.length);
-        this.data(c,c.src,start,end);
+        let ix=Names.sourceToken(c,key);
+        let src=c.sources[c.unitOf[ix]];
+        let start=c.at[ix];
+        let end=Chars.word(src,start,src.length);
+        this.data(c,src,start,end);
     }
     function name(c:C,key:int):void {
         let at=c.used;
@@ -69,6 +80,7 @@ component Write {
         while(i<s.length){this.word(c,s[i]);i=i+1;}
     }
     function fragment(c:C):void {
+        let src=c.sources[c.unitOf[c.pos]];
         let i=c.at[c.pos];
         Context.need(c,4);
         let end=c.at[c.pos];
@@ -76,11 +88,11 @@ component Write {
         let at=c.used;
         this.word(c,0);
         while(i<end){
-            let ch=c.src[i];
+            let ch=src[i];
             if(ch==92){
                 i=i+1;
                 if(i>=end){Context.fail(c,113);}
-                ch=c.src[i];
+                ch=src[i];
                 if(ch!=96 && ch!=36){ch=Chars.escape(c,ch);}
             }
             this.word(c,ch);i=i+1;
@@ -88,14 +100,15 @@ component Write {
         c.code[at]=c.used-at-1;
     }
     function quoted(c:C):void {
+        let src=c.sources[c.unitOf[c.pos]];
         let i=c.at[c.pos]+1;
-        let q=c.src[i-1];
+        let q=src[i-1];
         Context.need(c,2);
         let at=c.used;
         this.word(c,0);
-        while(c.src[i]!=q){
-            let ch=c.src[i];
-            if(ch==92){i=i+1;ch=Chars.escape(c,c.src[i]);}
+        while(src[i]!=q){
+            let ch=src[i];
+            if(ch==92){i=i+1;ch=Chars.escape(c,src[i]);}
             this.word(c,ch);
             i=i+1;
         }

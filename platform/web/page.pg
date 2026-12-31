@@ -22,13 +22,17 @@ component Page {
         out.push(34);
     }
     function base64(out:int[],bytes:int[]):void {
+        out.push(34);
+        this.base64Data(out,bytes,bytes.length);
+        out.push(34);
+    }
+    function base64Data(out:int[],bytes:int[],count:int):void {
         let abc="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
         let i=0;
-        out.push(34);
-        while(i<bytes.length){
+        while(i<count){
             let bits=bytes[i]<<16;
-            let b=i+1<bytes.length;
-            let c=i+2<bytes.length;
+            let b=i+1<count;
+            let c=i+2<count;
             if(b){bits=bits|(bytes[i+1]<<8);}
             if(c){bits=bits|bytes[i+2];}
             out.push(abc[bits>>18]);
@@ -37,7 +41,6 @@ component Page {
             out.push(c?abc[bits&63]:61);
             i=i+3;
         }
-        out.push(34);
     }
 
     function script(out:int[],file:string):void {

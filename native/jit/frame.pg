@@ -4,7 +4,7 @@ import {Counted} from "./counted.pg";
 import {IR,Sink} from "../llvm/ir.pg";
 import {Program,Func,Op} from "../image/model.pg";
 struct Context { points:int[],p:Program,f:Func,id:int,pc:int,o:Sink,slot:int,live:bool,
-    osr:int,fastEnd:int,induction:int,direct:int[],shareExits:bool,loopStart:int,loopEnd:int,views:int[],fresh:bool }
+    osr:int,fastEnd:int,induction:int,direct:int[],shareExits:bool,loopStart:int,loopEnd:int,views:int[],fresh:bool,forward:int[] }
 // Multi-span methods in large graphs can share failure exits. The entry
 // allocas become SSA values in LLVM. Only the failing edge consumes the
 // PC and status, preserving fuel and the original fault location.
@@ -27,8 +27,22 @@ component Frame {
             IR.fmt(c.o,"ok$:\n",label);
         }
     }
+    // A shared charge keeps one fault path across thousands of short
+    // straight-line spans. LLVM can still inline it in hot code.
+    function chargeHelper(o:Sink):void {
+        IR.text(o,"define internal i1 @spend(ptr %fuel,i64 %run,i64 %n,i32 %id,i32 %pc) {\n");
+        IR.text(o,"  %before = load i64, ptr %fuel\n  %ok = icmp uge i64 %before, %n\n");
+        IR.text(o,"  br i1 %ok, label %paid, label %empty\npaid:\n");
+        IR.text(o,"  %left = sub i64 %before, %n\n  store i64 %left, ptr %fuel\n  ret i1 true\n");
+        IR.text(o,"empty:\n  call void @pg_fuel(i64 %run, i32 %id, i32 %pc)\n  ret i1 false\n}\n");
+    }
     function charge(c:Context,n:int):void {
         let o=c.o;
+        if(c.forward.length!=0 && c.fastEnd==0 && !c.fresh){
+            let paid=IR.expr(o,"call i1 @spend(ptr %fuel,i64 %run,i64 $,i32 #,i32 ~)",n,c.id,c.pc);
+            IR.fmt(o,"  br i1 %v$, label %charged#, label %exhausted\ncharged#:\n",paid,c.pc);
+            return;
+        }
         let fuel=IR.expr(o,c.fresh?"load i64, ptr %fuel, !alias.scope !0":"load i64, ptr %fuel");
         if(c.fastEnd==0){this.checkFuel(c,n,fuel);}
         let left=IR.expr(o,"sub i64 %v$, #",fuel,n);
@@ -67,11 +81,67 @@ component Frame {
             IR.fmt(o,"good$:\n",label);
         }
     }
-    function read(c:Context,i:int):int {return IR.expr(c.o,"load i64, ptr %s$",i);}
+    function forwardSlots(c:Context):void {
+        let max=0;
+        for(q of c.f.code){
+            // A field group can skip several instructions and rejoin at
+            // the next read with operands materialized directly in memory.
+            if(q.span>=9){return;}
+            if(q.sp>max){max=q.sp;}
+        }
+        c.forward=arrayFill((max+1)*2,0);
+    }
+    // Only elide the store when one known operation will consume the
+    // slot through Frame.arg in this straight-line segment. Calls and
+    // operations reading a pointer to the stack always get real slots.
+    function consumer(c:Context):int {
+        if(c.forward.length==0 || c.fastEnd!=0){return 0;}
+        let code=c.f.code;
+        // Indirect calls have distinct result registers on each arm.
+        if(code[c.pc].tag==41 || code[c.pc].tag==46){return 0;}
+        let i=c.pc+1;
+        while(i<code.length && i<=c.pc+16){
+            let q=code[i];
+            if(q.block || q.sp<=c.slot){return 0;}
+            let k=q.tag;
+            if(k==46 || k==28 || k==17 || k==41 || k==47){return 0;}
+            if(q.sp-q.arity<=c.slot){
+                if((k>=6 && k<=9) || k==4 || k==11 || (k>=13 && k<=16)){return i+1;}
+                if(k==19 || k==21 || k==25 || k==45){return i+1;}
+                if(k==35 && (q.x<24 || q.x>=38)){return i+1;}
+                return 0;
+            }
+            if(k==18 || k==19 || k==21 || k==22 || k==29){return 0;}
+            i++;
+        }
+        return 0;
+    }
+    function read(c:Context,i:int):int {
+        if(c.forward.length!=0 && c.fastEnd==0 && c.forward[i*2]==c.pc+1){
+            return c.forward[i*2+1];
+        }
+        return IR.expr(c.o,"load i64, ptr %s$",i);
+    }
+    function remember(c:Context,useAt:int,v:int):void {
+        c.forward[c.slot*2]=useAt;
+        c.forward[c.slot*2+1]=v;
+    }
     function arg(c:Context,i:int):int {return this.read(c,c.slot+i);}
-    function put(c:Context,v:int):void {IR.fmt(c.o,"  store i64 %v$, ptr %s#\n",v,c.slot);}
+    function put(c:Context,v:int):void {
+        let useAt=this.consumer(c);
+        if(useAt!=0){this.remember(c,useAt,v);return;}
+        IR.fmt(c.o,"  store i64 %v$, ptr %s#\n",v,c.slot);
+    }
     function zero(c:Context):int {return IR.expr(c.o,"add i64 0, 0");}
     function constant(c:Context,bits:long):void {
+        let useAt=this.consumer(c);
+        if(useAt!=0){
+            let v=IR.assign(c.o);
+            IR.text(c.o,"add i64 0, ");
+            IR.text(c.o,StringUtils.longToString(bits));
+            IR.text(c.o,"\n");
+            this.remember(c,useAt,v);return;
+        }
         IR.text(c.o,"  store i64 ");
         IR.text(c.o,StringUtils.longToString(bits));
         IR.fmt(c.o,", ptr %s$\n",c.slot);
@@ -160,6 +230,7 @@ component Frame {
         if(c.f.derived && c.f.params==0){this.memo(c);}
         if(c.osr>0){IR.fmt(o,"  br i1 %resume, label %b$, label %b0\n",c.osr);}
         else{IR.text(o,"  br label %b0\n");}
+        if(c.forward.length!=0 && !c.fresh){IR.text(o,"exhausted:\n  ret i64 0\n");}
         if(c.shareExits){
             IR.text(o,"errorExit:\n  %pc = load i32, ptr %failAt\n  %err = load i32, ptr %reason\n");
             IR.fmt(o,"  call void @pg_fault(i64 %run, i32 %err, i32 $, i32 %pc) cold\n  ret i64 0\n",c.id);

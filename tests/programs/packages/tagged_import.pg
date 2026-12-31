@@ -1,0 +1,44 @@
+import {Pos, Dir, Event, LocalEv} from "./tagged_events.pg";
+
+component TaggedImportDemo {
+    private function evalEvent(ev:Event):int {
+        return match (ev) {
+            Event.Quit => 0,
+            Event.Write(s) => s.length,
+            Event.Move(x, y) => x * 10 + y,
+            Event.Color(r, g, b) => r + g + b,
+            Event.Jump(p, steps) => p.x + p.y + steps.length,
+        };
+    }
+    private function evalDir(d:Dir):int {
+        return match (d) {
+            Dir.North => 1,
+            Dir.South => 2,
+            Dir.East => 3,
+            Dir.West => 4,
+        };
+    }
+    private function evalLocal(ev:LocalEv):int {
+        return match (ev) {
+            LocalEv.Zero => 0,
+            LocalEv.Add(a, b) => a + b,
+        };
+    }
+    function main():int {
+        let m=Event.Move { y: 4, x: 3 };
+        let j=Event.Jump { steps: [5, 6], at: { x: 1, y: 2 } };
+        let w=Event.Write { text: "hi" };
+        let c=Event.Color(1, 2, 3);
+        let q=Event.Quit;
+        let l=LocalEv.Add { b: 32, a: 10 };
+        if(this.evalEvent(m)!=34){return 1;}
+        if(this.evalEvent(j)!=5){return 2;}
+        if(this.evalEvent(w)!=2){return 3;}
+        if(this.evalEvent(c)!=6){return 4;}
+        if(this.evalEvent(q)!=0){return 5;}
+        if(this.evalDir(Dir.East)!=3){return 6;}
+        return this.evalLocal(l);
+    }
+}
+
+export {TaggedImportDemo}

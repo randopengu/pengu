@@ -1,0 +1,300 @@
+import {C, Context} from "./context.pg";
+import {Chars} from "./chars.pg";
+import {TagField,TagVariant,TagEnum,MatchArm,TagScan} from "./tagged-parse.pg";
+import {TagLink} from "./tagged-link.pg";
+import {TagPat,PatArm,PatBind,TagPatScan} from "./tagged-pat.pg";
+
+// Lowers payload enums to flat Pengu structs + typed constructors and exhaustive
+// match expressions/statements to typed IIFE ternaries or if/else-if chains.
+component Tagged {
+    private function armExpr(c:C,en:TagEnum,a:MatchArm,scrut:string,enums:TagEnum[],ids:int[]):string {
+        let body=this.rewriteFragment(c,a.body,enums,ids);
+        if(a.isWild || a.bindings.length==0){return body;}
+        let vr=en.variants[a.variantIdx];let args:string[]=[];
+        for(let i=0;i<vr.fields.length;i++){
+            let f=vr.fields[i];let expr=scrut+"."+f.fieldName;
+            args.push(f.nullable?"("+expr+" as "+f.ty+")":expr);
+        }
+        if(body.indexOf("=>")<0){return TagScan.substBindings(body,a.bindings,args);}
+        let ps:string[]=[];for(let i=0;i<vr.fields.length;i++){ps.push(a.bindings[i]+":"+vr.fields[i].ty);}
+        return "(("+ps.join(",")+")=>"+body+")("+args.join(",")+")";
+    }
+    private function sortArms(en:TagEnum,arms:MatchArm[]):MatchArm[] {
+        let out:MatchArm[]=[];for(a of arms){if(!a.isWild){out.push(a);}}
+        for(let i=0;i<out.length;i++){
+            for(let j=i+1;j<out.length;j++){
+                if(en.variants[out[j].variantIdx].tag<en.variants[out[i].variantIdx].tag){let t=out[i];out[i]=out[j];out[j]=t;}
+            }
+        }
+        return out;
+    }
+    private function armCond(en:TagEnum,m:string,a:MatchArm):string {
+        let vr=en.variants[a.variantIdx];return en.hasPayload?(m+".__pg_tag=="+vr.tag):(m+"=="+en.name+"."+vr.name);
+    }
+    private function leftCond(en:TagEnum,m:string,arms:MatchArm[],lo:int,mid:int):string {
+        if(en.hasPayload){return m+".__pg_tag<"+en.variants[arms[mid].variantIdx].tag;}
+        let parts:string[]=[];for(let i=lo;i<mid;i++){parts.push(this.armCond(en,m,arms[i]));}
+        return parts.join("||");
+    }
+    private function emitTree(c:C,en:TagEnum,m:string,arms:MatchArm[],lo:int,hi:int,enums:TagEnum[],ids:int[]):string {
+        if(lo==hi){return this.armExpr(c,en,arms[lo],m,enums,ids);}
+        let mid=(lo+hi+1)/2;let cond=this.leftCond(en,m,arms,lo,mid);
+        return "("+cond+"?"+this.emitTree(c,en,m,arms,lo,mid-1,enums,ids)+":"+this.emitTree(c,en,m,arms,mid,hi,enums,ids)+")";
+    }
+    private function fillMissing(en:TagEnum,sorted:MatchArm[],wArm:MatchArm):MatchArm[] {
+        let idx:int[]=arrayFill(en.variants.length,-1);
+        for(let k=0;k<sorted.length;k++){idx[sorted[k].variantIdx]=k;}
+        let out:MatchArm[]=[];
+        for(let i=0;i<en.variants.length;i++){
+            if(idx[i]>=0){out.push(sorted[idx[i]]);}
+            else{out.push({isWild:false,variantIdx:i,bindings:[],body:wArm.body,isBlock:false,pos:wArm.pos});}
+        }
+        return out;
+    }
+    private function emitWildBody(c:C,en:TagEnum,m:string,sorted:MatchArm[],wArm:MatchArm,id:int,enums:TagEnum[],ids:int[]):string {
+        if(en.variants.length-sorted.length<=4){
+            let full=this.fillMissing(en,sorted,wArm);
+            return this.emitTree(c,en,m,full,0,full.length-1,enums,ids);
+        }
+        let hits:string[]=[];for(a of sorted){hits.push(this.armCond(en,m,a));}
+        let tree=this.emitTree(c,en,m,sorted,0,sorted.length-1,enums,ids);
+        let w=this.armExpr(c,en,wArm,m,enums,ids);
+        return "((__pg_mh_"+id+":bool)=>__pg_mh_"+id+"?"+tree+":"+w+")("+hits.join("||")+")";
+    }
+    private function emitMatchExpr(c:C,en:TagEnum,scrutExpr:string,arms:MatchArm[],id:int,enums:TagEnum[],ids:int[]):string {
+        let direct=TagScan.isSimpleIdent(scrutExpr);
+        let m=direct?scrutExpr.trim():("__pg_m_"+id);
+        let wildIdx=-1;for(let i=0;i<arms.length;i++){if(arms[i].isWild){wildIdx=i;}}
+        let sorted=this.sortArms(en,arms);
+        let body="";
+        if(sorted.length==0){body=this.armExpr(c,en,arms[wildIdx],m,enums,ids);}
+        else if(wildIdx>=0){body=this.emitWildBody(c,en,m,sorted,arms[wildIdx],id,enums,ids);}
+        else{body=this.emitTree(c,en,m,sorted,0,sorted.length-1,enums,ids);}
+        return direct?body:("(("+m+":"+en.name+")=>"+body+")("+this.rewriteFragment(c,scrutExpr,enums,ids)+")");
+    }
+    private function emitMatchStmt(c:C,en:TagEnum,scrutExpr:string,arms:MatchArm[],id:int,enums:TagEnum[],ids:int[]):string {
+        let m="__pg_m_"+id;let d="__pg_md_"+id;
+        let out="let "+m+":"+en.name+"="+this.rewriteFragment(c,scrutExpr,enums,ids)+";let "+d+":bool=false;";
+        let wildIdx=-1;
+        for(let i=0;i<arms.length;i++){
+            if(arms[i].isWild){wildIdx=i;continue;}
+            let a=arms[i];let vr=en.variants[a.variantIdx];
+            let binds="";
+            for(let j=0;j<vr.fields.length;j++){
+                let f=vr.fields[j];
+                let val=f.nullable?"("+m+"."+f.fieldName+" as "+f.ty+")":(m+"."+f.fieldName);
+                binds=binds+"let "+a.bindings[j]+":"+f.ty+"="+val+";";
+            }
+            let body=this.rewriteFragment(c,a.body.slice(1,a.body.length-1),enums,ids);
+            out=out+"if(!"+d+" && "+this.armCond(en,m,a)+"){"+d+"=true;"+binds+body+"}";
+        }
+        if(wildIdx>=0){
+            out=out+"if(!"+d+"){"+this.rewriteFragment(c,arms[wildIdx].body.slice(1,arms[wildIdx].body.length-1),enums,ids)+"}";
+        }
+        return out;
+    }
+    private function readBindingsOpt(c:C,src:int[],q:int,bClose:int,out:MatchArm):int {
+        if(q>=bClose || src[q]!=40){return q;}
+        let aClose=TagScan.findBalanced(src,q,bClose,40,41);
+        if(aClose<0){Context.failAt(c,101,q);}
+        out.bindings=TagScan.readBindings(c,src,q,aClose);
+        return TagScan.skipWs(src,aClose+1,bClose);
+    }
+    private function readArmPattern(c:C,src:int[],q0:int,bClose:int,enums:TagEnum[],enIdx:int,out:MatchArm):int[] {
+        let q=q0;
+        let w1=TagScan.wordEnd(src,q,bClose);
+        if(w1==q){Context.failAt(c,343,q);}
+        let n1=TagScan.sliceText(src,q,w1);
+        if(n1=="_"){out.isWild=true;return [enIdx,TagScan.skipWs(src,w1,bClose)];}
+        let ei=TagScan.findEnum(enums,n1);
+        if(ei<0 || (enIdx>=0 && enIdx!=ei)){Context.failAt(c,343,q);}
+        q=TagScan.skipWs(src,w1,bClose);
+        if(q>=bClose || src[q]!=46){Context.failAt(c,343,q);}
+        q=TagScan.skipWs(src,q+1,bClose);
+        let w2=TagScan.wordEnd(src,q,bClose);
+        out.variantIdx=TagScan.findVariant(enums[ei],TagScan.sliceText(src,q,w2));
+        if(out.variantIdx<0){Context.failAt(c,341,q);}
+        return [ei,this.readBindingsOpt(c,src,TagScan.skipWs(src,w2,bClose),bClose,out)];
+    }
+    private function readArms(c:C,src:int[],bOpen:int,bClose:int,enums:TagEnum[],arms:MatchArm[]):int[] {
+        let enIdx=-1;let anyBlock=0;let anyExpr=0;
+        let q=TagScan.skipWs(src,bOpen+1,bClose);
+        while(q<bClose){
+            let arm:MatchArm={isWild:false,variantIdx:-1,bindings:[],body:"",isBlock:false,pos:q};
+            let pr=this.readArmPattern(c,src,q,bClose,enums,enIdx,arm);
+            enIdx=pr[0];q=pr[1];
+            if(q+1>=bClose || src[q]!=61 || src[q+1]!=62){Context.failAt(c,102,q);}
+            let ab=TagScan.readArmBody(c,src,q+2,bClose);
+            arm.body=ab[0];arm.isBlock=ab[1]=="1";
+            if(arm.isBlock){anyBlock=1;}else{anyExpr=1;}
+            arms.push(arm);
+            q=TagScan.skipWs(src,TagScan.toInt(ab[2]),bClose);
+        }
+        if(anyBlock==1 && anyExpr==1){Context.failAt(c,343,bOpen);}
+        return [enIdx,anyBlock];
+    }
+    private function emitPatExpr(c:C,en:TagEnum,scrutExpr:string,arms:PatArm[],id:int,enums:TagEnum[],ids:int[]):string {
+        let direct=TagScan.isSimpleIdent(scrutExpr);let m=direct?scrutExpr.trim():("__pg_m_"+id);
+        let i=arms.length-1;let acc="";
+        while(i>=0){
+            let b:PatBind={names:[],exprs:[],conds:[],tys:[]};
+            TagPatScan.collect(enums,arms[i].pat,m,en.name,b);
+            let body=TagPatScan.applyExprBinds(this.rewriteFragment(c,arms[i].body,enums,ids),b);
+            if(i==arms.length-1 || b.conds.length==0){acc=body;}else{acc="("+b.conds.join("&&")+"?"+body+":"+acc+")";}
+            i=i-1;
+        }
+        return direct?acc:("(("+m+":"+en.name+")=>"+acc+")("+this.rewriteFragment(c,scrutExpr,enums,ids)+")");
+    }
+    private function emitPatStmt(c:C,en:TagEnum,scrutExpr:string,arms:PatArm[],id:int,enums:TagEnum[],ids:int[]):string {
+        let m="__pg_m_"+id;let d="__pg_md_"+id;
+        let out="let "+m+":"+en.name+"="+this.rewriteFragment(c,scrutExpr,enums,ids)+";let "+d+":bool=false;";
+        for(a of arms){
+            let b:PatBind={names:[],exprs:[],conds:[],tys:[]};
+            TagPatScan.collect(enums,a.pat,m,en.name,b);
+            let cond=b.conds.length==0?("!"+d):("!"+d+"&&"+b.conds.join("&&"));
+            let inner=this.rewriteFragment(c,a.body.slice(1,a.body.length-1),enums,ids);
+            out=out+"if("+cond+"){"+d+"=true;"+TagPatScan.formatLets(b)+inner+"}";
+        }
+        return out;
+    }
+    private function parseNestedMatch(c:C,src:int[],bOpen:int,bClose:int,scrut:string,pos:int,enums:TagEnum[],ids:int[]):string[] {
+        let arms:PatArm[]=[];let info=TagPatScan.readPatArms(c,src,bOpen,bClose,enums,arms);
+        if(info[0]<0 || arms.length==0){Context.failAt(c,343,pos);}
+        TagPatScan.checkBinds(c,arms);TagPatScan.checkExhaustive(c,enums,info[0],arms,pos);
+        let id=ids[0];ids[0]=id+1;
+        let code=info[1]==1?this.emitPatStmt(c,enums[info[0]],scrut,arms,id,enums,ids):this.emitPatExpr(c,enums[info[0]],scrut,arms,id,enums,ids);
+        return [code,""+(bClose+1)];
+    }
+    private function parseFlatMatch(c:C,src:int[],bOpen:int,bClose:int,scrut:string,pos:int,enums:TagEnum[],ids:int[]):string[] {
+        let arms:MatchArm[]=[];let info=this.readArms(c,src,bOpen,bClose,enums,arms);
+        if(info[0]<0 || arms.length==0){Context.failAt(c,343,pos);}
+        TagScan.checkExhaustive(c,enums[info[0]],arms,pos);
+        let id=ids[0];ids[0]=id+1;
+        let code=info[1]==1?this.emitMatchStmt(c,enums[info[0]],scrut,arms,id,enums,ids):this.emitMatchExpr(c,enums[info[0]],scrut,arms,id,enums,ids);
+        return [code,""+(bClose+1)];
+    }
+    private function parseMatch(c:C,src:int[],pos:int,end:int,enums:TagEnum[],ids:int[]):string[] {
+        let p=TagScan.skipWs(src,pos+5,end);if(p>=end || src[p]!=40){return ["",""+pos];}
+        let pClose=TagScan.findBalanced(src,p,end,40,41);if(pClose<0){Context.failAt(c,101,p);}
+        let scrut=TagScan.sliceText(src,p+1,pClose);
+        let bOpen=TagScan.skipWs(src,pClose+1,end);if(bOpen>=end || src[bOpen]!=123){Context.failAt(c,102,bOpen);}
+        let bClose=TagScan.findBalanced(src,bOpen,end,123,125);if(bClose<0){Context.failAt(c,101,bOpen);}
+        if(TagPatScan.hasNestedMatch(c,src,bOpen,bClose)){return this.parseNestedMatch(c,src,bOpen,bClose,scrut,pos,enums,ids);}
+        return this.parseFlatMatch(c,src,bOpen,bClose,scrut,pos,enums,ids);
+    }
+    private function pushText(dst:int[],dstMap:int[],text:string,origPos:int):void {
+        for(j in 0..text.length){dst.push(text[j]);dstMap.push(origPos);}
+    }
+    private function mapAt(m:int[],p:int):int {return p<m.length?m[p]:p;}
+    private function rewriteFragment(c:C,text:string,enums:TagEnum[],ids:int[]):string {
+        let src:int[]=[];for(i in 0..text.length){src.push(text[i]);}
+        let dst:int[]=[];let dm:int[]=[];let sm:int[]=[];
+        this.rewriteRange(c,src,0,src.length,enums,dst,dm,sm,ids);return StringUtils.fromUnits(dst);
+    }
+    private function tryEnumDecl(c:C,src:int[],pos:int,end:int,exposed:bool,enums:TagEnum[],dst:int[],dm:int[],sm:int[]):int {
+        let tmp:TagEnum[]=[];let after=TagScan.parseEnum(c,src,pos,end,exposed,tmp);
+        if(after<=0 || !tmp[0].hasPayload){return -1;}
+        let ei=TagScan.findEnum(enums,tmp[0].name);
+        if(ei>=0){this.pushText(dst,dm,TagLink.emitEnum(enums[ei]),this.mapAt(sm,pos));}
+        return after;
+    }
+    private function emitNamedCtor(c:C,src:int[],openAt:int,end:int,vr:TagVariant,enums:TagEnum[],dst:int[],dm:int[],sm:int[],ids:int[]):int {
+        let na=TagLink.parseNamedArgs(c,src,openAt,end,vr);let vals:string[]=[];
+        for(a of na.args){vals.push(this.rewriteFragment(c,a,enums,ids));}
+        this.pushText(dst,dm,"("+vals.join(",")+")",this.mapAt(sm,openAt));return na.closeAt+1;
+    }
+    private function tryVariantRef(c:C,src:int[],w:int,end:int,en:TagEnum,enums:TagEnum[],dst:int[],dm:int[],sm:int[],ids:int[]):int {
+        let q=TagScan.skipWs(src,w,end);if(q>=end || src[q]!=46){return -1;}
+        let q2=TagScan.skipWs(src,q+1,end);let vw=TagScan.wordEnd(src,q2,end);
+        let vIdx=TagScan.findVariant(en,TagScan.sliceText(src,q2,vw));if(vIdx<0){return -1;}
+        let vr=en.variants[vIdx];let anchor=this.mapAt(sm,w);
+        this.pushText(dst,dm,TagLink.ctorName(en,vr),anchor);
+        let q3=TagScan.skipWs(src,vw,end);
+        if(q3<end && src[q3]==40){return q3;}
+        if(q3<end && src[q3]==123){return this.emitNamedCtor(c,src,q3,end,vr,enums,dst,dm,sm,ids);}
+        if(vr.fields.length==0){this.pushText(dst,dm,"()",anchor);}
+        return vw;
+    }
+    private function tryEnumAt(c:C,src:int[],p:int,end:int,enums:TagEnum[],dst:int[],dm:int[],sm:int[]):int {
+        if(TagScan.matchKw(src,p,end,"export")){
+            let q=TagScan.skipWs(src,p+6,end);
+            return TagScan.matchKw(src,q,end,"enum")?this.tryEnumDecl(c,src,q,end,true,enums,dst,dm,sm):-1;
+        }
+        return TagScan.matchKw(src,p,end,"enum")?this.tryEnumDecl(c,src,p,end,false,enums,dst,dm,sm):-1;
+    }
+    private function copyIdent(c:C,src:int[],p:int,end:int,enums:TagEnum[],dst:int[],dm:int[],sm:int[],ids:int[]):int {
+        let w=TagScan.wordEnd(src,p,end);let ei=TagScan.findEnum(enums,TagScan.sliceText(src,p,w));
+        let next=(ei>=0 && enums[ei].hasPayload)?this.tryVariantRef(c,src,w,end,enums[ei],enums,dst,dm,sm,ids):-1;
+        if(next>0){return next;}
+        let k=p;while(k<w){dst.push(src[k]);dm.push(this.mapAt(sm,k));k=k+1;}return w;
+    }
+    private function rewriteRange(c:C,src:int[],start:int,end:int,enums:TagEnum[],dst:int[],dm:int[],sm:int[],ids:int[]):void {
+        let p=start;
+        while(p<end){
+            let skip=TagScan.nonCodeEnd(src,p,end);
+            if(skip>0){while(p<skip){dst.push(src[p]);dm.push(this.mapAt(sm,p));p=p+1;}continue;}
+            let after=this.tryEnumAt(c,src,p,end,enums,dst,dm,sm);if(after>0){p=after;continue;}
+            if(TagScan.matchKw(src,p,end,"match")){
+                let mr=this.parseMatch(c,src,p,end,enums,ids);
+                if(mr[0].length>0){this.pushText(dst,dm,mr[0],this.mapAt(sm,p));p=TagScan.toInt(mr[1]);continue;}
+            }
+            if(Chars.letter(src[p])){p=this.copyIdent(c,src,p,end,enums,dst,dm,sm,ids);continue;}
+            dst.push(src[p]);dm.push(this.mapAt(sm,p));p=p+1;
+        }
+    }
+    private function collectUnit(c:C,src:int[],start:int,end:int,enums:TagEnum[]):void {
+        let p=start;
+        while(p<end){
+            let skip=TagScan.nonCodeEnd(src,p,end);if(skip>0){p=skip;continue;}
+            if(TagScan.matchKw(src,p,end,"export")){
+                let q=TagScan.skipWs(src,p+6,end);
+                let after=TagScan.matchKw(src,q,end,"enum")?TagScan.parseEnum(c,src,q,end,true,enums):-1;
+                if(after>0){p=after;continue;}
+            }
+            if(TagScan.matchKw(src,p,end,"enum")){
+                let after=TagScan.parseEnum(c,src,p,end,false,enums);if(after>0){p=after;continue;}
+            }
+            if(Chars.letter(src[p])){
+                let w=TagScan.wordEnd(src,p,end);
+                if(TagScan.isInternalField(TagScan.sliceText(src,p,w))){Context.failAt(c,346,p);}
+                p=w;continue;
+            }
+            p=p+1;
+        }
+    }
+    private function copyUnit(src:int[],sm:int[],start:int,end:int,dst:int[],dm:int[]):void {
+        let k=start;while(k<end){dst.push(src[k]);dm.push(this.mapAt(sm,k));k=k+1;}
+    }
+    private function rewriteOne(c:C,u:int,allEnums:TagEnum[][],allExp:string[][],dst:int[],dm:int[]):void {
+        let vis:TagEnum[]=[];for(en of allEnums[u]){vis.push(en);}
+        let links:int[]=u<c.links.length?c.links[u]:[];
+        let usrc=c.sources[u];
+        let ex=TagLink.expandUnit(usrc,0,usrc.length,links,allEnums[u],allEnums,allExp,vis);
+        c.srcMaps[u]=ex.map;
+        if(vis.length==0){this.copyUnit(ex.buf,ex.map,0,ex.buf.length,dst,dm);}
+        else{let ids:int[]=[0];this.rewriteRange(c,ex.buf,0,ex.buf.length,vis,dst,dm,ex.map,ids);}
+    }
+    function rewrite(c:C):void {
+        let any=false;
+        for(i in 0..c.sources.length){
+            let usrc=c.sources[i];if(TagScan.hasTrigger(usrc,0,usrc.length)){any=true;}
+        }
+        if(!any){return;}
+        let allEnums:TagEnum[][]=[];let allExp:string[][]=[];
+        for(i in 0..c.sources.length){
+            let enums:TagEnum[]=[];let usrc=c.sources[i];
+            this.collectUnit(c,usrc,0,usrc.length,enums);
+            allEnums.push(enums);allExp.push(TagLink.collectExportList(usrc,0,usrc.length));
+        }
+        TagLink.propagateReexports(c,allEnums,allExp);
+        let newSources:int[][]=[];let newMaps:int[][]=[];let total=0;
+        for(i in 0..c.sources.length){
+            let dst:int[]=[];let dm:int[]=[];
+            this.rewriteOne(c,i,allEnums,allExp,dst,dm);
+            newSources.push(dst);newMaps.push(dm);total=total+dst.length;
+        }
+        c.sources=newSources;c.srcMaps=newMaps;let cap=total+newSources.length+8;
+        c.tok=arrayFill(cap,0);c.at=arrayFill(cap,0);c.unitOf=arrayFill(cap,0);c.code=arrayFill(total*2+2048,0);
+    }
+}
+export {Tagged}

@@ -58,12 +58,15 @@ component CoreTests {
     }
     function quality():void {
         let body="function main():int{let n=0;";
-        for(i in 0..9){body+="if(n==1){n=2;}";}
+        for(i in 0..33){body+="if(n==1){n=2;}";}
         Source.run(body+"return n;}","0");
-        Source.reject(body+"if(n==1){n=2;}return n;}",false,153);
-        Source.invalid("function main():int{let n=0;if(true){if(true){if(true){if(true){n=1;}}}}return n;}");
-        let lines=arrayFill(301,"n++;\n");
-        Source.invalid("function main():int{\nlet n=0;\n"+StringUtils.join(lines,"")+"return n;\n}");
+        let deep="function main():int{let n=0;";
+        for(i in 0..25){deep+="if(true){";}
+        deep+="n=1;";
+        for(i in 0..25){deep+="}";}
+        Source.run(deep+"return n;}","1");
+        let lines=arrayFill(1201,"n++;\n");
+        Source.run("function main():int{\nlet n=0;\n"+StringUtils.join(lines,"")+"return n;\n}","1201");
         let comments=StringUtils.join(arrayFill(400,"// source comment\n"),"");
         Source.run(comments+"function main():int{return 42;}","42");
     }

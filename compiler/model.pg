@@ -6,27 +6,40 @@ struct Instance { unit:int, owner:int, shape:int, defaults:int[], ctor:int, star
 struct Finalizer {
     mode:int, result:int, error:int, jumps:int, paths:int, loops:int, switches:int
 }
+struct DeriveSpec {
+    unit:int, pos:int, exposed:bool, ser:bool, de:bool,
+    shapeIdx:int, name:int, codecName:int, fieldPos:int[]
+}
+struct DerivePlan {
+    specIdx:int, role:int,
+    docTy:int, cursorTy:int, writerTy:int,
+    wOps:int[], rOps:int[], ownOps:int[]
+}
 struct Model {
     lineUnit:int, lineOffset:int, lineNumber:int, methodHeads:int[], methodLinks:int[],
     positions:int[],nullSource:int, guard:int, when:int, ranges:int[], previous:int[][], reused:int,
-    futures:int[], pending:int, cleanups:Finalizer[],
+    futures:int[], pending:int, promises:int[], cleanups:Finalizer[],
     enums:Enumeration[], sums:int[][],patterns:int[][], signatures:Signature[], closures:Closure[],
-    instances:Instance[], initializers:int[], handlers:int[], generated:int,
-    boxes:int[], lambdaEnd:int, narrowed:int[], receiver:int, workers:int, logging:int, parallel:int, services:int[], kernels:int[]
+    instances:Instance[], runtimeStates:int, initializers:int[], handlers:int[], generated:int,
+    boxes:int[], lambdaEnd:int, narrowed:int[], receiver:int, workers:int, logging:int, parallel:int, services:int[], kernels:int[],
+    extraNames:string[], derives:DeriveSpec[], derivePlans:DerivePlan[]
 }
 component ModelTable {
     function empty():Model {
         let m:Model={lineUnit:-1,lineOffset:0,lineNumber:1,methodHeads:[],methodLinks:[],
-            positions:[],nullSource:-1,guard:0,when:-1,ranges:[],previous:[],reused:0,futures:[],pending:0,cleanups:[],enums:[],sums:[],patterns:[],signatures:[],closures:[],instances:[],
-            boxes:[],lambdaEnd:0,narrowed:arrayFill(256,0),initializers:[],handlers:[],generated:0,receiver:0,workers:0,logging:0,parallel:0,services:arrayFill(12,-1),kernels:[]};
+            positions:[],nullSource:-1,guard:0,when:-1,ranges:[],previous:[],reused:0,futures:[],pending:0,promises:[],cleanups:[],enums:[],sums:[],patterns:[],signatures:[],closures:[],instances:[],
+            boxes:[],lambdaEnd:0,narrowed:arrayFill(256,0),runtimeStates:0,initializers:[],handlers:[],generated:0,receiver:0,workers:0,logging:0,parallel:0,services:arrayFill(25,-1),kernels:[],
+            extraNames:[], derives:[], derivePlans:[]};
         return m;
     }
     function vector(ty:int):bool {
+        if(ty>=45000 && ty<50000){return ty>=46000;}
         return (ty>=10000 && ty<20000) || (ty%10000>=1000);
     }
+    function promise(ty:int):bool {return ty>=45000 && ty<46000;}
     function packed(ty:int):bool {return ty>=10000 && ty<20000;}
     function enumeration(ty:int):bool {return ty>=20000 && ty<21000;}
     function unionType(ty:int):bool {return ty>=30000 && ty<31000;}
     function callable(ty:int):bool {return ty>=40000 && ty<41000;}
 }
-export {Finalizer, Enumeration, Signature, Closure, Instance, Model, ModelTable}
+export {Finalizer, Enumeration, Signature, Closure, Instance, DeriveSpec, DerivePlan, Model, ModelTable}

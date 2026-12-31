@@ -1,0 +1,66 @@
+import {System} from "./system.pg";
+
+struct NodeUser {username:string,homedir:string,shell:string | null,uid:decimal,gid:decimal}
+struct NodeOutput {error:bool}
+
+// Node process state is read from the running program, never at compile time.
+component NodeProcess {
+    function output(error:bool):NodeOutput {return {error:error};}
+    wasm function destroyed(error:bool):bool;
+    private wasm function versionText(key:string):string;
+    function versionOf(key:string):string | null {
+        const text=this.versionText(key);
+        if(text==""){return null;}
+        return text;
+    }
+    wasm function now():decimal;
+    wasm function random():decimal;
+    wasm function randomUUID():string;
+    wasm function home():string;
+    wasm function pathText(mode:int,op:int,parts:string[]):string;
+    wasm function absolute(mode:int,text:string):bool;
+    wasm function joinPath(parts:string[]):string;
+    wasm function normalize(text:string,form:string):string;
+    wasm function runtimeType(part:int):string;
+    private wasm function readUser(make:(string[],decimal,decimal)=>NodeUser):NodeUser;
+    function userInfo():NodeUser {
+        return this.readUser((fields,uid,gid)=>{
+            let shell:string | null=null;
+            if(fields.length==3){shell=fields[2];}
+            const result:NodeUser={username:fields[0],homedir:fields[1],shell:shell,uid:uid,gid:gid};
+            return result;
+        });
+    }
+    wasm function execArgv():string[];
+    wasm function argv():string[];
+    wasm function requireNoBun():void;
+    wasm function cwd():string;
+    wasm function cwdType():string;
+    wasm function realPathType():string;
+    private wasm function realPathResult(path:string):string[];
+    function realPath(path:string):string {
+        const result=this.realPathResult(path);
+        if(result[0]!=""){throw result[0];}
+        return result[1];
+    }
+    wasm function resolvePath(path:string):string;
+    wasm function pid():int;
+    wasm function isTTY(stream:int):bool;
+    wasm function envDefined(key:string):bool;
+    wasm function setEnv(key:string,value:string):void;
+    wasm function deleteEnv(key:string):bool;
+    wasm function write(error:bool,text:string):bool;
+    wasm function setExitCode(code:decimal):void;
+    wasm function clearExitCode():void;
+    wasm function hasExitCode():bool;
+    wasm function exitCode():int;
+    function status():decimal | null {
+        if(!this.hasExitCode()){return null;}
+        return 1.0 * this.exitCode();
+    }
+    function env(key:string):string | null {
+        if(!this.envDefined(key)){return null;}
+        return System.env(key);
+    }
+}
+export {NodeProcess,NodeUser,NodeOutput}

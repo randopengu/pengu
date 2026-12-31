@@ -40,6 +40,7 @@ component Pengu {
             System.exit(System.inherit(Process.node(),options.concat(args)));return;
         }
         if(cmd=="ownership"){command="check";args.push("--ownership");}
+        if(cmd=="lint"){command="check";args.push("--lint");}
         let ext=Path.extension(file);
         if(ext==".pgi" && ["run","ir","list","check"].includes(command)){
             this.image(command,file,args);return;
@@ -65,6 +66,7 @@ component Pengu {
             System.exit(System.inherit(Process.node(),argv.concat(args)));return;
         }
         if(target=="native"){this.native(command,file,args);return;}
+        if(command=="lint"){args.push("--lint");Web.build("check",target,file,args);return;}
         let ok=(command=="build" || command=="check") && (ext==".pg" || ext==".pgx");
         System.require(ok,"expected build/check with .pg or .pgx for "+target);
         Web.build(command,target,file,args);

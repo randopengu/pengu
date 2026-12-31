@@ -1,0 +1,226 @@
+import {C, Context} from "./context.pg";
+import {TagEnum,TagScan} from "./tagged-parse.pg";
+
+struct TagPat {
+    kind:int, name:string, enumIdx:int, variantIdx:int, subs:TagPat[], pos:int
+}
+struct PatArm { pat:TagPat, body:string, isBlock:bool, pos:int }
+struct PatBind { names:string[], exprs:string[], conds:string[], tys:string[] }
+
+// Recursive nested enum-pattern parser, Maranget exhaustiveness checker, and
+// condition/binding lowerer for match arms such as Outer.Wrap(Inner.Val(x)).
+component TagPatScan {
+    function hasNested(src:int[],openAt:int,closeAt:int):bool {
+        let p=openAt+1;
+        while(p<closeAt){
+            let skip=TagScan.nonCodeEnd(src,p,closeAt);
+            if(skip>0){p=skip;continue;}
+            if(src[p]==46 || src[p]==40){return true;}
+            p=p+1;
+        }
+        return false;
+    }
+    private function findArrow(src:int[],p0:int,bClose:int):int {
+        let q=p0;
+        while(q<bClose){
+            let skip=TagScan.nonCodeEnd(src,q,bClose);
+            if(skip>0){q=skip;continue;}
+            if(src[q]==61 && q+1<bClose && src[q+1]==62){return q;}
+            q=q+1;
+        }
+        return -1;
+    }
+    private function hasNestedBefore(src:int[],q:int,arrow:int):bool {
+        let p=q;
+        while(p<arrow){
+            if(src[p]==40){
+                let cl=TagScan.findBalanced(src,p,arrow,40,41);
+                if(cl>0 && this.hasNested(src,p,cl)){return true;}
+                p=cl>0?cl+1:p+1;continue;
+            }
+            p=p+1;
+        }
+        return false;
+    }
+    function hasNestedMatch(c:C,src:int[],bOpen:int,bClose:int):bool {
+        let q=TagScan.skipWs(src,bOpen+1,bClose);
+        while(q<bClose){
+            let arrow=this.findArrow(src,q,bClose);
+            if(arrow<0){return false;}
+            if(this.hasNestedBefore(src,q,arrow)){return true;}
+            let ab=TagScan.readArmBody(c,src,arrow+2,bClose);
+            q=TagScan.skipWs(src,TagScan.toInt(ab[2]),bClose);
+        }
+        return false;
+    }
+    private function readOnePatArm(c:C,src:int[],q:int,bClose:int,enums:TagEnum[],arms:PatArm[]):int[] {
+        let arrow=this.findArrow(src,q,bClose);
+        if(arrow<0){Context.failAt(c,102,q);}
+        let pat=this.parsePat(c,src,q,arrow,enums);
+        let ab=TagScan.readArmBody(c,src,arrow+2,bClose);
+        let isBlk=ab[1]=="1";
+        arms.push({pat:pat,body:ab[0],isBlock:isBlk,pos:q});
+        return [isBlk?1:0,TagScan.skipWs(src,TagScan.toInt(ab[2]),bClose)];
+    }
+    function readPatArms(c:C,src:int[],bOpen:int,bClose:int,enums:TagEnum[],arms:PatArm[]):int[] {
+        let enIdx=-1;let anyBlock=0;let anyExpr=0;
+        let q=TagScan.skipWs(src,bOpen+1,bClose);
+        while(q<bClose){
+            let r=this.readOnePatArm(c,src,q,bClose,enums,arms);
+            if(r[0]==1){anyBlock=1;}else{anyExpr=1;}
+            let last=arms[arms.length-1].pat;
+            if(last.kind==2){
+                if(enIdx>=0 && enIdx!=last.enumIdx){Context.failAt(c,343,last.pos);}
+                enIdx=last.enumIdx;
+            }
+            q=r[1];
+        }
+        if(anyBlock==1 && anyExpr==1){Context.failAt(c,343,bOpen);}
+        return [enIdx,anyBlock];
+    }
+    private function parseVariantArgs(c:C,src:int[],openAt:int,closeAt:int,enums:TagEnum[],enIdx:int,vIdx:int):TagPat[] {
+        let subs:TagPat[]=[];
+        let fields=enums[enIdx].variants[vIdx].fields;
+        let p=TagScan.skipWs(src,openAt+1,closeAt);
+        while(p<closeAt){
+            let q=TagScan.scanComma(src,p,closeAt);
+            subs.push(this.parsePat(c,src,p,q,enums));
+            p=q<closeAt && src[q]==44?TagScan.skipWs(src,q+1,closeAt):q;
+        }
+        if(subs.length!=fields.length){Context.failAt(c,344,openAt);}
+        for(let i=0;i<subs.length;i++){
+            if(subs[i].kind==2 && enums[subs[i].enumIdx].name!=fields[i].ty){Context.failAt(c,132,subs[i].pos);}
+        }
+        return subs;
+    }
+    private function parseVariantPat(c:C,src:int[],p:int,end:int,enums:TagEnum[],n1:string,w1:int):TagPat {
+        let ei=TagScan.findEnum(enums,n1);
+        if(ei<0){Context.failAt(c,343,p);}
+        let q=TagScan.skipWs(src,w1,end);
+        if(q>=end || src[q]!=46){Context.failAt(c,343,q);}
+        let q2=TagScan.skipWs(src,q+1,end);
+        let w2=TagScan.wordEnd(src,q2,end);
+        let vi=TagScan.findVariant(enums[ei],TagScan.sliceText(src,q2,w2));
+        if(vi<0){Context.failAt(c,341,q2);}
+        let q3=TagScan.skipWs(src,w2,end);
+        let subs:TagPat[]=[];
+        if(q3<end && src[q3]==40){
+            let closeAt=TagScan.findBalanced(src,q3,end,40,41);
+            if(closeAt<0){Context.failAt(c,101,q3);}
+            subs=this.parseVariantArgs(c,src,q3,closeAt,enums,ei,vi);
+            return {kind:2,name:"",enumIdx:ei,variantIdx:vi,subs:subs,pos:p};
+        }
+        if(enums[ei].variants[vi].fields.length!=0){Context.failAt(c,344,p);}
+        return {kind:2,name:"",enumIdx:ei,variantIdx:vi,subs:subs,pos:p};
+    }
+    function parsePat(c:C,src:int[],p0:int,end0:int,enums:TagEnum[]):TagPat {
+        let p=TagScan.skipWs(src,p0,end0);
+        let w=TagScan.wordEnd(src,p,end0);
+        if(w==p){Context.failAt(c,343,p);}
+        let n1=TagScan.sliceText(src,p,w);
+        if(n1=="_"){return {kind:0,name:"",enumIdx:-1,variantIdx:-1,subs:[],pos:p};}
+        let q=TagScan.skipWs(src,w,end0);
+        if(q<end0 && src[q]==46){return this.parseVariantPat(c,src,p,end0,enums,n1,w);}
+        return {kind:1,name:n1,enumIdx:-1,variantIdx:-1,subs:[],pos:p};
+    }
+    private function collectBindNames(c:C,pat:TagPat,seen:string[]):void {
+        if(pat.kind==1){
+            for(s of seen){if(s==pat.name){Context.failAt(c,343,pat.pos);}}
+            seen.push(pat.name);return;
+        }
+        for(sub of pat.subs){this.collectBindNames(c,sub,seen);}
+    }
+    function checkBinds(c:C,arms:PatArm[]):void {
+        for(a of arms){
+            let seen:string[]=[];
+            this.collectBindNames(c,a.pat,seen);
+        }
+    }
+    private function variantColTypes(enums:TagEnum[],enIdx:int,vIdx:int):int[] {
+        let out:int[]=[];
+        for(f of enums[enIdx].variants[vIdx].fields){
+            out.push(TagScan.findEnum(enums,f.ty));
+        }
+        return out;
+    }
+    private function specializeRow(row:TagPat[],enIdx:int,vIdx:int,arity:int):TagPat[] {
+        let head=row[0];let out:TagPat[]=[];
+        if(head.kind<=1){
+            let dummy:TagPat={kind:0,name:"",enumIdx:-1,variantIdx:-1,subs:[],pos:head.pos};
+            for(let k=0;k<arity;k++){out.push(dummy);}
+        }else if(head.enumIdx==enIdx && head.variantIdx==vIdx){
+            for(sub of head.subs){out.push(sub);}
+        }else{return [];}
+        for(let i=1;i<row.length;i++){out.push(row[i]);}
+        return out;
+    }
+    private function specialize(matrix:TagPat[][],enIdx:int,vIdx:int,arity:int):TagPat[][] {
+        let out:TagPat[][]=[];
+        for(row of matrix){
+            let head=row[0];
+            if(head.kind<=1 || (head.enumIdx==enIdx && head.variantIdx==vIdx)){
+                out.push(this.specializeRow(row,enIdx,vIdx,arity));
+            }
+        }
+        return out;
+    }
+    private function tailRows(matrix:TagPat[][]):TagPat[][] {
+        let out:TagPat[][]=[];
+        for(row of matrix){
+            if(row[0].kind<=1){
+                let nr:TagPat[]=[];
+                for(let i=1;i<row.length;i++){nr.push(row[i]);}
+                out.push(nr);
+            }
+        }
+        return out;
+    }
+    private function covers(enums:TagEnum[],matrix:TagPat[][],cols:int[]):bool {
+        if(matrix.length==0){return false;}
+        if(cols.length==0){return true;}
+        let ct=cols[0];
+        if(ct<0){return this.covers(enums,this.tailRows(matrix),cols.slice(1,cols.length));}
+        let en=enums[ct];
+        for(let v=0;v<en.variants.length;v++){
+            let fCols=this.variantColTypes(enums,ct,v);
+            let nextCols:int[]=[];
+            for(fc of fCols){nextCols.push(fc);}
+            for(let i=1;i<cols.length;i++){nextCols.push(cols[i]);}
+            let sub=this.specialize(matrix,ct,v,fCols.length);
+            if(!this.covers(enums,sub,nextCols)){return false;}
+        }
+        return true;
+    }
+    function checkExhaustive(c:C,enums:TagEnum[],enIdx:int,arms:PatArm[],matchPos:int):void {
+        let matrix:TagPat[][]=[];
+        for(a of arms){matrix.push([a.pat]);}
+        if(!this.covers(enums,matrix,[enIdx])){Context.failAt(c,342,matchPos);}
+    }
+    function collect(enums:TagEnum[],pat:TagPat,scrut:string,scrutTy:string,out:PatBind):void {
+        if(pat.kind==0){return;}
+        if(pat.kind==1){
+            out.names.push(pat.name);out.exprs.push(scrut);out.tys.push(scrutTy);return;
+        }
+        let en=enums[pat.enumIdx];let vr=en.variants[pat.variantIdx];
+        let cond=en.hasPayload?(scrut+".__pg_tag=="+vr.tag):(scrut+"=="+en.name+"."+vr.name);
+        out.conds.push(cond);
+        for(let i=0;i<vr.fields.length;i++){
+            let f=vr.fields[i];let expr=scrut+"."+f.fieldName;
+            let sub=f.nullable?("("+expr+" as "+f.ty+")"):expr;
+            this.collect(enums,pat.subs[i],sub,f.ty,out);
+        }
+    }
+    function formatLets(b:PatBind):string {
+        let out="";
+        for(let i=0;i<b.names.length;i++){out=out+"let "+b.names[i]+":"+b.tys[i]+"="+b.exprs[i]+";";}
+        return out;
+    }
+    function applyExprBinds(body:string,b:PatBind):string {
+        if(b.names.length==0){return body;}
+        if(body.indexOf("=>")<0){return TagScan.substBindings(body,b.names,b.exprs);}
+        let ps:string[]=[];
+        for(let i=0;i<b.names.length;i++){ps.push(b.names[i]+":"+b.tys[i]);}
+        return "(("+ps.join(",")+")=>"+body+")("+b.exprs.join(",")+")";
+    }
+}
+export {TagPat,PatArm,PatBind,TagPatScan}

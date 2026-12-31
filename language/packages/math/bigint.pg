@@ -1,0 +1,213 @@
+// Signed magnitude, least significant limb first. A limb holds 15 bits,
+// so a product plus the previous limb and carry fits in a signed int.
+// Only local scratch arrays are mutated. Zero has no limbs and no sign.
+struct bigint { negative:bool, limbs:int[] }
+struct BigDivision { quotient:bigint, remainder:bigint }
+component BigInt {
+    private function trim(a:int[]):void {
+        while(a.length>0 && a[a.length-1]==0){a.pop();}
+    }
+    private function finish(neg:bool,a:int[]):bigint {
+        this.trim(a);
+        return {negative:neg && a.length>0,limbs:a};
+    }
+    function zero():bigint {return {negative:false,limbs:[]};}
+    function isZero(x:bigint):bool {return x.limbs.length==0;}
+    function negate(x:bigint):bigint {
+        return {negative:!x.negative && !this.isZero(x),limbs:x.limbs};
+    }
+    private function digit(c:int):int {
+        if(c>=48 && c<=57){return c-48;}
+        if(c>=65 && c<=90){return c-55;}
+        if(c>=97 && c<=122){return c-87;}
+        return 99;
+    }
+    private function scale(a:int[],base:int,initial:int):void {
+        let carry=initial;
+        let i=0;
+        while(i<a.length){
+            let v=a[i]*base+carry;
+            a[i]=v&32767;
+            carry=v/32768;
+            i=i+1;
+        }
+        if(carry>0){a.push(carry);}
+    }
+    private function space(c:int):bool {
+        return c==32 || (c>=9 && c<=13) || c==160 || c==65279 || c==5760 ||
+            (c>=8192 && c<=8202) || c==8232 || c==8233 || c==8239 || c==8287 || c==12288;
+    }
+    function fromNumber(n:decimal):bigint {
+        let x=n<0.0 ? -n : n;
+        if(x!=x || x==1.0/0.0){throw "Expected a finite integer";}
+        let bit=1.0;
+        while(bit<=x/2.0){bit=bit*2.0;}
+        let out:int[]=[];
+        while(bit>=1.0){
+            if(x>=bit){this.scale(out,2,1);x=x-bit;}
+            else{this.scale(out,2,0);}
+            bit=bit/2.0;
+        }
+        if(x!=0.0){throw "Expected an integer";}
+        return this.finish(n<0.0,out);
+    }
+    function parse(text:string):bigint {
+        let i=0;
+        let end=text.length;
+        while(i<end && this.space(text[i])){i=i+1;}
+        while(i<end && this.space(text[end-1])){end=end-1;}
+        if(i==end){return this.zero();}
+        let neg=text[i]==45;
+        let base=10;
+        if(neg || text[i]==43){i=i+1;}
+        else if(i+1<end && text[i]==48){
+            let prefix=text[i+1]|32;
+            if(prefix==120){base=16;}
+            if(prefix==111){base=8;}
+            if(prefix==98){base=2;}
+            if(base!=10){i=i+2;}
+        }
+        if(i==end){throw "Missing bigint digits";}
+        let a:int[]=[];
+        while(i<end){
+            let digit=this.digit(text[i]);
+            if(digit>=base){throw "Invalid bigint digit";}
+            this.scale(a,base,digit);
+            i=i+1;
+        }
+        return this.finish(neg,a);
+    }
+    private function reduce(a:int[],base:int):int {
+        let i=a.length;
+        let carry=0;
+        while(i>0){
+            i=i-1;
+            let v=carry*32768+a[i];
+            a[i]=v/base;
+            carry=v%base;
+        }
+        this.trim(a);
+        return carry;
+    }
+    function format(x:bigint,base:int):string {
+        if(base<2 || base>36){throw "Bigint radix must be between 2 and 36";}
+        if(this.isZero(x)){return "0";}
+        let alphabet="0123456789abcdefghijklmnopqrstuvwxyz";
+        let a=x.limbs.slice(0,x.limbs.length);
+        let out:string[]=[];
+        while(a.length>0){
+            let digit=this.reduce(a,base);
+            out.push(alphabet.slice(digit,digit+1));
+        }
+        if(x.negative){out.push("-");}
+        let i=0;
+        while(i<out.length/2){
+            let j=out.length-i-1;
+            let tmp=out[i];out[i]=out[j];out[j]=tmp;
+            i=i+1;
+        }
+        return out.join("");
+    }
+    function text(x:bigint):string {return this.format(x,10);}
+    private function order(a:int[],b:int[]):int {
+        if(a.length<b.length){return -1;}
+        if(a.length>b.length){return 1;}
+        let i=a.length;
+        while(i>0){
+            i=i-1;
+            if(a[i]<b[i]){return -1;}
+            if(a[i]>b[i]){return 1;}
+        }
+        return 0;
+    }
+    function compare(x:bigint,y:bigint):int {
+        if(x.negative!=y.negative){return x.negative ? -1 : 1;}
+        let c=this.order(x.limbs,y.limbs);
+        return x.negative ? -c : c;
+    }
+    private function subtract(a:int[],b:int[]):void {
+        let i=0;
+        let borrow=0;
+        while(i<b.length || borrow!=0){
+            let v=a[i]-borrow;
+            if(i<b.length){v=v-b[i];}
+            borrow=v<0 ? 1 : 0;
+            a[i]=v&32767;
+            i=i+1;
+        }
+        this.trim(a);
+    }
+    function add(x:bigint,y:bigint):bigint {
+        if(this.order(x.limbs,y.limbs)<0){return this.add(y,x);}
+        let a=x.limbs.slice(0,x.limbs.length);
+        let b=y.limbs;
+        if(x.negative!=y.negative){this.subtract(a,b);}
+        else{
+            let i=0;
+            let carry=0;
+            while(i<b.length || carry!=0){
+                if(i==a.length){a.push(0);}
+                let v=a[i]+carry;
+                if(i<b.length){v=v+b[i];}
+                a[i]=v&32767;
+                carry=v/32768;
+                i=i+1;
+            }
+        }
+        return this.finish(x.negative,a);
+    }
+    function sub(x:bigint,y:bigint):bigint {return this.add(x,this.negate(y));}
+    function mul(x:bigint,y:bigint):bigint {
+        if(this.isZero(x) || this.isZero(y)){return this.zero();}
+        let a=x.limbs;
+        let b=y.limbs;
+        let out:int[]=arrayFill(a.length+b.length,0);
+        let i=0;
+        while(i<a.length){
+            let j=0;
+            let carry=0;
+            while(j<b.length){
+                let v=a[i]*b[j]+out[i+j]+carry;
+                out[i+j]=v&32767;
+                carry=v/32768;
+                j=j+1;
+            }
+            out[i+b.length]=carry;
+            i=i+1;
+        }
+        return this.finish(x.negative!=y.negative,out);
+    }
+    function divRem(x:bigint,y:bigint):BigDivision {
+        if(this.isZero(y)){throw "Bigint division by zero";}
+        let i=x.limbs.length;
+        let q:int[]=arrayFill(i,0);
+        let r:int[]=[];
+        while(i>0){
+            i=i-1;
+            let mask=16384;
+            while(mask>0){
+                this.scale(r,2,(x.limbs[i]&mask)==0 ? 0 : 1);
+                if(this.order(r,y.limbs)>=0){
+                    this.subtract(r,y.limbs);
+                    q[i]=q[i]+mask;
+                }
+                mask=mask/2;
+            }
+        }
+        return {quotient:this.finish(x.negative!=y.negative,q),remainder:this.finish(x.negative,r)};
+    }
+    function div(x:bigint,y:bigint):bigint {return this.divRem(x,y).quotient;}
+    function rem(x:bigint,y:bigint):bigint {return this.divRem(x,y).remainder;}
+    function pow(x:bigint,y:bigint):bigint {
+        if(y.negative){throw "Negative bigint exponent";}
+        let n=y.limbs.slice(0,y.limbs.length);
+        let result=this.parse("1");
+        let factor=x;
+        while(n.length>0){
+            if(this.reduce(n,2)==1){result=this.mul(result,factor);}
+            if(n.length>0){factor=this.mul(factor,factor);}
+        }
+        return result;
+    }
+}
+export {bigint,BigDivision,BigInt}

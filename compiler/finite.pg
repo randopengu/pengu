@@ -1,0 +1,54 @@
+// A record needs every field. A union only needs one constructible branch.
+// Propagate from leaves through reverse edges, never assuming that a cycle
+// is itself a value. Arrays can always be empty.
+struct FiniteGraph { records:int, pending:int[], parents:int[][] }
+component Finite {
+    function make(records:int,sums:int):FiniteGraph {
+        let pending=arrayFill(records+sums,0);
+        let parents:int[][]=[];
+        let i=0;
+        while(i<pending.length){
+            if(i>=records){pending[i]=1;}
+            parents.push([]);i=i+1;
+        }
+        return {records:records,pending:pending,parents:parents};
+    }
+    function depend(g:FiniteGraph,owner:int,child:int):void {
+        if(child<0){
+            if(owner>=g.records){g.pending[owner]=0;}
+            return;
+        }
+        if(owner<g.records){g.pending[owner]=g.pending[owner]+1;}
+        g.parents[child].push(owner);
+    }
+    function resolve(g:FiniteGraph,queue:int[],id:int):void {
+        if(g.pending[id]==0){return;}
+        g.pending[id]=g.pending[id]-1;
+        if(g.pending[id]==0){queue.push(id);}
+    }
+    function blocked(g:FiniteGraph):int {
+        let queue:int[]=[];
+        let i=0;
+        while(i<g.pending.length){
+            if(g.pending[i]==0){queue.push(i);}
+            i=i+1;
+        }
+        let pos=0;
+        while(pos<queue.length){
+            let edges=g.parents[queue[pos]];
+            let j=0;
+            while(j<edges.length){
+                this.resolve(g,queue,edges[j]);
+                j=j+1;
+            }
+            pos=pos+1;
+        }
+        i=0;
+        while(i<g.records){
+            if(g.pending[i]>0){return i;}
+            i=i+1;
+        }
+        return -1;
+    }
+}
+export {FiniteGraph,Finite}

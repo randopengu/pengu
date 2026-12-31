@@ -1,13 +1,29 @@
 import {Signature, Closure} from "../model.pg";
 import {W, Bytes} from "./bytes.pg";
 import {Flow} from "./flow.pg";
+import {Numbers} from "./numbers.pg";
 
 // A closure holds a target index followed by the typed capture slots.
 // One statically typed dispatcher per signature checks the target before
 // unpacking the environment. No JavaScript trampoline or shared scratch.
 component Dispatch {
+    // Function declarations have stable identity even when referenced at
+    // different sites. Lambda evaluations still allocate distinct closures.
+    function named(w:W,id:int):bool {
+        if(w.c.profile!=1){return false;}
+        let target=w.c.ext.closures[id].target;
+        if(w.c.methods[target].name>=1000000){return false;}
+        if(w.refs.length==0){w.refs=arrayFill(w.c.methods.length,0);}
+        if(w.refs[target]==0){
+            w.refs[target]=64+w.data.length;
+            Numbers.raw32(w.data,id);
+        }
+        Bytes.val(w,w.refs[target]);
+        return true;
+    }
     function make(w:W,id:int):void {
         let caps=w.c.ext.closures[id].captures;
+        if(caps.length==0 && this.named(w,id)){return;}
         Bytes.val(w,(caps.length+1)*8);
         Bytes.sys(w,8);
         Bytes.arg(w,34,w.local);

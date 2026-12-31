@@ -14,8 +14,12 @@ import {Text} from "../vm/text.pg";
 import {Reactivity} from "./reactivity.pg";
 import {Report} from "./report.pg";
 import {Raw} from "./raw.pg";
+import {Wire} from "../vm/wire.pg";
+import {Load} from "../image/load.pg";
+import {Model} from "../image/model.pg";
+import {OptionsAPI} from "./options.pg";
 
-struct Server {rt:Session,active:Region,spare:Region,replaced:bool}
+struct Server {rt:Session,active:Region,spare:Region,replaced:bool,image:bool}
 component Protocol {
     function program(j:Json):Program {
         let p=JsonProgram.read(JSON.at(j,"program"));
@@ -49,11 +53,12 @@ component Protocol {
         }
         throw "unknown function";
     }
-    function outcome(w:Writer,rt:Session,t:int,value:long):void {
+    function outcome(w:Writer,rt:Session,t:int,value:long,image:bool):void {
         let r=rt.r;
         Out.raw(w,"{\"value\":");
         r.wire=262144;
         if(t==3 || r.status!=0){Out.raw(w,"null");}
+        else if(image){Wire.write(w,r,t,value);}
         else{Raw.write(w,r,t,value);}
         Out.raw(w,",\"tier\":");Out.text(w,rt.tier);
         Report.number(w,"fuel_left",r.fuel);Report.number(w,"exec_ns",rt.execNs);
@@ -66,18 +71,25 @@ component Protocol {
         }
         Out.byte(w,125);
     }
-    function invoke(w:Writer,rt:Session,j:Json):void {
+    function resolve(s:Server,j:Json):int {
+        if(s.image){return Model.resolve(s.rt.r.p,JSON.key(j,"name"));}
+        return this.lookup(s.rt,j);
+    }
+    function invoke(w:Writer,s:Server,j:Json):void {
+        let rt=s.rt;
         Fields.check(j,["op","name","args","fuel","max_depth"]);
         let fuel=JSON.intKey(j,"fuel");let depth=JSON.intKey(j,"max_depth");
         if(fuel<1 || fuel>1000000000 || depth<1 || depth>64){throw "invalid resource limits";}
-        let id=this.lookup(rt,j);
+        let id=this.resolve(s,j);
         let f=rt.r.p.methods[id];
         if(f.visibility==0){throw "function is internal";}
         Runtime.begin(rt,fuel);
         rt.r.maxDepth=depth;
-        Raw.arguments(rt.r,f,JSON.check(JSON.at(j,"args"),7).items);
+        let args=JSON.check(JSON.at(j,"args"),7).items;
+        if(s.image){Wire.arguments(rt.r,f,args);}
+        else{Raw.arguments(rt.r,f,args);}
         let value=Runtime.invoke(rt,id);
-        this.outcome(w,rt,f.result,value);
+        this.outcome(w,rt,f.result,value,s.image);
     }
     function reload(w:Writer,s:Server,j:Json):void {
         Fields.check(j,["op","program"]);
@@ -94,11 +106,14 @@ component Protocol {
     }
     function request(w:Writer,s:Server,j:Json):bool {
         let op=JSON.key(j,"op");let rt=s.rt;
-        if(op=="invoke"){this.invoke(w,rt,j);return false;}
-        if(op=="reload"){this.reload(w,s,j);return false;}
+        if(op=="invoke"){this.invoke(w,s,j);return false;}
+        if(op=="reload"){
+            if(s.image){throw "image sessions require reopening the image";}
+            this.reload(w,s,j);return false;
+        }
         if(op=="status"){
             Fields.check(j,["op","name"]);
-            Report.status(w,rt,this.lookup(rt,j));return false;
+            Report.status(w,rt,this.resolve(s,j));return false;
         }
         Fields.check(j,["op"]);
         if(op=="stats"){Report.runtime(w,rt);return false;}
@@ -138,19 +153,30 @@ component Protocol {
             }
         }
     }
-    function run():void {
+    function image(args:string[]):Session {
+        if(args.shift()!="--image" || args.length==0){throw "expected --image FILE.pgi";}
+        for(let i=1;i<args.length;i++){
+            let flag=args[i];
+            if(flag=="--arena-mib" || flag=="--jit-ir-mib"){i++;}
+            else if(flag!="--jit" && flag!="--vm"){throw "unknown image session flag "+flag;}
+        }
+        let o=OptionsAPI.parse(args);
+        return Runtime.open(Load.file(o.file),o.arena,o.threshold,o.osr,o.irLimit);
+    }
+    function run(args:string[]):void {
         let input=Line.open(0);let active=Arena.empty();
         Arena.exchange(active);
-        let rt=this.ready(input);
+        let image=args.length>0;
+        let rt=image?this.image(args):this.ready(input);
         Arena.exchange(active);
-        let s:Server={rt:rt,active:active,spare:Arena.empty(),replaced:false};
+        let s:Server={rt:rt,active:active,spare:Arena.empty(),replaced:false,image:image};
         try{this.serve(s,input);}
         finally{Runtime.close(s.rt);Arena.dispose(s.active);}
     }
 }
 component Export {
     function main(argc:int,argv:long):int {
-        try{Protocol.run();return 0;}
+        try{Protocol.run(IO.args(argc,argv));return 0;}
         catch(e){IO.err("pengu-runtime: "+e);return 1;}
         finally{Arena.release(0);}
     }

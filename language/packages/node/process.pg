@@ -12,6 +12,8 @@ component Process {
     wasm function captureAt(command:string,argv:string[],dir:string,clean:bool,input:string,timeoutMs:int):int;
     wasm function captureLines(command:string,argv:string[],lines:string[],timeoutMs:int):int;
     wasm function captureBytes(command:string,argv:string[],input:int[],timeoutMs:int):int;
+    // Write a JSON byte array directly from a captured process. Other valid JSON returns false.
+    wasm function saveByteArray(id:int,path:string):bool;
     wasm function status(id:int):int;
     wasm function stdout(id:int):string;
     wasm function stderr(id:int):string;

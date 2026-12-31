@@ -44,7 +44,7 @@ component Unions {
             return;
         }
         if(this.member(types,ty)>=0){return;}
-        if(types.length>=8 || ty==3){Context.fail(c,340);}
+        if(ty==3){Context.fail(c,340);}
         let i=types.length;
         types.push(ty);
         while(i>0 && types[i-1]>ty){types[i]=types[i-1];i=i-1;}

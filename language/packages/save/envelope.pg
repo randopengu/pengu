@@ -1,0 +1,105 @@
+import {ByteText} from "packages/binary";
+import {CodecDoc,CodecReader,CodecWriter,JsonCodec,PackCodec} from "packages/codec";
+import {SaveChecksum} from "./checksum.pg";
+
+struct SaveEnvelope {
+    magic:string,
+    schemaVersion:int,
+    checksum:string,
+    payload:CodecDoc
+}
+
+// Versioned save-game container with magic tag, schema version, CRC32 integrity
+// check and sequential schema migration across both JSON and binary MessagePack.
+component SaveFormat {
+    private function checkArgs(magic:string,schemaVersion:int):void {
+        if(magic.length==0 || magic.length>16){throw "save: magic length must be 1..16";}
+        if(schemaVersion<1){throw "save: schemaVersion must be >= 1";}
+    }
+    private function writeU32(out:int[],v:int):void {
+        out.push((v>>24)&255);out.push((v>>16)&255);out.push((v>>8)&255);out.push(v&255);
+    }
+    private function readU32(bytes:int[],pos:int):int {
+        return ((bytes[pos]&255)<<24)|((bytes[pos+1]&255)<<16)|((bytes[pos+2]&255)<<8)|(bytes[pos+3]&255);
+    }
+    function encodeJson(magic:string,schemaVersion:int,payload:CodecDoc):string {
+        this.checkArgs(magic,schemaVersion);
+        let body=JsonCodec.fromDoc(payload);
+        let sum=SaveChecksum.crc32Hex(ByteText.encode(body));
+        return "{\"magic\":"+JsonCodec.fromDoc(this.strDoc(magic))+
+            ",\"schema_version\":"+schemaVersion+
+            ",\"crc32\":\""+sum+
+            "\",\"payload\":"+body+"}";
+    }
+    private function strDoc(s:string):CodecDoc {
+        let w=CodecWriter();w.writeString(s);return w.finish();
+    }
+    function decodeJson(text:string,expectedMagic:string):SaveEnvelope {
+        let doc=JsonCodec.toDoc(text);
+        let r=CodecReader.open(doc);
+        CodecReader.denyUnknown(r,["magic","schema_version","crc32","payload"]);
+        let magic=CodecReader.strField(r,"magic");
+        if(magic!=expectedMagic){throw "save: magic mismatch, got \""+magic+"\"";}
+        let version=CodecReader.intField(r,"schema_version");
+        if(version<1){throw "save: invalid schema_version "+version;}
+        let expectedSum=CodecReader.strField(r,"crc32");
+        let pCursor=CodecReader.field(r,"payload");
+        let payload=this.extractSubtree(doc,pCursor.id);
+        let actualSum=SaveChecksum.crc32Hex(ByteText.encode(JsonCodec.fromDoc(payload)));
+        if(actualSum!=expectedSum){throw "save: crc32 mismatch (corrupted or tampered save)";}
+        return {magic:magic,schemaVersion:version,checksum:actualSum,payload:payload};
+    }
+    private function extractSubtree(doc:CodecDoc,rootId:int):CodecDoc {
+        let nodes=doc.nodes.slice();
+        return {nodes:nodes,root:rootId};
+    }
+    // Binary frame: [u8 magicLen][magic utf8][u32be schemaVersion][u32be crc32][u32be bodyLen][msgpack bytes]
+    function encodeBinary(magic:string,schemaVersion:int,payload:CodecDoc):int[] {
+        this.checkArgs(magic,schemaVersion);
+        let magicBytes=ByteText.encode(magic);
+        let body=PackCodec.fromDoc(payload);
+        let crc=SaveChecksum.crc32Bytes(body);
+        let out:int[]=[magicBytes.length];
+        for(b of magicBytes){out.push(b);}
+        this.writeU32(out,schemaVersion);
+        this.writeU32(out,crc);
+        this.writeU32(out,body.length);
+        for(b of body){out.push(b);}
+        return out;
+    }
+    function decodeBinary(bytes:int[],expectedMagic:string):SaveEnvelope {
+        ByteText.check(bytes);
+        if(bytes.length<13){throw "save: truncated binary header";}
+        let mlen=bytes[0];
+        if(mlen<1 || mlen>16 || bytes.length<1+mlen+12){throw "save: invalid binary header";}
+        let magic=ByteText.decode(bytes.slice(1,1+mlen));
+        if(magic!=expectedMagic){throw "save: magic mismatch, got \""+magic+"\"";}
+        let off=1+mlen;
+        let version=this.readU32(bytes,off);
+        if(version<1){throw "save: invalid schema_version "+version;}
+        let expectedCrc=this.readU32(bytes,off+4);
+        let bodyLen=this.readU32(bytes,off+8);
+        let bodyStart=off+12;
+        if(bodyLen<0 || bodyStart+bodyLen!=bytes.length){throw "save: binary payload length mismatch";}
+        let body=bytes.slice(bodyStart,bytes.length);
+        let actualCrc=SaveChecksum.crc32Bytes(body);
+        if(actualCrc!=expectedCrc){throw "save: crc32 mismatch (corrupted or tampered save)";}
+        let payload=PackCodec.toDoc(body);
+        return {magic:magic,schemaVersion:version,checksum:SaveChecksum.hex32(actualCrc),payload:payload};
+    }
+    function migrate(env:SaveEnvelope,targetVersion:int,step:(int,CodecDoc)=>CodecDoc):SaveEnvelope {
+        if(env.schemaVersion>targetVersion){
+            throw "save: cannot downgrade schema from "+env.schemaVersion+" to "+targetVersion;
+        }
+        let v=env.schemaVersion;
+        let cur=env.payload;
+        while(v<targetVersion){
+            cur=step(v,cur);
+            v++;
+        }
+        let body=PackCodec.fromDoc(cur);
+        return {magic:env.magic,schemaVersion:v,checksum:SaveChecksum.crc32Hex(body),payload:cur};
+    }
+}
+
+export {SaveEnvelope,SaveFormat}

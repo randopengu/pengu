@@ -1,0 +1,85 @@
+import {C, Method} from "../context.pg";
+import {Functions} from "../functions.pg";
+import {W, Bytes} from "./bytes.pg";
+import {NamesWasm} from "./symbols.pg";
+
+// A promise points at four words following the array length. The settled
+// exception is at +4; the raw scalar or object address is at +12.
+// A suspended routine never leaves an exception in another stack's slot.
+component PromiseWasm {
+    function digits(w:W,n:int):void {
+        if(n>=10){this.digits(w,n/10);}
+        w.out.push(48+n%10);
+    }
+    function named(w:W,prefix:string,id:int):void {
+        let at=Bytes.begin(w);
+        Bytes.ascii(w,prefix);
+        this.digits(w,id);
+        Bytes.close(w,at);
+    }
+    function imported(w:W,f:Method):void {
+        Bytes.name(w,"env");
+        if(f.host== -5){Bytes.name(w,"pengu:wait");return;}
+        let id= -1-f.aux;
+        let callee=w.c.methods[id];
+        if(callee.host==0){this.named(w,"pengu:launch:",id);return;}
+        let at=Bytes.begin(w);
+        Bytes.ascii(w,"pengu:host:");
+        this.digits(w,callee.res);
+        w.out.push(58);
+        if(callee.owner!=0){NamesWasm.ident(w,callee.owner);w.out.push(95);}
+        NamesWasm.ident(w,callee.name);
+        Bytes.close(w,at);
+    }
+    // Each launched guest needs an entry with a result pointer. Several
+    // calls and waits for the same function share a single entry.
+    function bind(c:C):void {
+        let i=0;
+        while(i<c.methods.length){
+            let m=c.methods[i];
+            if(m.host== -4){
+                let id= -1-m.aux;
+                if(c.methods[id].host==0){
+                    let f=Functions.fresh(c,0);
+                    f.types=[1].concat(m.types);
+                    f.flavor=11;f.aux=id;
+                    c.methods.push(f);
+                }
+            }
+            i=i+1;
+        }
+    }
+    function entries(w:W,emit:bool):int {
+        let count=0;
+        let i=0;
+        while(i<w.c.methods.length){
+            let f=w.c.methods[i];
+            if(f.flavor==11){
+                count=count+1;
+                if(emit){
+                    this.named(w,"__pengu_promise_",f.aux);
+                    Bytes.arg(w,0,w.index[i]);
+                }
+            }
+            i=i+1;
+        }
+        return count;
+    }
+    function run(w:W,id:int):void {
+        let f=w.c.methods[id];
+        w.out.push(0);
+        if(f.res!=3){Bytes.get(w,0);}
+        let i=0;
+        while(i<f.types.length){Bytes.get(w,i+1);i=i+1;}
+        Bytes.call(w,id);
+        if(f.res!=3){Bytes.transfer(w,f.res,true,12);}
+        Bytes.get(w,0);Bytes.arg(w,35,1);Bytes.transfer(w,1,true,4);
+        Bytes.val(w,0);Bytes.arg(w,36,1);
+    }
+    function resume(w:W,res:int):void {
+        Bytes.arg(w,34,w.local);
+        Bytes.transfer(w,1,false,4);Bytes.arg(w,36,1);
+        if(res!=3){Bytes.get(w,w.local);Bytes.transfer(w,res,false,12);}
+    }
+}
+export {PromiseWasm}

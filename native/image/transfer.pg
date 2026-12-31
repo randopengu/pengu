@@ -128,7 +128,14 @@ component Transfer {
         Check.pop(a,1);Check.pop(a,t);Check.pop(a,1);Check.pop(a,t);
         Check.push(a,6);
     }
+    function math(a:Stack,id:int):void {
+        if(id>50){throw "invalid numeric intrinsic";}
+        if(id==40 || id==41 || (id>=48 && id<=50)){Check.pop(a,6);}
+        Check.pop(a,6);
+        Check.push(a,6);
+    }
     function intrinsic(a:Stack,id:int):void {
+        if(id>=38){this.math(a,id);return;}
         if(id==24 || id==35){this.vector(a,id==24?1001:1005);return;}
         if(id>=25){this.port(a,id);return;}
         if(id<0){throw "invalid numeric intrinsic";}

@@ -1,0 +1,21 @@
+// A single-assignment signal. Keep the typed result in guest memory.
+component NodeDeferred {
+    wasm function open():int;
+    wasm function resolve(id:int):bool;
+    wasm function reject(id:int,message:string):void;
+    async wasm function wait(id:int):void;
+    wasm function timer(fn:()=>void,ms:decimal):int;
+    wasm function cancel(token:int):void;
+    wasm function timeout(fn:()=>void,ms:decimal):void;
+    wasm function immediate(fn:()=>void):void;
+    wasm function microtask(fn:()=>void):void;
+
+    async function create(executor:(()=>void,(string)=>void)=>void):void {
+        const id=this.open();
+        try {
+            executor(()=>{this.resolve(id);},(reason)=>{this.reject(id,reason);});
+        } catch(reason){this.reject(id,reason);}
+        await this.wait(id);
+    }
+}
+export {NodeDeferred}

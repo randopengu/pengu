@@ -1,5 +1,7 @@
+import {Finite} from "./finite.pg";
 import {C, Context, Method} from "./context.pg";
 import {Instructions} from "./instructions.pg";
+import {ModelTable} from "./model.pg";
 
 // The same restrictions apply to portable Wasm and the native scheduler.
 // Dynamic state access or a call would make a kernel unsafe to isolate.
@@ -83,7 +85,80 @@ component Checks {
         i=0;
         while(i<c.stateCount){this.visit(c,edges,active,i);i=i+1;}
     }
+    function nullableSum(c:C,ty:int):bool {
+        if(!ModelTable.unionType(ty)){return false;}
+        let items=c.ext.sums[ty-30000];
+        let i=0;
+        while(i<items.length){if(items[i]==7){return true;}i=i+1;}
+        return false;
+    }
+    function walkType(c:C,ty:int,recState:int[],sumState:int[],depth:int):void {
+        if(depth>=20){Context.fail(c,345);}
+        if(ty>=100 && ty<100+c.shapes.length){this.walkRecord(c,ty-100,recState,sumState,depth);return;}
+        if(ModelTable.unionType(ty) && !this.nullableSum(c,ty)){
+            this.walkSum(c,ty-30000,recState,sumState,depth);
+        }
+    }
+    function walkRecord(c:C,id:int,recState:int[],sumState:int[],depth:int):void {
+        if(recState[id]!=0){return;}
+        recState[id]=1;
+        let fields=c.shapes[id].fields;
+        let i=0;
+        while(i<fields.length){
+            this.walkType(c,fields[i].ty,recState,sumState,depth+1);
+            i=i+1;
+        }
+        recState[id]=2;
+    }
+    function walkSum(c:C,id:int,recState:int[],sumState:int[],depth:int):void {
+        if(sumState[id]!=0){return;}
+        sumState[id]=1;
+        let items=c.ext.sums[id];
+        let i=0;
+        while(i<items.length){
+            this.walkType(c,items[i],recState,sumState,depth+1);
+            i=i+1;
+        }
+        sumState[id]=2;
+    }
+    function child(c:C,ty:int):int {
+        if(ty>=100 && ty<100+c.shapes.length){return ty-100;}
+        if(ModelTable.unionType(ty)){return c.shapes.length+ty-30000;}
+        return -1;
+    }
+    function finite(c:C):void {
+        let n=c.shapes.length;
+        let g=Finite.make(n,c.ext.sums.length);
+        let i=0;
+        while(i<n){
+            let fields=c.shapes[i].fields;
+            let j=0;
+            while(j<fields.length){
+                Finite.depend(g,i,this.child(c,fields[j].ty));j=j+1;
+            }
+            i=i+1;
+        }
+        i=0;
+        while(i<c.ext.sums.length){
+            let items=c.ext.sums[i];
+            let j=0;
+            while(j<items.length){
+                Finite.depend(g,n+i,this.child(c,items[j]));j=j+1;
+            }
+            i=i+1;
+        }
+        let id=Finite.blocked(g);
+        if(id>=0){c.unit=c.shapes[id].unit;c.pos=0;Context.fail(c,345);}
+    }
+    function records(c:C):void {
+        this.finite(c);
+        let recState:int[]=arrayFill(c.shapes.length,0);
+        let sumState:int[]=arrayFill(c.ext.sums.length,0);
+        let i=0;
+        while(i<c.shapes.length){this.walkRecord(c,i,recState,sumState,0);i=i+1;}
+    }
     function validate(c:C):void {
+        this.records(c);
         let i=0;
         while(i<c.ext.kernels.length){
             this.task(c,c.methods[c.ext.kernels[i]]);
@@ -92,7 +167,10 @@ component Checks {
         if(c.ext.parallel!=0){
             i=0;
             while(i<c.methods.length){
-                if(c.methods[i].tasks){this.task(c,c.methods[i]);}
+                // Only the legacy task coordinator runs under kernel restrictions.
+                // Every submitted kernel was checked independently above.
+                let f=c.methods[i];
+                if(f.tasks && f.flavor!=9){this.task(c,f);}
                 i=i+1;
             }
         }

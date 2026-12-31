@@ -1,0 +1,23 @@
+import {FilePort} from "packages/streams/port";
+import {ByteText} from "packages/binary";
+
+component PathTest {
+    function resolve(name:string):string {
+        let bytes=FilePort.resolvePath(name);
+        if(bytes[0]<0){return FilePort.error()+" (os error "+(-bytes[0])+")";}
+        return ByteText.decode(bytes);
+    }
+    function read(name:string):string {
+        let data=FilePort.readTextBytes(name);
+        if(data.length==0){return "";}
+        if(data[0]==-2147483647){return FilePort.error();}
+        if(data[0]<0){return FilePort.error()+" (os error "+(-data[0])+")";}
+        return ByteText.decode(data);
+    }
+    function change(name:string):string {
+        let status=FilePort.setDirectory(name);
+        if(status<0){return FilePort.error()+" (os error "+(-status)+")";}
+        return this.resolve(".");
+    }
+}
+export {PathTest}

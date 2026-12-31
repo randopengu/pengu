@@ -95,8 +95,43 @@ component Numeric {
         if(t==8){return this.singleMath(k,bridgeF32Bits(bridgeNarrow(a)),bridgeF32Bits(bridgeNarrow(b)));}
         return this.integer(r,k,t,a,b);
     }
+    private function u64Msb(x:long):int {
+        let m=x;let r=0;
+        let hiMask:long=bridgeI64Bits(-1,0);
+        if((m&hiMask)!=0){r+=32;m=(m>>32)&bridgeI64Bits(0,-1);}
+        if((m&bridgeI64Bits(0,-65536))!=0){r+=16;m=m>>16;}
+        if((m&65280)!=0){r+=8;m=m>>8;}
+        if((m&240)!=0){r+=4;m=m>>4;}
+        if((m&12)!=0){r+=2;m=m>>2;}
+        return r+((m&2)!=0?1:0);
+    }
+    private function roundMag(mag:long,msb:int,mant:int):long {
+        if(msb<=mant){return mag<<(mant-msb);}
+        let sh=msb-mant;
+        let base=(mag>>sh)&((bridgeI64Bits(0,1)<<(64-sh))-1);
+        let half:long=bridgeI64Bits(0,1)<<(sh-1);
+        let guard=(mag&half)!=0;
+        let sticky=(mag&(half-1))!=0;
+        return (guard && (sticky || (base&1)!=0))?base+1:base;
+    }
+    private function i64ToFloatBits(x:long,mant:int,bias:int):long {
+        if(x==0){return 0;}
+        let neg=x<0;
+        let mag=neg?-x:x;
+        let msb=this.u64Msb(mag);
+        let exp=msb+bias;
+        let sig=this.roundMag(mag,msb,mant);
+        if(sig>=(bridgeI64Bits(0,2)<<mant)){sig=sig>>1;exp=exp+1;}
+        let frac=sig&((bridgeI64Bits(0,1)<<mant)-1);
+        let sbit:int=neg?-2147483648:0;
+        if(mant==52){
+            return Pointer.number(bridgeF64Bits(sbit|(exp<<20)|bridgeNarrow(frac>>32),bridgeNarrow(frac)));
+        }
+        return bridgeZeroExtend(sbit|(exp<<23)|bridgeNarrow(frac));
+    }
     function cast(a:int,b:int,x:long):long {
         if(b==5){return bridgeSignExtend(bridgeNarrow(x));}
+        if(a==5){return this.i64ToFloatBits(x,b==6?52:23,b==6?1023:127);}
         if(a==1){
             let v:decimal=bridgeNarrow(x);
             if(b==6){return Pointer.number(v);}
@@ -112,7 +147,26 @@ component Numeric {
         if(k==4){return x;}
         if(k==5 || k==12){return bridgeZeroExtend(bridgeNarrow(x));}
         if(k==11){return bridgeZeroExtend(bridgeNarrow(x>>32));}
+        if(k>=38){return this.mathBridge(k,Pointer.real(x),Pointer.real(y));}
         return this.floatBridge(k,Pointer.real(x),Pointer.real(y));
+    }
+    function mathBridge64(k:int,x:decimal,y:decimal):long {
+        if(k==44){return Pointer.number(bridgeF64Sin(x));}
+        if(k==45){return Pointer.number(bridgeF64Cos(x));}
+        if(k==46){return Pointer.number(bridgeF64Asin(x));}
+        if(k==47){return Pointer.number(bridgeF64Acos(x));}
+        if(k==48){return Pointer.number(bridgeF64Atan2(x,y));}
+        return Pointer.number(bridgeF64Powf(x,y));
+    }
+    function mathBridge(k:int,x:decimal,y:decimal):long {
+        if(k==50){return Pointer.number(bridgeF32Atan2(x,y));}
+        if(k>=44){return this.mathBridge64(k,x,y);}
+        if(k==38){return Pointer.number(bridgeF32Sin(x));}
+        if(k==39){return Pointer.number(bridgeF32Cos(x));}
+        if(k==40){return Pointer.number(bridgeF32Hypot(x,y));}
+        if(k==41){return Pointer.number(bridgeF32Powf(x,y));}
+        if(k==42){return Pointer.number(bridgeF32Asin(x));}
+        return Pointer.number(bridgeF32Exp(x));
     }
     function floatBridge(k:int,x:decimal,y:decimal):long {
         if(k==6){return Pointer.number(bridgeRoundF32(x));}

@@ -5,6 +5,10 @@ export async function loadPenguSession(load,bytes,device={}) {
   const imports=Object.create(null);
   for(const {module:ns,name} of WebAssembly.Module.imports(module)){
     if(ns!=='env'||!name.startsWith('Media_'))continue;
+    if(/^Media_save(Load|Read|Begin|Write|Commit)$/.test(name)&&!device[name]){
+      imports[name]=()=>-1;
+      continue;
+    }
     imports[name]=device[name]??(()=>{throw Error('Device service unavailable: '+name);});
   }
   const runtime=await load(module,undefined,{imports});
@@ -20,6 +24,13 @@ export async function loadPenguSession(load,bytes,device={}) {
   const session={words};
   for(const [key,value] of Object.entries(api)){
     if(key.startsWith('Session_'))session[key.slice(8)]=value;
+  }
+  // These entry points accept scalars only. The host reacquires array
+  // views with words() after each callback. Never move a live stack.
+  const collect=api.__pengu_collect;
+  if(collect)for(const name of ['step','advance','pump']){
+    const call=session[name];
+    if(call)session[name]=(...args)=>{collect();return call(...args);};
   }
   return session;
 }

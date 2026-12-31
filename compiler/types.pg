@@ -9,6 +9,9 @@ component Types {
     function functionType(c:C):int {
         let args:int[]=[];
         while(!Context.eat(c,41)){
+            if(Context.identifier(Context.peek(c)) && c.tok[c.pos+1]==58){
+                Context.take(c);Context.need(c,58);
+            }
             args.push(this.read(c,false));
             if(Context.peek(c)!=41){Context.need(c,44);}
         }
@@ -43,12 +46,20 @@ component Types {
     // Copies preserve the source offset of each token.
     function source(c:C,key:int):int {
         if(c.pos==0 || c.tok[c.pos-1]!=key){return c.unit;}
-        let at=c.at[c.pos-1];
-        if(at<c.ends[c.unit] && (c.unit==0 || at>=c.ends[c.unit-1])){return c.unit;}
-        let u=0;
-        while(u<c.ends.length && c.ends[u]<=at){u=u+1;}
-        if(u<c.ends.length && Symbols.find(c,u,key)>=0){return u;}
+        let u=c.unitOf[c.pos-1];
+        if(u!=c.unit && Symbols.find(c,u,key)>=0){return u;}
         return c.unit;
+    }
+    function promise(c:C,ty:int):int {
+        if(!c.web || c.profile!=1 || ty>=50000 || ModelTable.promise(ty)){Context.fail(c,404);}
+        let found=Unions.member(c.ext.promises,ty);
+        if(found>=0){return 45000+found;}
+        if(c.ext.promises.length>=1000){Context.fail(c,404);}
+        c.ext.promises.push(ty);
+        return 44999+c.ext.promises.length;
+    }
+    function promiseName(c:C,k:int):bool {
+        return Context.peek(c)==60 && Names.isKey(c,k,"Promise") && Symbols.find(c,c.unit,k)<0;
     }
     function named(c:C,k:int):int {
         if(!Context.identifier(k)){Context.fail(c,131);}
@@ -57,6 +68,12 @@ component Types {
         let packed=Layouts.imported(c,k);
         if(packed!=0){return packed;}
         if(Names.isKey(c,k,"f32") && Symbols.find(c,c.unit,k)<0){return 8;}
+        if(this.promiseName(c,k)){
+            Context.take(c);
+            let ty=this.read(c,true);
+            Context.need(c,62);
+            return this.promise(c,ty);
+        }
         let s=c.symbols[Symbols.resolve(c,this.source(c,k),k)];
         if(s.target>=100 && s.category!=2){return s.target;}
         if(s.category!=2){Context.fail(c,131);}
@@ -86,8 +103,15 @@ component Types {
             Context.need(c,93);
             ty=ty+1000;
         }
-        if(ty%10000>=5000 || (ty<10000 && ty%1000==3 && (!allowVoid || ty!=3))){Context.fail(c,131);}
+        if(base>=45000 && base<50000){
+            if(ty>=50000){Context.fail(c,131);}
+            return ty;
+        }
+        this.checkArray(c,ty,allowVoid);
         return ty;
+    }
+    function checkArray(c:C,ty:int,allowVoid:bool):void {
+        if(ty%10000>=5000 || (ty<10000 && ty%1000==3 && (!allowVoid || ty!=3))){Context.fail(c,131);}
     }
     function need(c:C,want:int,got:int):void {
         if(want!=got){Context.mismatch(c,132,want,got);}

@@ -55,7 +55,13 @@ component VerifyTests {
         f.code[2]=Fixture.op(13,100,1);Check.reject(p,"field index");
         let e=Model.fields("Route");e.names=["North","South"];p.enums.push(e);
         f.result=20000;f.code=[Fixture.cell(20000,2),r];Check.reject(p,"enum range");
-        f.result=1;f.code=[n,r];p.records[0].types=[1100];Check.reject(p,"recursive record");
+        f.result=1;f.code=[n,r];p.records[0].types=[1100];Verify.program(p);
+        p.records[0].types=[100];Check.reject(p,"direct recursive record","recursive record layout");
+        p.records[0].types=[101];p.records[1].types=[100];Check.reject(p,"mutual recursive record","recursive record layout");
+        let op=Model.fields("Secret");op.names=["id"];op.types=[1];op.opaque=true;p.records.push(op);
+        p.records[0].types=[1101];p.records[1].types=[1000+102];p.methods[0].result=100;
+        Check.reject(p,"recursive opaque leak","opaque instance at public ABI");
+        p.records.pop();p.methods[0].result=1;p.records[0].types=[1100];p.records[1].types=[1];
     }
     function updates():void {
         let p=Fixture.single([Fixture.op(5,1001),Fixture.intValue(0),Fixture.op(46,1001,-1),Fixture.op(9,1001),Fixture.ret()],3);

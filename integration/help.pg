@@ -23,6 +23,7 @@ component Help {
             "  pengu fuzz FILE.pg [FUNCTION] [--property|--against FUNCTION|--differential] [--seed N] [--trials N] [-o DIR]",
             "  pengu replay DIR",
             "  pengu ownership FILE.pg  |  pengu check|build|run FILE.pg --ownership",
+            "  pengu lint FILE.pg       |  pengu check FILE.pg --lint",
             "  pengu prove FILE.pg [FUNCTION] [--smt-out DIR] [--unroll N] [--timeout-ms N]",
             "  pengu check|build|run FILE.pg [FUNCTION] --prove",
             "  pengu list FILE | pengu ir FILE",

@@ -1,0 +1,39 @@
+export enum Inner { Zero, Val(int) }
+export enum Outer { Empty, Wrap(Inner), Pair(Inner, Inner) }
+
+component TaggedNestedDemo {
+    private function evalExpr(o:Outer):int {
+        return match (o) {
+            Outer.Empty => 0,
+            Outer.Wrap(Inner.Zero) => 1,
+            Outer.Wrap(Inner.Val(x)) => x + 10,
+            Outer.Pair(Inner.Val(a), Inner.Val(b)) => a + b,
+            Outer.Pair(Inner.Val(a), _) => a,
+            Outer.Pair(_, _) => -1,
+        };
+    }
+    private function evalBlock(o:Outer):int {
+        let out=0;
+        match (o) {
+            Outer.Empty => { out=1; }
+            Outer.Wrap(Inner.Zero) => { out=2; }
+            Outer.Wrap(Inner.Val(x)) => { out=x; }
+            Outer.Pair(Inner.Val(a), Inner.Val(b)) => { out=a*b; }
+            Outer.Pair(_, _) => { out=-5; }
+        }
+        return out;
+    }
+    function main():int {
+        if(this.evalExpr(Outer.Empty)!=0){return 1;}
+        if(this.evalExpr(Outer.Wrap(Inner.Zero))!=1){return 2;}
+        if(this.evalExpr(Outer.Wrap(Inner.Val(5)))!=15){return 3;}
+        if(this.evalExpr(Outer.Pair(Inner.Val(3), Inner.Val(4)))!=7){return 4;}
+        if(this.evalExpr(Outer.Pair(Inner.Val(9), Inner.Zero))!=9){return 5;}
+        if(this.evalExpr(Outer.Pair(Inner.Zero, Inner.Zero))!=-1){return 6;}
+        if(this.evalBlock(Outer.Pair(Inner.Val(6), Inner.Val(7)))!=42){return 7;}
+        if(this.evalBlock(Outer.Pair(Inner.Zero, Inner.Val(3)))!=-5){return 8;}
+        return this.evalBlock(Outer.Pair(Inner.Val(6), Inner.Val(7)));
+    }
+}
+
+export {TaggedNestedDemo}

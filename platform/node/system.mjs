@@ -6,7 +6,7 @@ import {createHash} from 'node:crypto';
 import {sdk} from './project.mjs';
 
 export class ProgramExit extends Error {
-  constructor(status){super('Process exited with '+status);this.status=status;}
+  constructor(status){super('Process exited with '+status);this.name='ProgramExit';this.status=status;}
 }
 
 function limited(path,n){

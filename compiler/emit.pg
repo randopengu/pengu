@@ -10,6 +10,7 @@ import {Bindings} from "./bindings.pg";
 import {UI} from "./ui.pg";
 import {Expr} from "./expr.pg";
 import {Metadata} from "./metadata.pg";
+import {DeriveEmit} from "./derive-emit.pg";
 import {Objects} from "./objects.pg";
 import {Tasks} from "./tasks.pg";
 import {Memo} from "./memo.pg";
@@ -78,6 +79,7 @@ component Emit {
     function body(c:C,f:Method):bool {
         let terminal=true;
         if(f.flavor==6){this.factory(c,f);}
+        else if(f.flavor==12){DeriveEmit.emit(c,f);Contracts.exit(c);}
         else if(f.host!=0){Bindings.invoke(c,f);}
         else if(f.flavor==8){Tasks.wrapper(c,f);Contracts.exit(c);}
         else if(f.flavor==7){Expr.read(c,f.res);Contracts.exit(c);}

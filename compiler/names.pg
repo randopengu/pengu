@@ -1,57 +1,104 @@
 import {C, Context} from "./context.pg";
 import {Chars} from "./chars.pg";
 component Names {
-    function matches(c:C, start:int, n:int, key:string):bool {
+    function matchesIn(src:int[], start:int, n:int, key:string):bool {
         if(n!=key.length){return false;}
         let i=0;
         while(i<n){
-            if(c.src[start+i]!=key[i]){return false;}
+            if(src[start+i]!=key[i]){return false;}
             i=i+1;
         }
         return true;
     }
+    function matches(c:C, start:int, n:int, key:string):bool {
+        return this.matchesIn(c.src,start,n,key);
+    }
+    // Source keys identify stable intern slots. Their first token can occur
+    // anywhere in the input, including beyond the synthetic key ranges.
+    function sourceToken(c:C,key:int):int {
+        return c.intern[key-100000]-1;
+    }
     function isKey(c:C,key:int,s:string):bool {
         if(key>=1000000){return false;}
+        if(key>=800000){return c.ext.extraNames[key-800000]==s;}
         if(key<100000){return key>=200 && key<200+c.keys.length && c.keys[key-200]==s;}
-        let p=c.at[key-100000];
-        return this.matches(c,p,Chars.word(c.src,p,c.src.length)-p,s);
+        let ix=this.sourceToken(c,key);
+        let src=c.sources[c.unitOf[ix]];
+        let p=c.at[ix];
+        return this.matchesIn(src,p,Chars.word(src,p,src.length)-p,s);
     }
-    function keyword(c:C, start:int, n:int):int {
+    function text(c:C,key:int):string {
+        if(key>=800000 && key<1000000){return c.ext.extraNames[key-800000];}
+        if(key<100000){return c.keys[key-200];}
+        let ix=this.sourceToken(c,key);
+        let src=c.sources[c.unitOf[ix]];
+        let p=c.at[ix];
+        return StringUtils.fromUnits(src.slice(p,Chars.word(src,p,src.length)));
+    }
+    private function findInterned(c:C,s:string):int {
+        let hash=1;let i=0;
+        while(i<s.length){hash=(hash^s[i])*16777619;i=i+1;}
+        let mask=c.intern.length-1;
+        let step=(hash>>12)|1;hash=(hash^(hash>>16))&mask;let tries=0;
+        while(c.intern[hash]!=0 && tries<c.intern.length){
+            let ix=c.intern[hash]-1;
+            let src=c.sources[c.unitOf[ix]];
+            let p=c.at[ix];
+            if(this.matchesIn(src,p,Chars.word(src,p,src.length)-p,s)){return c.tok[ix];}
+            hash=(hash+step)&mask;tries=tries+1;
+        }
+        return -1;
+    }
+    // Single name table shared by source tokens and compiler-generated names
+    // (e.g. @derive <Name>Codec and its methods) so PGI and WASM stay aligned.
+    function internText(c:C,s:string):int {
+        let i=0;
+        while(i<c.keys.length){if(c.keys[i]==s){return 200+i;}i=i+1;}
+        let hit=this.findInterned(c,s);
+        if(hit>=0){return hit;}
+        let extras=c.ext.extraNames;i=0;
+        while(i<extras.length){if(extras[i]==s){return 800000+i;}i=i+1;}
+        extras.push(s);
+        return 800000+extras.length-1;
+    }
+    private function keyword(c:C,start:int,n:int,slot:int):int {
         let i=0;
         while(i<c.keys.length){
             if(this.matches(c,start,n,c.keys[i])){return 200+i;}
             i=i+1;
         }
-        return 100000+c.count;
+        return 100000+slot;
     }
-    function same(c:C,start:int,other:int,n:int):bool {
+    function same(c:C,start:int,otherSrc:int[],other:int,n:int):bool {
         let j=0;
         while(j<n){
-            if(c.src[start+j]!=c.src[other+j]){return false;}
+            if(c.src[start+j]!=otherSrc[other+j]){return false;}
             j=j+1;
         }
-        if(other+n>=c.src.length){return true;}
-        let ch=c.src[other+n];
+        if(other+n>=otherSrc.length){return true;}
+        let ch=otherSrc[other+n];
         return !Chars.letter(ch) && !Chars.digit(ch);
     }
     function id(c:C, start:int, end:int):int {
         let hash=1;
         let i=start;
         while(i<end){hash=(hash^c.src[i])*16777619;i=i+1;}
-        // An odd step visits every slot of the 4096-entry table.
+        let mask=c.intern.length-1;
+        // An odd step visits every slot of the power-of-two table.
         // Different probe sequences avoid clusters of similar names.
         let step=(hash>>12)|1;
-        hash=(hash^(hash>>16))&4095;
+        hash=(hash^(hash>>16))&mask;
         let tries=0;
         while(c.intern[hash]!=0){
             let ix=c.intern[hash]-1;
-            if(this.same(c,start,c.at[ix],end-start)){return c.tok[ix];}
-            hash=(hash+step)&4095;
+            let osrc=c.sources[c.unitOf[ix]];
+            if(this.same(c,start,osrc,c.at[ix],end-start)){return c.tok[ix];}
+            hash=(hash+step)&mask;
             tries=tries+1;
-            if(tries>=4096){Context.failAt(c,114,start);}
+            if(tries>=c.intern.length){Context.failAt(c,114,start);}
         }
         c.intern[hash]=c.count+1;
-        return this.keyword(c,start,end-start);
+        return this.keyword(c,start,end-start,hash);
     }
 }
 export {Names}

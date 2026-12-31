@@ -54,13 +54,14 @@ component UI {
         this.dom(c,"attribute");
     }
     function raw(c:C):void {
+        let src=c.sources[c.unitOf[c.pos]];
         let start=c.at[c.pos];
         while(Context.peek(c)!=60 && Context.peek(c)!=123){Context.take(c);}
         let end=c.at[c.pos];
-        while(end>start && c.src[end-1]<=32){end=end-1;}
+        while(end>start && src[end-1]<=32){end=end-1;}
         Write.op(c,10);
         Write.word(c,end-start);
-        Write.data(c,c.src,start,end);
+        Write.data(c,src,start,end);
     }
     function content(c:C,depth:int):void {
         while(Context.peek(c)!=60 || c.tok[c.pos+1]!=47){

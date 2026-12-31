@@ -1,0 +1,135 @@
+// Annotated PGI v5 disassembler (--mode raw).
+import {Program, Func, Op, Ty, Tables} from "./model.pg";
+import {Naming, Fmt} from "./format.pg";
+
+component Disasm {
+    private function opText(ctx:Naming, p:Program, f:Func, q:Op, opNames:string[], arrOps:string[], txtOps:string[], intrs:string[], owned:string[]):string {
+        let k=q.tag;
+        let name=opNames[k];
+        if(k == 1){ return "const.int " + StringUtils.intToString(bridgeNarrow(q.bits)); }
+        if(k == 2){ return q.bits != 0 ? "const.bool true" : "const.bool false"; }
+        if(k == 26){ return "const.long " + StringUtils.longToString(q.bits); }
+        if(k == 27){ return "const.decimal " + Fmt.f64Expr(q.bits); }
+        if(k == 30 || k == 36){
+            if(q.x == 7){ return "const.null"; }
+            if(q.x == 8){ return "const.f32 " + (q.text.length > 0 ? q.text : Fmt.f32Expr(q.bits)); }
+            if(q.x == 6){ return "const.decimal " + (q.text.length > 0 ? q.text : Fmt.f64Expr(q.bits)); }
+            if(Ty.enumeration(q.x)){
+                let oi=Ty.ordinal(q.x);
+                let ov=bridgeNarrow(q.bits);
+                let m=ov >= 0 && ov < ctx.enumMembers[oi].length ? ctx.enumMembers[oi][ov] : StringUtils.intToString(ov);
+                return "const.enum " + ctx.enumNames[oi] + "." + m;
+            }
+            return "const." + Fmt.tyName(ctx, p, q.x, false) + " " + StringUtils.longToString(q.bits);
+        }
+        if(k == 3 || k == 4){
+            let lt=q.x < f.locals.length ? Fmt.tyName(ctx, p, f.locals[q.x], false) : "?";
+            return name + " #" + StringUtils.intToString(q.x) + " (" + lt + ")";
+        }
+        if(k == 5){ return "array " + Fmt.tyName(ctx, p, q.x, false) + " count=" + StringUtils.intToString(q.y); }
+        if(k == 6){ return "array_op." + arrOps[q.y] + " " + Fmt.tyName(ctx, p, q.x, false); }
+        if(k >= 7 && k <= 9){ return name + " " + Fmt.tyName(ctx, p, q.x, false); }
+        if(k == 10){ return "text " + Fmt.quote(q.text); }
+        if(k == 11){ return "text_op." + txtOps[q.x]; }
+        if(k == 12){ return "record " + Fmt.tyName(ctx, p, q.x, false); }
+        if(k == 13 || k == 14){
+            let oi=Ty.ordinal(q.x);
+            let fn=Ty.record(q.x) && q.y < ctx.recordFields[oi].length ? ctx.recordFields[oi][q.y] : StringUtils.intToString(q.y);
+            return name + " " + Fmt.tyName(ctx, p, q.x, false) + "." + fn;
+        }
+        if(k == 15 || k == 16){ return name + " " + Tables.opSymbol(q.x) + " (" + Fmt.tyName(ctx, p, q.y, false) + ")"; }
+        if(k == 17){ return "call #" + StringUtils.intToString(q.x) + " " + p.methods[q.x].alias; }
+        if(k == 28){ return "catch_call #" + StringUtils.intToString(q.x) + " " + p.methods[q.x].alias + " -> L" + StringUtils.intToString(q.y); }
+        if(k == 18 || k == 19){ return name + " -> L" + StringUtils.intToString(q.x); }
+        if(k >= 20 && k <= 23){ return name; }
+        if(k == 24){ return "log " + Fmt.tyName(ctx, p, q.x, false); }
+        if(k == 25){ return "cast int -> " + Fmt.tyName(ctx, p, q.x, false); }
+        if(k == 45){ return "cast " + Fmt.tyName(ctx, p, q.x, false) + " -> " + Fmt.tyName(ctx, p, q.y, false); }
+        if(k == 29){ return q.x >= 0 ? "throw -> L" + StringUtils.intToString(q.x) : "throw"; }
+        if(k == 31 || k == 32){ return name + " #" + StringUtils.intToString(q.x) + " (" + p.globals[q.x].name + ")"; }
+        if(k == 33 || k == 34){ return "intrinsic " + intrs[k + 3]; }
+        if(k == 35){ return "intrinsic " + intrs[q.x]; }
+        if(k >= 37 && k <= 39){ return name + " " + Fmt.tyName(ctx, p, q.x, false) + " member=" + StringUtils.intToString(q.y); }
+        if(k == 40){
+            let cl=p.closures[q.x];
+            return "make_closure #" + StringUtils.intToString(q.x) + " -> fn#" + StringUtils.intToString(cl.target) + " " + p.methods[cl.target].alias;
+        }
+        if(k == 41){
+            let tail=q.y >= 0 ? " handler=L" + StringUtils.intToString(q.y) : "";
+            return "invoke " + Fmt.tyName(ctx, p, q.x, false) + tail;
+        }
+        if(k == 42){ return "spawn #" + StringUtils.intToString(q.x) + " " + p.methods[q.x].alias + " slot=" + StringUtils.intToString(q.y); }
+        if(k == 43){ return "await slot=" + StringUtils.intToString(q.x); }
+        if(k == 44){ return "worker_map #" + StringUtils.intToString(q.x) + " " + p.methods[q.x].alias + " workers=" + StringUtils.intToString(q.y); }
+        if(k == 46){
+            if(q.y < 0){ return "read_for_update " + Fmt.tyName(ctx, p, q.x, false) + "[]"; }
+            let oi=Ty.ordinal(q.x);
+            return "read_for_update " + Fmt.tyName(ctx, p, q.x, false) + "." + ctx.recordFields[oi][q.y];
+        }
+        if(k == 47){ return "rust_string_op." + owned[q.x]; }
+        return "op#" + StringUtils.intToString(k);
+    }
+    private function pad4(n:int):string {
+        let s=StringUtils.intToString(n);
+        while(s.length < 4){ s = "0" + s; }
+        return s;
+    }
+    function emit(p:Program):string {
+        let ctx=Fmt.buildNaming(p);
+        let opNames=Tables.ops();
+        let arrOps=Tables.arrays();
+        let txtOps=Tables.texts();
+        let intrs=Tables.intrinsics();
+        let owned=Tables.ownedOps();
+        let lines:string[]=[
+            "// PGI v" + StringUtils.intToString(p.version) + " disassembly (" + StringUtils.intToString(p.fileBytes) + " bytes, index " + StringUtils.intToString(p.indexBytes) + " bytes / " + StringUtils.intToString(p.dirWords) + " words, strict=" + (p.strict ? "true" : "false") + ")",
+            "// sections=" + StringUtils.intToString(p.sections.length) + ", records=" + StringUtils.intToString(p.records.length) + ", enums=" + StringUtils.intToString(p.enums.length) + ", sums=" + StringUtils.intToString(p.sums.length) + ", globals=" + StringUtils.intToString(p.globals.length) + ", methods=" + StringUtils.intToString(p.methods.length) + ", closures=" + StringUtils.intToString(p.closures.length) + ", effects=" + StringUtils.intToString(p.effects.length),
+            ""
+        ];
+        for(i in 0..p.records.length){
+            let r=p.records[i];
+            let fs:string[]=[];
+            for(j in 0..r.names.length){ fs.push(r.names[j] + ": " + Fmt.tyName(ctx, p, r.types[j], false)); }
+            lines.push("record#" + StringUtils.intToString(i) + " " + r.name + (r.opaque ? " /* opaque */" : "") + " { " + StringUtils.join(fs, ", ") + " }");
+        }
+        for(i in 0..p.enums.length){
+            let e=p.enums[i];
+            lines.push("enum#" + StringUtils.intToString(i) + " " + e.name + " { " + StringUtils.join(e.names, ", ") + " }");
+        }
+        for(i in 0..p.globals.length){
+            let g=p.globals[i];
+            lines.push("state#" + StringUtils.intToString(i) + " " + g.name + ": " + Fmt.tyName(ctx, p, g.ty, false) + " = " + Fmt.formatInitial(ctx, p, g.value, g.ty));
+        }
+        for(ef of p.effects){
+            lines.push("effect state#" + StringUtils.intToString(ef.slot) + " (" + p.globals[ef.slot].name + ") -> fn#" + StringUtils.intToString(ef.target) + " (" + p.methods[ef.target].alias + ")");
+        }
+        lines.push("");
+        for(f of p.methods){
+            let vis=f.visibility == 0 ? "internal" : (f.visibility == 1 ? "entry" : "public");
+            let ps:string[]=[];
+            for(i in 0..f.params){
+                ps.push(f.names[i] + ": " + Fmt.tyName(ctx, p, f.locals[i], false));
+            }
+            lines.push("fn#" + StringUtils.intToString(f.id) + " " + vis + " " + f.name + "(" + StringUtils.join(ps, ", ") + "): " + Fmt.tyName(ctx, p, f.result, false) + "  // locals=" + StringUtils.intToString(f.locals.length) + ", ops=" + StringUtils.intToString(f.code.length));
+            for(slot in f.params..f.locals.length){
+                lines.push("  .local #" + StringUtils.intToString(slot) + ": " + Fmt.tyName(ctx, p, f.locals[slot], false));
+            }
+            let targets:int[]=[];
+            for(q of f.code){
+                if(q.tag == 18 || q.tag == 19){ targets.push(q.x); }
+                else if(q.tag == 28){ targets.push(q.y); }
+                else if(q.tag == 29 && q.x >= 0){ targets.push(q.x); }
+                else if(q.tag == 41 && q.y >= 0){ targets.push(q.y); }
+            }
+            for(pc in 0..f.code.length){
+                let lbl=Fmt.containsInt(targets, pc) ? "L" + StringUtils.intToString(pc) + ":" : "";
+                while(lbl.length < 6){ lbl = " " + lbl; }
+                lines.push("  " + lbl + " " + this.pad4(pc) + "  " + this.opText(ctx, p, f, f.code[pc], opNames, arrOps, txtOps, intrs, owned));
+            }
+            lines.push("");
+        }
+        return StringUtils.join(lines, "\n") + "\n";
+    }
+}
+
+export {Disasm}

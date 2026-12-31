@@ -1,0 +1,91 @@
+import {Assert,TestRunner} from "packages/test";
+import {CodecDoc,CodecCursor,CodecReader,CodecWriter,JsonCodec,PackCodec} from "packages/codec";
+import {SaveFormat} from "packages/save";
+
+@derive(Codec)
+export struct Point2D {
+    x:int,
+    y:int,
+}
+
+@derive(Serialize, Deserialize)
+export struct HeroSave {
+    name:string,
+    hp:int,
+    seed:long,
+    scale:f32,
+    ratio:decimal,
+    alive:bool,
+    pos:Point2D,
+    trail:Point2D[],
+    scores:int[],
+    tags:string[],
+}
+
+component ErgonomicsTests {
+    private function applyNamed(a:int,b:int,fn:(left:int,right:int)=>int):int {
+        return fn(a,b);
+    }
+    private function dispatch20(k:int):int {
+        if(k==1){return 10;} if(k==2){return 20;} if(k==3){return 30;} if(k==4){return 40;}
+        if(k==5){return 50;} if(k==6){return 60;} if(k==7){return 70;} if(k==8){return 80;}
+        if(k==9){return 90;} if(k==10){return 100;} if(k==11){return 110;} if(k==12){return 120;}
+        if(k==13){return 130;} if(k==14){return 140;} if(k==15){return 150;} if(k==16){return 160;}
+        if(k==17){return 170;} if(k==18){return 180;} if(k==19){return 190;} if(k==20){return 200;}
+        return -1;
+    }
+    function main():void {
+        let suite=TestRunner.suite("Ergonomics & Derive");
+        TestRunner.test(suite,"int and long numeric casts",()=>{
+            let i=42;
+            let l:long=9007199254740993;
+            Assert.isTrue((i as decimal)==42.0,"i->dec");
+            Assert.isTrue((i as long)==42,"i->long");
+            Assert.isTrue((i as f32)==(42.0 as f32),"i->f32");
+            Assert.isTrue((0 as long as decimal)==0.0,"0->dec");
+            Assert.isTrue((-1 as long as decimal)==-1.0,"-1->dec");
+            // 2^53 + 1 rounds to even 2^53 (9007199254740992.0) in IEEE-754 binary64.
+            Assert.isTrue((l as decimal)==9007199254740992.0,"2^53+1->dec");
+            let minI64:long=-9223372036854775807-1;
+            Assert.isTrue((minI64 as decimal)==-9223372036854775808.0,"minI64->dec");
+            Assert.isTrue((16777217 as long as f32)==(16777216.0 as f32),"2^24+1->f32");
+        });
+        TestRunner.test(suite,"named parameters in function types",()=>{
+            let r=this.applyNamed(6,7,(left:int,right:int)=>{return left*right;});
+            Assert.equal(r,42);
+        });
+        TestRunner.test(suite,"cyclomatic complexity > 10 allowed",()=>{
+            Assert.equal(this.dispatch20(1),10);
+            Assert.equal(this.dispatch20(20),200);
+            Assert.equal(this.dispatch20(99),-1);
+        });
+        TestRunner.test(suite,"@derive(Codec) JSON, MessagePack, Save round-trip",()=>{
+            let hero:HeroSave={
+                name:"Ada",hp:42,seed:9007199254740993,scale:1.5 as f32,ratio:0.25,
+                alive:true,pos:{x:3,y:-7},trail:[{x:1,y:2},{x:4,y:5}],
+                scores:[10,20],tags:["rogue","🔥"]
+            };
+            let j=HeroSaveCodec.toJson(hero);
+            let fromJ=HeroSaveCodec.fromJson(j);
+            Assert.equal(fromJ.name,"Ada");
+            Assert.equal(fromJ.hp,42);
+            Assert.equal(fromJ.seed,9007199254740993);
+            Assert.isTrue(fromJ.scale==(1.5 as f32));
+            Assert.equal(fromJ.pos.y,-7);
+            Assert.equal(fromJ.trail.length,2);
+            Assert.equal(fromJ.trail[1].x,4);
+            Assert.equal(fromJ.tags[1],"🔥");
+            let b=HeroSaveCodec.toPack(hero);
+            let fromB=HeroSaveCodec.fromPack(b);
+            Assert.equal(fromB.pos.x,3);
+            Assert.equal(fromB.scores[1],20);
+            let env=SaveFormat.decodeBinary(SaveFormat.encodeBinary("RPG",1,HeroSaveCodec.encode(hero)),"RPG");
+            Assert.equal(HeroSaveCodec.decode(env.payload).hp,42);
+            Assert.throws(()=>{HeroSaveCodec.fromJson(j.replace("\"hp\":42","\"hp\":\"bad\""));},"$.hp: expected int");
+            Assert.throws(()=>{HeroSaveCodec.fromJson(j.slice(0,j.length-1)+",\"extra\":1}");},"unknown field");
+        });
+        TestRunner.finish(suite);
+    }
+}
+
+export {ErgonomicsTests}

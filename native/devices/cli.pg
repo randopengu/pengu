@@ -21,6 +21,10 @@ component Devices {
         let s:Local={db:sqlite?SQLite.open():0,files:FileWire.create(files),clock:Arena.alloc(16),codec:Codecs.create(),stdio:stdio};
         return Pointer.address(s);
     }
+    function enableDirectory(context:long):void {
+        let s=Pointer.local(context);
+        s.files.cwd=true;
+    }
     function service():long {return Address.pg_local_services();}
     function close(context:long):void {
         let s=Pointer.local(context);

@@ -4,16 +4,18 @@ struct W {
     root:int, lows:int[], shifts:int[], pc:int, fast:int, direct:bool, choice:int,
     views:int[], view:int, c:C, out:int[], data:int[], index:int[], sys:int[], builtin:int[],
     roles:int[], cursor:int, method:int, local:int, imports:int, visible:int,
-    dispatch:int, start:int, getters:int, wrappers:int, mayThrow:bool[], global:int
+    dispatch:int, start:int, getters:int, wrappers:int, mayThrow:bool[], global:int, refs:int[],
+    scanShifts:int[], scanStack:int[], scanDirty:int[], scanSlots:int[], hasViews:bool
 }
 
 component Bytes {
     function create(c:C):W {
         let n=c.methods.length;
-        let w:W={root:0,lows:[],shifts:[],pc:0,fast:0,direct:false,choice:-1,views:[],view:-1,
+        let w:W={root:0,lows:[],shifts:arrayFill(256,0),pc:0,fast:0,direct:false,choice:-1,views:arrayFill(256,-1),view:-1,
             c:c,out:[],data:[],index:arrayFill(n,0),sys:arrayFill(48,-1),
             builtin:arrayFill(n,-1),roles:[],cursor:0,method:0,local:0,imports:0,visible:0,
-            dispatch:0,start:0,getters:0,wrappers:0,mayThrow:arrayFill(n,false),global:4};
+            dispatch:0,start:0,getters:0,wrappers:0,mayThrow:arrayFill(n,false),global:4,refs:[],
+            scanShifts:arrayFill(192,0),scanStack:arrayFill(192,-1),scanDirty:arrayFill(256,0),scanSlots:[],hasViews:false};
         return w;
     }
     function u(w:W,value:int):void {

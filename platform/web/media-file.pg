@@ -1,0 +1,39 @@
+import {Fs,Path,IO} from "packages/node";
+import {FileStream,Streams} from "packages/streams";
+import {Page} from "./page.pg";
+
+// The WASM build tool only keeps a fixed-size block of the game data live.
+// Exact multiples of three leave base64 padding to the final block.
+component MediaFile {
+    private function encode(file:FileStream,source:FileStream):void {
+        let block=arrayFill(196608,0);
+        let text=arrayFill(262144,0);
+        let size=source.size();
+        let count=source.readInto(block);
+        while(count>0){
+            text.resize(0,0);
+            Page.base64Data(text,block,count);
+            file.write(text);
+            count=source.readInto(block);
+        }
+        if(source.tell()!=size || source.size()!=size){throw "Media payload changed size during packaging";}
+    }
+    private function transfer(file:FileStream,path:string):void {
+        if(!Fs.file(path)){throw "Expected a media payload file";}
+        let source=Streams.open(path,"r",196608);
+        try{this.encode(file,source);}
+        finally{source.close();}
+    }
+    function save(dest:string,head:int[],path:string,tail:int[]):void {
+        if(Path.absolute(path)==dest){throw "Select an output separate from the media payload";}
+        let temp=Fs.temp(Path.parent(dest))+"/page";
+        let stream=Streams.open(temp,"wx",262144);
+        try{
+            stream.write(IO.utf8(StringUtils.fromUnits(head)));
+            this.transfer(stream,path);
+            stream.write(IO.utf8(StringUtils.fromUnits(tail)));
+        }finally{stream.close();}
+        Fs.rename(temp,dest);
+    }
+}
+export {MediaFile}

@@ -1,0 +1,88 @@
+import {C,Context} from "./context.pg";
+import {Names} from "./names.pg";
+import {Write} from "./write.pg";
+import {Locals} from "./locals.pg";
+
+// Dynamic values have a nominal type, including in arrays and records.
+// Only the defining runtime module may inspect its representation.
+component Dynamic {
+    function suffix(c:C):bool {
+        let k=Context.peek(c);
+        return k==46 || k==91 || k==301 || k==306;
+    }
+    function active(c:C,t:int):bool {
+        if(!c.web || c.profile!=1 || t<100 || t>=1000){return false;}
+        let shape=c.shapes[t-100];
+        if(shape.unit==c.unit || !Names.isKey(c,shape.name,"any")){return false;}
+        let path=c.paths[shape.unit];
+        let expected="packages/node/any.pg";
+        if(path.length!=expected.length){return false;}
+        let i=0;
+        while(i<path.length){
+            if(path[i]!=expected[i]){return false;}
+            i=i+1;
+        }
+        return true;
+    }
+    function invoke(c:C,t:int,name:string):int {
+        let u=c.shapes[t-100].unit;
+        let i=0;
+        while(i<c.methods.length){
+            let m=c.methods[i];
+            if(m.unit==u && Names.isKey(c,m.name,name)){
+                if(c.catcher== -1){Write.one(c,17,i);}
+                else{Write.two(c,28,i,c.catcher);c.catcher=c.used-1;}
+                return m.res;
+            }
+            i=i+1;
+        }
+        Context.fail(c,136);
+        return 0;
+    }
+    function box(c:C,t:int,v:int):int {
+        if(v==t){return t;}
+        if(v==1){return this.invoke(c,t,"fromInt");}
+        if(v==2){return this.invoke(c,t,"fromBool");}
+        if(v==4){return this.invoke(c,t,"fromText");}
+        if(v==6){return this.invoke(c,t,"fromNumber");}
+        if(v==7){Write.op(c,20);return this.invoke(c,t,"nullValue");}
+        Context.mismatch(c,132,t,v);
+        return 0;
+    }
+    function cast(c:C,t:int,to:int):int {
+        if(t==to){return t;}
+        if(to==4){return this.invoke(c,t,"asText");}
+        if(to==2){return this.invoke(c,t,"asBool");}
+        if(to==6){return this.invoke(c,t,"asNumber");}
+        if(to==1){return this.invoke(c,t,"asInt");}
+        Context.fail(c,340);
+        return 0;
+    }
+    function test(c:C,t:int,to:int):int {
+        if(to!=1 && to!=2 && to!=4 && to!=6 && to!=7){Context.fail(c,340);}
+        Write.one(c,1,to);
+        return this.invoke(c,t,"matches");
+    }
+    function key(c:C,t:int):void {
+        if(Context.peek(c)==2){Write.op(c,10);Write.quoted(c);}
+        else{
+            let k=Context.take(c);
+            if(k<200){Context.fail(c,134);}
+            Write.op(c,10);Write.name(c,k);
+        }
+        this.box(c,t,4);
+    }
+    function binary(c:C,k:int,l:int,r:int,compare:bool):int {
+        let t=l;
+        if(!this.active(c,l)){
+            t=r;
+            let right=Locals.save(c,r);
+            this.box(c,t,l);
+            Write.one(c,3,right);
+        }else{this.box(c,t,r);}
+        Write.one(c,1,k);
+        if(compare){return this.invoke(c,t,"compare");}
+        return this.invoke(c,t,"binary");
+    }
+}
+export {Dynamic}

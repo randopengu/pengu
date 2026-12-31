@@ -1,5 +1,7 @@
+import {JitOutput} from "../jit/output.pg";
 import {IO,Buffer} from "../sys/io.pg";
 import {Read} from "../sys/read.pg";
+import {CompilerArena} from "../vm/arena-limit.pg";
 import {ImageLimit} from "../../compiler/image-limit.pg";
 import {JSON,Json} from "../sys/json.pg";
 import {Parse} from "../sys/parse.pg";
@@ -7,8 +9,8 @@ import {Utf,Bytes} from "../sys/utf8.pg";
 
 struct Options {
     rank:string,debugMap:string,stepMode:bool,debugJson:bool,
-    profile:string,functionsOnly:bool,file:string,name:string,args:Json[],sqlite:bool,files:bool,stdio:bool,arena:int,irLimit:int,diagnose:bool,mode:string,
-    repeat:int,threshold:int,osr:int,fuel:int,stats:bool,graph:bool,compilerInput:bool,compilerOutput:bool,stdinArgs:bool,
+    profile:string,functionsOnly:bool,file:string,name:string,args:Json[],sqlite:bool,files:bool,processDirectory:bool,exitStatus:bool,stdio:bool,arena:int,irLimit:int,diagnose:bool,mode:string,
+    repeat:int,threshold:int,osr:int,fuel:long,stats:bool,graph:bool,compilerInput:bool,compilerOutput:bool,stdinArgs:bool,
     compilerImage:bool
 }
 struct Args { list:string[],i:int }
@@ -36,14 +38,22 @@ component OptionsAPI {
         if(compiler){cursor.budget=image?ImageLimit.packet():JSON.compilerValues();}
         return JSON.check(JSON.parse(cursor),7).items;
     }
+    function fuel(a:Args):long {
+        let text=this.next(a,"fuel");
+        try{
+            let amount=Parse.integer(text);
+            if(amount>0){return amount;}
+        }catch(e){throw "invalid fuel";}
+        throw "invalid fuel";
+    }
     function limit(o:Options,a:Args,flag:string):void {
         if(flag=="--compiler-output"){o.compilerOutput=true;return;}
-        if(flag=="--arena-mib"){o.arena=this.number(a,"temporary arena MiB",2,ImageLimit.arenaMiB());}
-        else if(flag=="--jit-ir-mib"){o.irLimit=this.number(a,"LLVM IR MiB",2,32);}
+        if(flag=="--arena-mib"){o.arena=this.number(a,"temporary arena MiB",2,CompilerArena.maximum());}
+        else if(flag=="--jit-ir-mib"){o.irLimit=this.number(a,"LLVM IR MiB",2,JitOutput.maxMiB());}
         else if(flag=="--repeat"){o.repeat=this.number(a,"repeat",1,10000);}
         else if(flag=="--threshold"){o.threshold=this.number(a,"threshold",1,100000);}
         else if(flag=="--osr-threshold"){o.osr=this.number(a,"OSR threshold",0,1000000);}
-        else if(flag=="--fuel"){o.fuel=this.number(a,"fuel",1,1000000000);}
+        else if(flag=="--fuel"){o.fuel=this.fuel(a);}
         else{throw "unknown flag "+flag;}
     }
     function debug(o:Options,a:Args,flag:string):void {
@@ -72,18 +82,23 @@ component OptionsAPI {
         if(flag=="--args"){o.stdinArgs=false;o.args=this.arguments(this.buffer(this.next(a,flag)));}
         else if(flag=="--args-stdin"){o.stdinArgs=true;}
         else if(flag=="--compiler-input"){o.compilerInput=true;}
-        else if(flag=="--sqlite"){o.sqlite=true;}
+        else{this.runtime(o,a,flag);}
+    }
+    function runtime(o:Options,a:Args,flag:string):void {
+        if(flag=="--sqlite"){o.sqlite=true;}
         else if(flag=="--files"){o.files=true;}
+        else if(flag=="--process-directory"){o.processDirectory=true;}
         else if(flag=="--stdio"){o.stdio=true;}
+        else if(flag=="--exit-status"){o.exitStatus=true;}
         else if(flag=="--stats"){o.stats=true;}
         else if(flag=="--reactivity"){o.graph=true;}
         else if(flag=="--failure-site"){o.diagnose=true;}
         else{this.mode(o,a,flag);}
     }
     function parse(args:string[]):Options {
-        if(args.length==0){throw "usage: pengu-run-native FILE.pgi [FUNCTION] [--args JSON] [--vm|--jit] [--sqlite] [--files] [--stdio] [--repeat N] [--stats] [--check|--emit-ir|--list]";}
+        if(args.length==0){throw "usage: pengu-run-native FILE.pgi [FUNCTION] [--args JSON] [--vm|--jit] [--sqlite] [--files] [--process-directory] [--stdio] [--exit-status] [--repeat N] [--stats] [--check|--emit-ir|--list]";}
         let a:Args={list:args,i:1};
-        let o:Options={profile:"",functionsOnly:false,file:args[0],name:"main",args:[],sqlite:false,files:false,stdio:false,arena:2,irLimit:2,diagnose:false,mode:"",
+        let o:Options={profile:"",functionsOnly:false,file:args[0],name:"main",args:[],sqlite:false,files:false,processDirectory:false,exitStatus:false,stdio:false,arena:2,irLimit:2,diagnose:false,mode:"",
             repeat:1,threshold:32,osr:1024,fuel:1000000,stats:false,graph:false,compilerInput:false,compilerOutput:false,stdinArgs:false,compilerImage:false,
             rank:"",debugMap:"",stepMode:false,debugJson:false};
         if(a.i<args.length && !StringUtils.startsWith(args[a.i],"--")){o.name=args[a.i++];}
@@ -93,7 +108,11 @@ component OptionsAPI {
         this.validate(o);
         if(o.stdinArgs){
             let limit=o.compilerImage?ImageLimit.packetBytes():4194304;
-            o.args=this.arguments(IO.read(0,limit),o.compilerInput,o.compilerImage);
+            let packet=IO.read(0,limit);
+            // Encoded source units take at least one byte each. Do not grant
+            // larger budgets to small requests that merely set compiler flags.
+            if(o.compilerImage && o.fuel>ImageLimit.compilerWork(packet.n)){throw "invalid fuel";}
+            o.args=this.arguments(packet,o.compilerInput,o.compilerImage);
         }
         return o;
     }
@@ -108,12 +127,26 @@ component OptionsAPI {
         }else if(o.stepMode || o.debugJson || o.rank!=""){throw "missing debug map";}
     }
     function validateCompiler(o:Options):void {
+        if(!o.compilerImage && o.fuel>1000000000){throw "invalid fuel";}
         if(o.compilerImage && !o.compilerOutput){throw "--compiler-image requires --compiler-output";}
         if(!o.compilerImage && o.arena>64){throw "invalid temporary arena MiB";}
         if(o.compilerInput && !o.stdinArgs){throw "--compiler-input requires --args-stdin";}
         if(o.compilerOutput && !o.compilerInput){throw "--compiler-output requires --compiler-input";}
     }
+    function validateDirectory(o:Options):void {
+        if(o.processDirectory && (!o.files || o.repeat!=1 || o.compilerInput || o.stepMode || o.profile!="")){
+            throw "--process-directory requires one trusted invocation with --files";
+        }
+    }
+    function validateExit(o:Options):void {
+        if(!o.exitStatus){return;}
+        if(o.repeat!=1 || o.compilerInput || o.mode!="" || o.stepMode || o.graph || o.debugMap!="" || o.profile!="" || o.stats){
+            throw "--exit-status requires a single program run";
+        }
+    }
     function validate(o:Options):void {
+        this.validateDirectory(o);
+        this.validateExit(o);
         if(o.stdio && (o.stdinArgs || o.stepMode)){throw "--stdio requires its own stdin";}
         this.validateDebug(o);
         if(o.profile!=""){

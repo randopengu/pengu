@@ -60,6 +60,17 @@ component Problems {
         if(at<left || at>ends[unit]){return paths[unit]+": "+msg;}
         return this.position(paths[unit],msg,src,left,at,ends[unit],snippet);
     }
+    function formatUnits(result:int[],paths:string[],sources:int[][],snippet:bool):string {
+        let unit=result[2];
+        if(unit<0 || unit>=paths.length || unit>=sources.length){
+            let empty:int[]=[];return this.summary(result,empty);
+        }
+        let src=sources[unit];
+        let msg=this.summary(result,src);
+        let at=result[3];
+        if(at<0 || at>src.length){return paths[unit]+": "+msg;}
+        return this.position(paths[unit],msg,src,0,at,src.length,snippet);
+    }
     function position(file:string,msg:string,src:int[],left:int,at:int,stop:int,snippet:bool):string {
         let line=1;let first=left;
         for(i in left..at){

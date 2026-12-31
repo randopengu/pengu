@@ -12,12 +12,12 @@ component Memory {
     state { top:int=0; }
 
     function alloc(bytes:int):int {
-        if(bytes<0 || bytes>268435456){this.trap();}
         let p=this.top;
         if(p==0){p=this.base();}
+        // Keep the aligned top representable even on the last page of 2 GiB.
+        if(bytes<0 || p<0 || bytes>2147483640-p){this.trap();}
         let end=p+((bytes+7)&-8);
-        if(end>268435456){this.trap();}
-        let extra=((end+65535)>>16)-this.pages();
+        let extra=((end-1)>>16)+1-this.pages();
         if(extra>0 && this.grow(extra)<0){this.trap();}
         this.top=end;
         return p;
@@ -28,7 +28,7 @@ component Memory {
     }
     function limit(n:int,width:int):void {
         if(width!=4 && width!=8){this.trap();}
-        if(n<0 || n>(268435456-16)/width){this.trap();}
+        if(n<0 || n>(2147483640-16)/width){this.trap();}
     }
 }
 export {Memory}

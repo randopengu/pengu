@@ -3,7 +3,7 @@ import {Imports} from "./imports.pg";
 import {ModulePath,Dependency} from "./path.pg";
 
 struct SourceTree {
-    text:int[],ends:int[],paths:int[][],links:int[][],
+    sources:int[][],paths:int[][],links:int[][],
     names:string[],active:bool[],stack:Dependency[],error:int[],
     wasm:bool,simd:bool,owned:bool,view:bool,user:int,limit:int
 }
@@ -14,7 +14,7 @@ component Projects {
     function begin(entry:string,target:string,owned:bool,system:bool):SourceTree {
         let simd=target=="wasm-simd";
         if(!simd && target!="bytecode" && target!="wasm"){throw "Unknown target";}
-        let g:SourceTree={text:[],ends:[],paths:[],links:[],names:[],active:[],stack:[],error:[],
+        let g:SourceTree={sources:[],paths:[],links:[],names:[],active:[],stack:[],error:[],
             wasm:target!="bytecode",simd:simd,owned:owned,view:entry.endsWith(".pgx"),user:0,limit:SourceBudget.units(system)};
         if(g.wasm){
             if(g.view && simd){throw "The SIMD target requires a .pg entry";}
@@ -67,18 +67,18 @@ component Projects {
     function supply(g:SourceTree,source:string):void {
         let d=g.stack[g.stack.length-1];
         let text=source.replaceAll("\r\n","\n").replaceAll("\r","\n")+"\n";
-        if(text.length>g.limit-g.text.length){throw "Module budget exceeded";}
         let data=this.units(text);
         let id=g.names.length;d.close=id;
         if(d.parent>=0){g.links[d.parent].push(id);}
         g.names.push(d.name);g.paths.push(this.units(d.name));g.active.push(true);
         let edges:int[]=[];g.links.push(edges);
-        let start=g.text.length;
-        for(ch of data){g.text.push(ch);}
-        g.ends.push(g.text.length);
+        g.sources.push(data);
         let requests=Imports.listPaths(data);
         if(requests.length>0 && requests[0]== -1){
-            requests[2]=id;requests[3]+=start;g.error=requests;return;
+            requests[2]=id;g.error=requests;return;
+        }
+        if(d.parent== -1 && d.name=="pengu:runtime/strings.pg" && g.names.includes("pengu:media")){
+            g.stack.push(ModulePath.file("pengu:runtime/frame.pg",-1,0));
         }
         this.queue(g,d,requests);
     }

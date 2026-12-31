@@ -1,3 +1,4 @@
+import {CompilerArena} from "./arena-limit.pg";
 import {Program} from "../image/model.pg";
 import {Allocator,Arena,Memory} from "../sys/memory.pg";
 import {Heap} from "../sys/heap.pg";
@@ -18,8 +19,8 @@ component Pointer {
 }
 component State {
     function create(p:Program,mib:int):Run {
-        if(mib<1 || mib>1024){throw "invalid arena size";}
-        let cells:long[]=arrayFill(64*512+512,0);
+        if(mib<1 || mib>CompilerArena.maximum()){throw "invalid arena size";}
+        let cells:long[]=arrayFill(256*512+512,0);
         let vars:long[]=arrayFill(p.globals.length,0);
         let data:long[]=arrayFill(0,0);
         let n=mib*131072;

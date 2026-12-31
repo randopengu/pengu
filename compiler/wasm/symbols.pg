@@ -7,10 +7,13 @@ import {W, Bytes} from "./bytes.pg";
 component NamesWasm {
     function ident(w:W,key:int):void {
         let c=w.c;
+        if(key>=800000 && key<1000000){Bytes.ascii(w,c.ext.extraNames[key-800000]);return;}
         if(key<100000){Bytes.ascii(w,c.keys[key-200]);return;}
-        let i=c.at[key-100000];
-        let end=Chars.word(c.src,i,c.src.length);
-        while(i<end){w.out.push(c.src[i]);i=i+1;}
+        let ix=Names.sourceToken(c,key);
+        let src=c.sources[c.unitOf[ix]];
+        let i=c.at[ix];
+        let end=Chars.word(src,i,src.length);
+        while(i<end){w.out.push(src[i]);i=i+1;}
     }
     function full(w:W,owner:int,name:int,prefix:string):void {
         let at=Bytes.begin(w);
@@ -20,10 +23,7 @@ component NamesWasm {
         Bytes.close(w,at);
     }
     function same(c:C,key:int,s:string):bool {
-        if(key>=1000000){return false;}
-        if(key<100000){return c.keys[key-200]==s;}
-        let p=c.at[key-100000];
-        return Names.matches(c,p,Chars.word(c.src,p,c.src.length)-p,s);
+        return Names.isKey(c,key,s);
     }
     function builtin(w:W,i:int,tags:string[]):void {
         let f=w.c.methods[i];
@@ -47,7 +47,8 @@ component NamesWasm {
         let tags:string[]=["load","store","copy","pages","grow","base","trap","bounds",
             "alloc","checked","make","current","size","at","change","insert","append","remove","pop","spread",
             "concat","equal","different","units","unit","substring","replaceOne","replaceEvery",
-            "parts","glue","intText","longText","empty","prefix","suffix","contains","findText","fromUnits","slice"];
+            "parts","glue","intText","longText","empty","prefix","suffix","contains","findText","fromUnits","slice",
+            "heapSchema","heapRoots","heapReset","heapPin","heapCollect"];
         let i=0;
         while(i<c.methods.length){
             let f=c.methods[i];

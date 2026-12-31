@@ -1,0 +1,29 @@
+import {CodecDoc,CodecCursor,CodecReader,CodecWriter,JsonCodec,PackCodec} from "packages/codec";
+
+@derive(Codec)
+export struct DeriveVec { x:int, y:int }
+
+@derive(Serialize, Deserialize)
+export struct DeriveHero {
+    name:string,
+    hp:int,
+    seed:long,
+    ratio:decimal,
+    pos:DeriveVec,
+}
+
+component DeriveExample {
+    function main():int {
+        let l:long=9007199254740993;
+        if((l as decimal)!=9007199254740992.0){return 1;}
+        let minI64:long=-9223372036854775807-1;
+        if((minI64 as decimal)!=-9223372036854775808.0){return 2;}
+        let h:DeriveHero={name:"Ada",hp:42,seed:l,ratio:0.25,pos:{x:3,y:-7}};
+        let j=DeriveHeroCodec.fromJson(DeriveHeroCodec.toJson(h));
+        let b=DeriveHeroCodec.fromPack(DeriveHeroCodec.toPack(h));
+        if(j.pos.x!=b.pos.x || j.seed!=b.seed){return 3;}
+        return j.hp;
+    }
+}
+
+export {DeriveExample}

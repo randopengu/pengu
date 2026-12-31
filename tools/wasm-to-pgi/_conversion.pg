@@ -1,0 +1,63 @@
+// WebAssembly integers are supplied in two words, low word first.
+function shiftRightUnsigned(bits:long, count:int):long {
+    if(count==0){return bits;}
+    return ((bits>>1)&9223372036854775807)>>(count-1);
+}
+function topBit(bits:long):int {
+    let word=bridgeNarrow(bits>>32);
+    let position=32;
+    if(word==0){word=bridgeNarrow(bits);position=0;}
+    while(bridgeU32Gt(word,1)){word=bridgeU32Shr(word,1);position++;}
+    return position;
+}
+function convertInt(lo:int, hi:int, signed:bool, single:bool):decimal {
+    let bits=bridgeI64Bits(hi,lo);
+    if(bits==0){return 0.0;}
+    let negative=signed && hi<0;
+    if(negative){bits= -bits;}
+    let exponent=topBit(bits);
+    let precision=single?23:52;
+    let shift=exponent-precision;
+    let one:long=1;
+    let mantissa:long=bits;
+    if(shift>0){
+        let half=one<<(shift-1);
+        let lost=bits&((half<<1)-1);
+        mantissa=shiftRightUnsigned(bits,shift);
+        if(lost>half || (lost==half && (mantissa&1)!=0)){mantissa=mantissa+1;}
+        if(mantissa==(one<<(precision+1))){mantissa=mantissa>>1;exponent++;}
+    }else{mantissa=bits<<(-shift);}
+    let sign=negative?(-2147483647-1):0;
+    if(single){
+        return bridgeF32Bits(sign|((exponent+127)<<23)|(bridgeNarrow(mantissa)&8388607));
+    }
+    return bridgeF64Bits(sign|((exponent+1023)<<20)|(bridgeNarrow(mantissa>>32)&1048575),bridgeNarrow(mantissa));
+}
+function truncFloat(x:decimal, signed:bool, wide:bool, saturating:bool):long {
+    let hi=bridgeF64Hi(x);
+    let fraction=bridgeI64Bits(hi&1048575,bridgeF64Lo(x));
+    let exponent=(bridgeU32Shr(hi,20)&2047)-1023;
+    if(exponent==1024 && fraction!=0){
+        if(saturating){return 0;}
+        throw "Wasm invalid conversion to integer";
+    }
+    if(exponent<0){return 0;}
+    let negative=hi<0;
+    let boundary=wide?64:32;
+    if(signed){boundary--;}
+    let one:long=1;
+    if(exponent<64 && (!negative || signed)){
+        let significand=fraction|(one<<52);
+        let magnitude:long=0;
+        if(exponent<=52){magnitude=significand>>(52-exponent);}
+        else{magnitude=significand<<(exponent-52);}
+        if(exponent<boundary || (negative && exponent==boundary && magnitude==(one<<exponent))){
+            return negative?-magnitude:magnitude;
+        }
+    }
+    if(!saturating){throw "Wasm integer overflow";}
+    if(negative){return signed?-(one<<boundary):0;}
+    if(boundary==64){return -1;}
+    return (one<<boundary)-1;
+}
+export {convertInt,truncFloat}

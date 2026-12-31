@@ -1,8 +1,9 @@
 import {C, Context, Symbol, Shape} from "./context.pg";
 import {LayoutFiles} from "./layoutfiles.pg";
 import {Layouts} from "./layouts.pg";
-import {Instance} from "./model.pg";
+import {Instance, DeriveSpec} from "./model.pg";
 import {Enums} from "./enums.pg";
+import {Names} from "./names.pg";
 component Symbols {
     function componentType(c:C,key:int):int {
         if(c.tok[c.pos+1]!=64 || c.tok[c.pos+2]!=294){return 0;}
@@ -29,9 +30,7 @@ component Symbols {
     function lexical(c:C,u:int,key:int):int {
         let i=this.find(c,u,key);
         if(i<0 && c.pos<c.count){
-            let p=c.at[c.pos];
-            let origin=0;
-            while(origin<c.ends.length && c.ends[origin]<=p){origin=origin+1;}
+            let origin=c.unitOf[c.pos];
             if(origin!=u){i=this.find(c,origin,key);}
         }
         return i;
@@ -96,8 +95,39 @@ component Symbols {
         if(Context.peek(c)==60){this.add(c,key,7,0,exposed);}
         else{this.add(c,key,1,this.componentType(c,key),exposed);}
     }
+    function deriveTrait(c:C,spec:DeriveSpec,tk:int):void {
+        if(Names.isKey(c,tk,"Codec")){spec.ser=true;spec.de=true;}
+        else if(Names.isKey(c,tk,"Serialize")){spec.ser=true;}
+        else if(Names.isKey(c,tk,"Deserialize")){spec.de=true;}
+        else{Context.fail(c,126);}
+    }
+    function deriveDecl(c:C,outerExposed:bool):void {
+        let derivePos=c.pos-1;
+        if(!Names.isKey(c,Context.take(c),"derive")){Context.fail(c,126);}
+        let spec:DeriveSpec={unit:c.unit,pos:derivePos,exposed:false,ser:false,de:false,
+            shapeIdx:-1,name:0,codecName:0,fieldPos:[]};
+        Context.need(c,40);
+        while(!Context.eat(c,41)){
+            this.deriveTrait(c,spec,Context.name(c));
+            if(Context.peek(c)!=41){Context.need(c,44);}
+        }
+        if(!spec.ser && !spec.de){Context.fail(c,126);}
+        let exposed=Context.eat(c,217) || outerExposed;
+        Context.need(c,218);
+        let name=Context.name(c);
+        spec.exposed=exposed;spec.name=name;spec.shapeIdx=c.shapes.length;
+        this.add(c,name,2,spec.shapeIdx,exposed);
+        let shape:Shape={unit:c.unit,name:name,fields:[]};c.shapes.push(shape);
+        this.skip(c);
+        let saved=c.pos;c.pos=derivePos;
+        let codecName=Names.internText(c,Names.text(c,name)+"Codec");
+        spec.codecName=codecName;
+        this.add(c,codecName,1,-1,exposed);
+        c.pos=saved;c.ext.derives.push(spec);
+    }
     function declaration(c:C,exposed:bool):void {
         let k=Context.take(c);
+        if(k==64){this.deriveDecl(c,exposed);return;}
         if(k==296){Context.need(c,200);}
         let key=Context.name(c);
         if(k==299){this.add(c,key,6,Enums.declare(c,key),exposed);return;}

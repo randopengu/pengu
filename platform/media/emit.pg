@@ -1,0 +1,62 @@
+import {ImageLimit} from "../../compiler/image-limit.pg";
+import {Load} from "../../native/image/load.pg";
+import {ImageRange} from "../../native/image/range.pg";
+import {Model} from "../../native/image/model.pg";
+import {JIT} from "../../native/jit/compile.pg";
+import {EngineAPI} from "../../native/jit/llvm.pg";
+import {Sink} from "../../native/llvm/ir.pg";
+import {Buffer,IO} from "../../native/sys/io.pg";
+import {Arena,Memory} from "../../native/sys/memory.pg";
+
+// One module per entry keeps the exact call graph, optimizer hints and IR
+// budget of its JIT invocation. Its private constant is the original input.
+component MediaObject {
+    function write(o:Sink,tmp:long):void {
+        let used=0;
+        for(i in 0..o.n){
+            Memory.put8(tmp+used++,o.units[i]);
+            if(used==65536){IO.write(1,tmp,used);used=0;}
+        }
+        IO.write(1,tmp,used);
+    }
+    function image(b:Buffer,tmp:long):void {
+        let hex="0123456789abcdef";
+        let layout="{i64, ["+b.n+" x i8]}";
+        IO.print(1,"@image = private constant "+layout+" {i64 "+b.n+", ["+b.n+" x i8] c\"");
+        let used=0;
+        for(i in 0..b.n){
+            let byte=Memory.get8(b.data+i);
+            Memory.put8(tmp+used++,92);
+            Memory.put8(tmp+used++,hex[byte>>4]);
+            Memory.put8(tmp+used++,hex[byte&15]);
+            if(used>=65532){IO.write(1,tmp,used);used=0;}
+        }
+        IO.write(1,tmp,used);
+        IO.out("\"}, align 8");
+    }
+    function run(args:string[]):void {
+        if(args.length!=2 || (args[1]!="enter" && args[1]!="pump")){throw "expected IMAGE.pgi enter|pump";}
+        let b=IO.load(args[0],ImageLimit.bytes());
+        let p=Load.verified(ImageRange.source(-1,b.data,b.n),["enter","pump"]);
+        let id=Model.resolve(p,args[1]);
+        if(p.methods[id].params!=0 || p.methods[id].result!=1){throw "expected () -> int";}
+        for(f of p.methods){if(f.kernel){throw "linked media does not support worker kernels";}}
+        let e=EngineAPI.empty();
+        let o=JIT.source(e,p,id,0,24*1048576,0,true);
+        try{EngineAPI.parse(e,o);}
+        finally{EngineAPI.close(e);}
+        let tmp=Arena.alloc(65536);
+        this.write(o,tmp);
+        this.image(b,tmp);
+        let prefix="define i64 @pengu_"+args[1];
+        IO.out(prefix+"_image() { ret i64 ptrtoint (ptr @image to i64) }");
+        IO.out(prefix+"_code() { ret i64 ptrtoint (ptr @pengu_entry to i64) }");
+    }
+}
+component Export {
+    function main(argc:int,argv:long):int {
+        try{MediaObject.run(IO.args(argc,argv));return 0;}
+        catch(e){IO.err(e);return 1;}
+        finally{Arena.release(0);}
+    }
+}

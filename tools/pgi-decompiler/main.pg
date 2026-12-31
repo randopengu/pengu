@@ -1,0 +1,54 @@
+// CLI entrypoint for the Pengu PGI v5 -> .pg decompiler (written in Pengu).
+import {FilePort} from "packages/streams/port";
+import {ByteText} from "packages/binary";
+import {Decoder} from "./decode.pg";
+import {Emitter} from "./emit.pg";
+import {Disasm} from "./disasm.pg";
+
+component PgiDecompile {
+    private function readAll(path:string):int[] {
+        let bytes=FilePort.readBytes(path);
+        if(bytes.length == 1 && bytes[0] < 0){ throw "failed to read " + path + ": " + FilePort.error(); }
+        return bytes;
+    }
+    private function writeAll(path:string, text:string):void {
+        let bytes=ByteText.encode(text);
+        let fd=FilePort.open(path, "w");
+        if(fd < 0){ throw "failed to open " + path + ": " + FilePort.error(); }
+        try{
+            let off:long=0;
+            let frame:int[]=[];
+            while(bridgeNarrow(off) < bytes.length){
+                let left=bytes.length - bridgeNarrow(off);
+                let chunk=left > 32768 ? 32768 : left;
+                frame.resize(4 + chunk, 0);
+                let start=bridgeNarrow(off);
+                for(i in 0..chunk){ frame[4 + i] = bytes[start + i]; }
+                let wrote=FilePort.transfer(frame, 3, fd, off, chunk);
+                off = off + bridgeZeroExtend(wrote);
+            }
+        }finally{
+            if(FilePort.close(fd) != 0){ throw FilePort.error(); }
+        }
+    }
+    function decompile(path:string):string {
+        let p=Decoder.decode(this.readAll(path));
+        return Emitter.emit(p);
+    }
+    function disasm(path:string):string {
+        let p=Decoder.decode(this.readAll(path));
+        return Disasm.emit(p);
+    }
+    function decompileToFile(inPath:string, outPath:string):int {
+        let text=this.decompile(inPath);
+        this.writeAll(outPath, text);
+        return text.length;
+    }
+    function disasmToFile(inPath:string, outPath:string):int {
+        let text=this.disasm(inPath);
+        this.writeAll(outPath, text);
+        return text.length;
+    }
+}
+
+export {PgiDecompile}

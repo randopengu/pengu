@@ -1,3 +1,4 @@
+import {ImageLimit} from "../../compiler/image-limit.pg";
 import {Model,Program,Func,Op,Ty,Signature,Closure,Effect} from "./model.pg";
 import {Words,Word} from "./words.pg";
 
@@ -39,7 +40,7 @@ component Decode {
         if(q.tag==29){q.x=Word.take(r);if(q.x< -1){throw "invalid handler";}return;}
         q.x=Word.index(r);
         if(q.tag==28){q.y=Word.index(r);}
-        if(q.tag==35 && q.x>35){throw "invalid numeric intrinsic";}
+        if(q.tag==35 && (q.x>50 || q.x==36 || q.x==37)){throw "invalid numeric intrinsic";}
     }
     function extended(r:Words,q:Op):void {
         let k=q.tag;
@@ -131,7 +132,7 @@ component Decode {
             p.enums.push(e);
         }
         n=Word.count(r,1000);
-        for(i in 0..n){p.sums.push(Word.types(r,8));}
+        for(i in 0..n){p.sums.push(Word.types(r,r.data.length-r.at));}
     }
     function closures(r:Words,p:Program):void {
         let n=Word.count(r,1000);
@@ -172,7 +173,7 @@ component Decode {
         let p=Model.program();
         p.strict=Word.count(r,1)==1;
         this.records(r,p);
-        let size=Word.count(r,256);
+        let size=Word.count(r,ImageLimit.globals());
         for(i in 0..size){p.globals.push(Word.global(r));}
         return p;
     }

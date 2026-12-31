@@ -1,0 +1,40 @@
+// Each import starts a Node operation and returns Promise<T>. Store the
+// value or await it in an async function. File paths use the program root.
+struct NodeFileHandle { ref:int }
+component NodeAsync {
+    private async wasm function openRef(path:string,flags:string,mode:decimal):int;
+    private async wasm function openBitsRef(path:string,flags:decimal,mode:decimal):int;
+    async function openFile(path:string,flags:string,mode:decimal):NodeFileHandle {
+        const ref:int = await this.openRef(path,flags,mode);
+        return {ref:ref};
+    }
+    async function openBits(path:string,flags:decimal,mode:decimal):NodeFileHandle {
+        const ref:int = await this.openBitsRef(path,flags,mode);
+        return {ref:ref};
+    }
+    async wasm function appendText(ref:int,text:string):void;
+    async wasm function appendBytes(ref:int,data:int[]):void;
+    async wasm function closeFile(ref:int):void;
+    wasm function combineFlags(left:decimal,right:decimal):decimal;
+    wasm function fileFlag(name:string):decimal;
+    wasm function utf8Bytes(text:string):int[];
+    wasm function byteCount(text:string):decimal;
+    wasm function newBytes(size:decimal):int[];
+    wasm function writeBytes(data:int[],text:string,offset:decimal):decimal;
+    async wasm function turn():void;
+    async wasm function reject(message:string):void;
+    async wasm function sleep(milliseconds:decimal):void;
+    async wasm function immediate():void;
+    async wasm function readText(path:string):string;
+    private async wasm function createdPath(path:string):string;
+    async function createDirectories(path:string):string | null {
+        const created=await this.createdPath(path);
+        if(created==""){return null;}
+        return created;
+    }
+    async wasm function removeFile(path:string):void;
+    async wasm function linkFile(target:string,path:string):void;
+    async wasm function appendPath(path:string,text:string):void;
+    async wasm function writeText(path:string,text:string):void;
+}
+export {NodeAsync,NodeFileHandle}

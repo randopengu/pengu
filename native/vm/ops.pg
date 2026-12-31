@@ -47,7 +47,7 @@ component Operations {
     function intrinsic(r:Run,q:Op,at:int):long {
         let k=q.x;
         let x=r.cells[at];let y=r.cells[at+1];
-        if(k<17){return Numeric.bridge(k,x,y);}
+        if(k<17 || k>=38){return Numeric.bridge(k,x,y);}
         if(k<24){return Numeric.unsignedOp(r,k,bridgeNarrow(x),bridgeNarrow(y));}
         if(k==24 || k==35){return Device.vector(r,at,k==35?2:1);}
         return Device.request(r,k,at,q.arity);

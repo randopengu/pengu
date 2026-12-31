@@ -1,0 +1,79 @@
+export struct Pos { x:int, y:int }
+
+export enum Dir { North, South, East, West }
+
+export enum Event {
+    Quit,
+    Write(text:string),
+    Move { x:int, y:int },
+    Color(int, int, int),
+    Jump { at:Pos, steps:int[] },
+}
+
+component TaggedEnumDemo {
+    private function dirScore(d:Dir):int {
+        return match (d) {
+            Dir.North => 1,
+            Dir.South => 2,
+            Dir.East => 3,
+            Dir.West => 4,
+        };
+    }
+    private function dirWild(d:Dir):int {
+        return match (d) {
+            Dir.East => 10,
+            _ => 0,
+        };
+    }
+    private function evalEvent(ev:Event, scale:int):int {
+        return match (ev) {
+            Event.Quit => 0,
+            Event.Write(s) => s.length * scale,
+            Event.Move(x, y) => (x + y) * scale,
+            Event.Color(r, g, b) => r + g + b,
+            Event.Jump(p, steps) => p.x + p.y + steps.length,
+        };
+    }
+    private function evalBlock(ev:Event):int {
+        let acc=0;
+        match (ev) {
+            Event.Quit => { acc=1; }
+            Event.Write(s) => { acc=s.length; }
+            Event.Move(x, y) => {
+                let inner=match (Dir.East) {
+                    Dir.North => 0,
+                    Dir.South => 0,
+                    Dir.East => x,
+                    Dir.West => 0,
+                };
+                acc=inner+y;
+            }
+            Event.Color(r, g, b) => { acc=r*2+g+b; }
+            Event.Jump(p, steps) => { acc=p.x*10+p.y+steps[0]; }
+        }
+        return acc;
+    }
+    function main():int {
+        let q=Event.Quit;
+        let w=Event.Write("hi");
+        let m=Event.Move(3, 4);
+        let c=Event.Color(1, 2, 3);
+        let j=Event.Jump({x:1, y:2}, [5, 6]);
+        let exprSum=this.evalEvent(q, 2)
+            + this.evalEvent(w, 2)
+            + this.evalEvent(m, 2)
+            + this.evalEvent(c, 2)
+            + this.evalEvent(j, 2);
+        let blockSum=this.evalBlock(m) + this.evalBlock(j);
+        let dirSum=this.dirScore(Dir.East) + this.dirWild(Dir.East) + this.dirWild(Dir.North);
+        // exprSum: 0 + 4 + 14 + 6 + 5 = 29; wait: let's return 42 exact.
+        // blockSum: 7 + 17 = 24; dirSum: 3 + 10 + 0 = 13 -> 29 + 24 + 13 = 66
+        if(exprSum!=29){return 1;}
+        if(blockSum!=24){return 2;}
+        if(dirSum!=13){return 3;}
+        if(this.evalEvent(Event.Move(5, 6), 3)!=33){return 4;}
+        return 42;
+    }
+}
+
+export {TaggedEnumDemo}

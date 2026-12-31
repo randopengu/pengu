@@ -5,7 +5,7 @@ import {Prover} from "../proof/driver.pg";
 import {Tools,Args} from "./common.pg";
 
 struct Request {
-    root:string,cache:string,owned:bool,prove:bool,selected:string,dest:string
+    root:string,cache:string,owned:bool,lint:bool,prove:bool,selected:string,dest:string
 }
 
 component Guard {
@@ -13,18 +13,19 @@ component Guard {
         let root=Args.take(args,"--root");
         let cache=Args.take(args,"--cache-dir");
         let owned=Args.flag(args,"--ownership");
+        let lint=Args.flag(args,"--lint");
         let prove=Args.flag(args,"--prove") || command=="prove";
         let selected="";let dest="";
         if(command=="prove"){selected=Args.next(args);}
         if(command=="run"){selected=Args.next(args,"main");}
         if(command=="build"){dest=Args.output(args,Path.stem(file)+".pgi");}
-        let r:Request={root:root,cache:cache,owned:owned,prove:prove,selected:selected,dest:dest};
+        let r:Request={root:root,cache:cache,owned:owned,lint:lint,prove:prove,selected:selected,dest:dest};
         return r;
     }
     function compile(r:Request,file:string,path:string,summary:bool):int {
         let compiler=Tools.compiler();
-        if(r.cache!=""){return Incremental.compile(compiler,file,path,r.root,r.owned,r.cache,summary);}
-        return Build.compile(compiler,file,path,r.root,r.owned,"vm",0,summary);
+        if(r.cache!="" && !r.lint){return Incremental.compile(compiler,file,path,r.root,r.owned,r.cache,summary);}
+        return Build.compile(compiler,file,path,r.root,r.owned,"vm",0,summary,r.lint);
     }
     function report(image:int,dest:string,duration:long,hash:string):void {
         let result=Json.parse("{\"ok\":true,\"frontend\":\"pengu\"}");

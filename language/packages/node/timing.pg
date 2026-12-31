@@ -1,0 +1,10 @@
+// A nonzero handle identifies the Node process' shared performance timeline.
+component NodeTiming {
+    wasm function performance():int;
+    wasm function mark(clock:int,name:string):void;
+    wasm function now(clock:int):decimal;
+    wasm function clearMarks(clock:int):void;
+    wasm function clearMark(clock:int,name:string):void;
+    wasm function memory():decimal[];
+}
+export {NodeTiming}

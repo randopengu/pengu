@@ -50,6 +50,10 @@ component Core {
     }
     function direct(name:string,args:string[]):void {
         let option=this.take(args,"");
+        if(name=="media" && option=="--aot"){
+            if(args.length!=2){Build.usage("pengu make media --aot OUT_DIR IMAGE.pgi");}
+            MediaBuild.linked(args[0],args[1]);return;
+        }
         if(name=="native" && option=="media"){
             MediaBuild.install(this.take(args,"bin"));return;
         }

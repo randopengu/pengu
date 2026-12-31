@@ -1,0 +1,59 @@
+import {C,Context} from "./context.pg";
+import {Names} from "./names.pg";
+import {Symbols} from "./symbols.pg";
+import {Dynamic} from "./dynamic.pg";
+import {Chars} from "./chars.pg";
+import {Write} from "./write.pg";
+
+// Lower the standard library's nominal bigint to calls on every backend.
+// A user-defined record with the same spelling keeps ordinary record rules.
+component BigInts {
+    function active(c:C,t:int):bool {
+        if(t<100 || t>=1000){return false;}
+        let shape=c.shapes[t-100];
+        if(!Names.isKey(c,shape.name,"bigint")){return false;}
+        let path=c.paths[shape.unit];
+        let expected="packages/math/bigint.pg";
+        if(path.length!=expected.length){return false;}
+        let i=0;
+        while(i<path.length){
+            if(path[i]!=expected[i]){return false;}
+            i=i+1;
+        }
+        return true;
+    }
+    function literal(c:C):int {
+        let i=0;
+        while(i<c.shapes.length){
+            if(this.active(c,100+i) && Symbols.find(c,c.unit,c.shapes[i].name)>=0){
+                let src=c.sources[c.unitOf[c.pos]];
+                let start=c.at[c.pos];
+                let end=start;
+                while(end<src.length && Chars.digit(src[end])){end=end+1;}
+                Context.take(c);
+                Write.one(c,10,end-start);
+                Write.data(c,src,start,end);
+                return Dynamic.invoke(c,100+i,"parse");
+            }
+            i=i+1;
+        }
+        Context.fail(c,121);
+        return 0;
+    }
+    function binary(c:C,k:int,t:int,comparison:bool):int {
+        if(comparison){
+            Dynamic.invoke(c,t,"compare");
+            Write.one(c,1,0);
+            Write.two(c,15,k,1);
+            return 2;
+        }
+        if(k==43){return Dynamic.invoke(c,t,"add");}
+        if(k==45){return Dynamic.invoke(c,t,"sub");}
+        if(k==42){return Dynamic.invoke(c,t,"mul");}
+        if(k==47){return Dynamic.invoke(c,t,"div");}
+        if(k==37){return Dynamic.invoke(c,t,"rem");}
+        Context.fail(c,163);
+        return 0;
+    }
+}
+export {BigInts}

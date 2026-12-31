@@ -1,15 +1,23 @@
 // Every image has a bounded directory and independent code sections.
 component ImageLimit {
+    function globals():int {return 4096;}
     function methods():int {return 128;}
     function target():int {return 32768;}
     function block():int {return 524288;}
     function index():int {return 2097152;}
-    function total():int {return 8388608;}
     function names():int {return 16777216;}
     function bytes():int {return 16777216;}
     // An incremental response can also carry a source map or cache ranges.
     function packet():int {return this.bytes()+this.index();}
     function packetBytes():int {return 115343360;}
+    // Compiler work scales with input size. Keep the historical allowance
+    // for small builds. Multiplication uses the VM's 64-bit fuel counter.
+    function compilerWork(units:int):long {
+        let size:long=units;
+        let work=size*1024;
+        if(work<1000000000){return 1000000000;}
+        return work;
+    }
     function arenaMiB():int {return 384;}
 }
 export {ImageLimit}

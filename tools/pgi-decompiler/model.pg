@@ -1,0 +1,150 @@
+// Data model, type helpers, and opcode/intrinsic tables for PGI v5.
+
+struct FieldList { name:string, names:string[], types:int[], opaque:bool }
+struct Initial { kind:int, ty:int, bits:long, text:string, fields:string[], items:Initial[] }
+struct Global { name:string, ty:int, value:Initial }
+struct Op { tag:int, x:int, y:int, z:int, bits:long, text:string }
+struct Func {
+    id:int, name:string, alias:string, visibility:int, result:int, params:int,
+    line:int, pre:int, post:int, names:string[], locals:int[], defaults:Initial[],
+    slots:int[], modes:int[], bindings:string[], lines:int[], code:Op[],
+    owner:int, factory:bool, derived:bool, tasks:bool, section:int, width:int, declaredOps:int
+}
+struct Signature { types:int[], result:int }
+struct Closure { ty:int, target:int, captures:int[] }
+struct Effect { slot:int, target:int }
+struct Section { offset:int, bytesLen:int, words:int, prefix:string, methodIds:int[] }
+struct Entry { alias:string, methodId:int }
+struct Program {
+    version:int, strict:bool, records:FieldList[], globals:Global[], methods:Func[],
+    enums:FieldList[], sums:int[][], signatures:Signature[], closures:Closure[],
+    lifecycle:int[], effects:Effect[], entries:Entry[], sections:Section[],
+    fileBytes:int, indexBytes:int, dirWords:int
+}
+
+component Model {
+    function program(fileBytes:int):Program {
+        let p:Program={
+            version:5, strict:false, records:[], globals:[], methods:[],
+            enums:[], sums:[], signatures:[], closures:[],
+            lifecycle:[], effects:[], entries:[], sections:[],
+            fileBytes:fileBytes, indexBytes:0, dirWords:0
+        };
+        return p;
+    }
+    function fields(name:string):FieldList {
+        let v:FieldList={name:name, names:[], types:[], opaque:false};
+        return v;
+    }
+    function initial(kind:int):Initial {
+        let v:Initial={kind:kind, ty:0, bits:0, text:"", fields:[], items:[]};
+        return v;
+    }
+    function op(tag:int):Op {
+        let q:Op={tag:tag, x:0, y:0, z:0, bits:0, text:""};
+        return q;
+    }
+    function func(id:int, name:string, alias:string, section:int):Func {
+        let f:Func={
+            id:id, name:name, alias:alias, visibility:0, result:3, params:0,
+            line:0, pre:0, post:0, names:[], locals:[], defaults:[],
+            slots:[], modes:[], bindings:[], lines:[], code:[],
+            owner:0, factory:false, derived:false, tasks:false,
+            section:section, width:0, declaredOps:0
+        };
+        return f;
+    }
+}
+
+component Ty {
+    function rank(t:int):int { return t % 10000 / 1000; }
+    function base(t:int):int { return t - this.rank(t) * 1000; }
+    function record(t:int):bool { return bridgeU32Lt((t % 50000) - 100, 900); }
+    function enumeration(t:int):bool { return bridgeU32Lt((t % 50000) - 20000, 1000); }
+    function sum(t:int):bool { return bridgeU32Lt((t % 50000) - 30000, 1000); }
+    function callable(t:int):bool { return bridgeU32Lt((t % 50000) - 40000, 1000); }
+    function ordinal(t:int):int {
+        let page=t / 50000;
+        if(this.record(t)){ return page * 900 + t % 1000 - 100; }
+        return page * 1000 + t % 1000;
+    }
+    function primitive(b:int):string {
+        let prim=["?","int","bool","void","string","long","decimal","null","f32","rust_string"];
+        if(b >= 0 && b < prim.length){ return prim[b]; }
+        return "?";
+    }
+}
+
+component Tables {
+    function ops():string[] {
+        return [
+            "","const","const","local","store","array","array_op","len","index","set_index",
+            "text","text_op","record","field","set_field","binary","unary","call","jump","false",
+            "drop","ret","trap","assert","log","cast","const","const","catch_call","throw",
+            "const","state","set_state","intrinsic","intrinsic","intrinsic","const","pack","is_variant",
+            "unpack","make_closure","invoke","spawn","await","worker_map","cast","read_for_update","rust_string_op"
+        ];
+    }
+    function arrays():string[] {
+        return ["repeat","push","pop","insert","remove","resize","slice"];
+    }
+    function texts():string[] {
+        return [
+            "concat","equal","not_equal","length","char_at","substring","replace","replace_all",
+            "split","join","int_to_text","long_to_text","is_empty","starts_with","ends_with","contains",
+            "index_of","from_units"
+        ];
+    }
+    function intrinsics():string[] {
+        return [
+            "bridgeF32Bits","bridgeF64Bits","bridgeI64Bits","bridgeSignExtend","bridgeZeroExtend",
+            "bridgeNarrow","bridgeRoundF32","bridgeF32Sqrt","bridgeF64Sqrt","bridgeF64Abs","bridgeF32ToBits",
+            "bridgeF64Hi","bridgeF64Lo","bridgeF32Add","bridgeF32Sub","bridgeF32Mul","bridgeF32Div",
+            "bridgeU32Div","bridgeU32Rem","bridgeU32Shr","bridgeU32Lt","bridgeU32Le","bridgeU32Gt",
+            "bridgeU32Ge","dotI8F32x32","portNumber","portReal","portInteger","portWords","portReals",
+            "portCheck","portRead","portMap","portDispatch","portReadPacked","dotPackedI8F32x32",
+            "hostInvoke","fixedIndex",
+            "bridgeF32Sin","bridgeF32Cos","bridgeF32Hypot","bridgeF32Powf","bridgeF32Asin","bridgeF32Exp",
+            "bridgeF64Sin","bridgeF64Cos","bridgeF64Asin","bridgeF64Acos","bridgeF64Atan2","bridgeF64Powf",
+            "bridgeF32Atan2"
+        ];
+    }
+    function intrinsicSigs():int[] {
+        return [
+            106,116,115,105,105,501,606,606,606,606,601,601,601,
+            666,666,666,666,111,111,111,112,112,112,112
+        ];
+    }
+    function portArities():int[] {
+        return [1,2,2,2,2,3,4,6,5,4];
+    }
+    function ownedOps():string[] {
+        return [
+            "from_text","append_text","length","clone_owned","drop_owned","from_text_long",
+            "append_text_array_ref","length_array_ref","drop_owned_long","new_long",
+            "is_empty_array_ref","as_str_array_ref","append_str_array_ref","capacity_array_ref",
+            "clear_array_ref","push_char_array_ref","pop_char_array_ref","truncate_array_ref",
+            "remove_array_ref"
+        ];
+    }
+    function ownedArities():int[] {
+        return [1,2,1,1,1,1,3,2,1,0,2,3,3,2,2,3,2,3,3];
+    }
+    function ownedVoid(id:int):bool {
+        return id==1 || id==4 || id==6 || id==8 || id==11 || id==12 || id==14 || id==15 || id==17;
+    }
+    function opSymbol(x:int):string {
+        if(x == 65536){ return "udiv"; }
+        if(x >= 0 && x < 256){ return StringUtils.fromUnits([x]); }
+        return StringUtils.fromUnits([x / 256, x % 256]);
+    }
+    function isKeyword(s:string):bool {
+        let kw=" as bool break catch component continue decimal effect effects else enum export false finally for from function if import in int is let log long match null of on relation return state string struct this throw true try type void while assert change f32 rust_string spawn await fn const var class new delete switch case default do with yield async ";
+        return StringUtils.contains(kw, " " + s + " ");
+    }
+}
+
+export {
+    FieldList, Initial, Global, Op, Func, Signature, Closure, Effect,
+    Section, Entry, Program, Model, Ty, Tables
+}

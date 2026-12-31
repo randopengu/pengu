@@ -63,8 +63,11 @@ component Sections {
         let data=c.code;
         let old=c.used;
         c.used=0;
-        let estimate=old+c.methods.length*7+4;
-        c.code=arrayFill(estimate<ImageLimit.total()?estimate:ImageLimit.total(),0);
+        // Reserve room for directory entries as well as the emitted instructions.
+        // If the estimate cannot fit an int, grow from the known word count.
+        let estimate=old;
+        if(c.methods.length<=(2147483647-4-old)/7){estimate=old+c.methods.length*7+4;}
+        c.code=arrayFill(estimate,0);
         Write.word(c,0);Write.word(c,0);Write.word(c,0);
         Write.data(c,data,0,starts[0]);
         let payload=this.directory(c,data,starts);

@@ -1,3 +1,4 @@
+import {JitOutput} from "./output.pg";
 import {Fields} from "./fields.pg";
 import {Folds} from "./folds.pg";
 import {Tiles} from "./tiles.pg";
@@ -245,6 +246,7 @@ component Control {
             if(charged==0){charged=this.cost(c);Frame.charge(c,charged);}
             charged--;
             this.dispatch(c,q);
+            if(c.o.buffer!=0 && c.o.n>=JitOutput.chunk()){JitOutput.flush(c.o);}
             if(pc+1==group){IR.fmt(c.o,"  br label %doneFields$\ndoneFields$:\n",group);group=0;}
         }
     }

@@ -1,0 +1,69 @@
+import {W,Bytes} from "./bytes.pg";
+import {Numbers} from "./numbers.pg";
+import {NamesWasm} from "./symbols.pg";
+import {Context} from "../context.pg";
+import {ModelTable} from "../model.pg";
+
+// Descriptors are constants below the heap base. Each list is length-prefixed.
+// Record fields and captures have eight-byte slots. Arrays have typed stride.
+component HeapSchema {
+    function set(data:int[],i:int,value:int):void {
+        for(k in 0..4){data[i+k]=(value>>(8*k))&255;}
+    }
+    function table(w:W,at:int,n:int):int {
+        let p=w.data.length;
+        this.set(w.data,at,p+64);
+        w.data.resize(p+4*n,0);
+        return p;
+    }
+    function list(w:W,at:int,kinds:int[]):void {
+        this.set(w.data,at,64+w.data.length);
+        Numbers.raw32(w.data,kinds.length);
+        for(t of kinds){Numbers.raw32(w.data,t);}
+    }
+    function emit(w:W):void {
+        let b=w.data.length;
+        w.data.resize(b+12,0);
+        let c=w.c;
+        let shapes=this.table(w,b,c.shapes.length);
+        for(i in 0..c.shapes.length){
+            let fields:int[]=[];
+            for(f of c.shapes[i].fields){fields.push(f.ty);}
+            this.list(w,shapes+4*i,fields);
+        }
+        let sums=this.table(w,b+4,c.ext.sums.length);
+        for(i in 0..c.ext.sums.length){this.list(w,sums+4*i,c.ext.sums[i]);}
+        let env=this.table(w,b+8,c.ext.closures.length);
+        for(i in 0..c.ext.closures.length){this.list(w,env+4*i,c.ext.closures[i].captures);}
+        Bytes.val(w,b+64);
+    }
+    function pin(w:W,slot:int,t:int):void {
+        Bytes.arg(w,35,slot);Bytes.val(w,t);Bytes.sys(w,42);Bytes.arg(w,36,slot);
+    }
+    function pointer(t:int):bool {
+        return t==4 || (t>=100 && t<1000) || ModelTable.vector(t) || ModelTable.unionType(t) || ModelTable.callable(t);
+    }
+    function roots(w:W):void {
+        if(w.c.throwing){this.pin(w,1,4);}
+        for(cell of w.c.cells){
+            let t=cell.ty;
+            if(cell.slot<0 || cell.unit>=w.c.systemUnit){continue;}
+            if(this.pointer(t)){
+                this.pin(w,w.global+cell.slot,t);
+            }
+        }
+    }
+    function reset(w:W):void {
+        // Fresh bump allocations, including arrays handed to the host, must
+        // still start zeroed after the free region has been used as scratch.
+        Bytes.get(w,0);Bytes.val(w,0);Bytes.get(w,1);Bytes.get(w,0);
+        w.out.push(107);w.out.push(252);w.out.push(11);w.out.push(0);
+        for(cell of w.c.cells){
+            if(cell.unit>=w.c.systemUnit && cell.slot>=0 && NamesWasm.same(w.c,cell.name,"top")){
+                Bytes.get(w,0);Bytes.arg(w,36,w.global+cell.slot);return;
+            }
+        }
+        Context.fail(w.c,321);
+    }
+}
+export {HeapSchema}

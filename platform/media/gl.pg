@@ -57,6 +57,10 @@ component GL {
     host function glDepthMask(enabled:int):void;
     host function glBlendFunc(src:int,dst:int):void;
     host function glDrawArrays(kind:int,first:int,count:int):void;
+    host function glDrawElements(kind:int,count:int,ty:int,offset:long):void;
+    host function glDrawElementsInstanced(kind:int,count:int,ty:int,offset:long,n:int):void;
+    host function glVertexAttribDivisor(slot:int,divisor:int):void;
+    host function glDrawArraysInstanced(kind:int,first:int,count:int,n:int):void;
     host function glPixelStorei(key:int,value:int):void;
     host function glReadPixels(x:int,y:int,w:int,h:int,format:int,ty:int,data:long):void;
 

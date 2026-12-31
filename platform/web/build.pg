@@ -1,5 +1,6 @@
 import {IO,System,Process,Project,Path,Fs} from "packages/node";
 import {Document} from "packages/pgx";
+import {MediaFile} from "./media-file.pg";
 import {MediaPage} from "./media.pg";
 import {Page} from "./page.pg";
 import {Options,WebOptions} from "./options.pg";
@@ -21,7 +22,7 @@ component WebBuild {
         Page.end(out,page);
     }
     function build(o:WebOptions):void {
-        let out:int[]=[];
+        let out:int[]=[];let tail:int[]=[];let payload="";
         if(!o.media && Fs.utf8(o.input).trim().startsWith("document ")){
             let view=Document.page(o.input,Fs.utf8(o.input));
             if(view.css!="" && !view.html.includes("<style>"+view.css+"</style>")){
@@ -32,11 +33,12 @@ component WebBuild {
             Page.text(out,view.html);
         }else{
             let page=Options.template(o);
-            if(o.media){MediaPage.pack(out,page,o.input);}
+            if(o.media){payload=MediaPage.pack(out,tail,page,o.input);}
             else{this.mount(out,page,o.input);}
         }
         Fs.mkdir(Path.parent(o.out),false);
-        Fs.writeUnits(o.out,out);
+        if(o.media){MediaFile.save(o.out,out,payload,tail);}
+        else{Fs.writeUnits(o.out,out);}
         IO.print("Built "+o.out);
     }
     function main():void {

@@ -1,0 +1,105 @@
+import {Memory} from "./memory.pg";
+
+// Only the media host calls this helper between completed frame callbacks.
+// Pointers in the new copy name their final addresses, before the slide.
+component FrameHeap {
+    wasm function heapSchema():int;
+    wasm function heapRoots():void;
+    wasm function heapReset(used:int,end:int):void;
+
+    state {
+        schema:int=0;
+        table:int=0;
+        shift:int=0;
+        threshold:int=8388608;
+    }
+
+    function vector(t:int):bool {return (t>=10000 && t<20000) || t%10000>=1000;}
+    function width(t:int):int {return t==5 || t==6?8:4;}
+    function pointer(t:int):bool {return t==4 || (t>=100 && t<20000) || t>=30000 || t%10000>=1000;}
+    function layout(t:int,p:int):int {
+        let book=this.schema;
+        if(t>=40000){return Memory.load(Memory.load(book+8)+4*Memory.load(p));}
+        if(t>=30000){return Memory.load(Memory.load(book+4)+4*(t-30000));}
+        return Memory.load(Memory.load(book)+4*(t-100));
+    }
+    function bytes(t:int,p:int):int {
+        if(t==4){return 4+4*Memory.load(p);}
+        if(this.vector(t)){return 16+this.width(t-1000)*Memory.load(p);}
+        if(t>=30000 && t<40000){return 16;}
+        let count=Memory.load(this.layout(t,p));
+        if(t>=40000){count=count+1;}
+        return count==0?8:count*8;
+    }
+    // Aliases of a vector may point to different generations of its backing
+    // array. Resolve through the handle before looking up the forwarding slot.
+    function heapPin(value:int,t:int):int {
+        let base=Memory.base();
+        if(value<base){return value;}
+        let vec=this.vector(t);
+        let p=value;
+        if(vec){p=Memory.load(Memory.load(value-12));}
+        let slot=this.table+4*((p-base)>>3);
+        let moved=Memory.load(slot);
+        if(moved!=0){return moved;}
+        let n=this.bytes(t,p);
+        let h=Memory.alloc(8+n);
+        Memory.store(h,t);Memory.store(h+4,(n+7)&-8);
+        let b=h+8;
+        let dest=b-this.shift;
+        if(vec){
+            let count=Memory.load(p);
+            Memory.store(b,dest+4);Memory.store(b+4,dest+12);
+            Memory.store(b+8,count);Memory.store(b+12,count);
+            Memory.copy(b+16,p+4,n-16);
+            dest=dest+12;
+        }else{Memory.copy(b,p,n);}
+        Memory.store(slot,dest);
+        return dest;
+    }
+    function link(address:int,t:int):void {
+        if(this.pointer(t)){Memory.store(address,this.heapPin(Memory.load(address),t));}
+    }
+    function scan(b:int,t:int):void {
+        if(t==4){return;}
+        if(this.vector(t)){
+            let child=t-1000;
+            if(!this.pointer(child) || (t>=10000 && t<20000)){return;}
+            let n=Memory.load(b+12);
+            for(i in 0..n){this.link(b+16+i*4,child);}
+            return;
+        }
+        let info=this.layout(t,b);
+        let n=Memory.load(info);
+        if(t>=30000 && t<40000){
+            let tag=Memory.load(b);
+            if(tag<0 || tag>=n){Memory.trap();}
+            this.link(b+8,Memory.load(info+4+4*tag));return;
+        }
+        let start=t>=40000?b+8:b;
+        for(i in 0..n){this.link(start+8*i,Memory.load(info+4+4*i));}
+    }
+    function heapCollect():void {
+        let base=Memory.base();
+        let used=Memory.alloc(0)-base;
+        if(used<this.threshold){return;}
+        // Reserve for a forwarding word per aligned address and at most
+        // one header per object. Never enter a partial collection.
+        if(used>(2147483640-base)/4){return;}
+        this.schema=this.heapSchema();
+        this.table=Memory.alloc(used/2);
+        let to=Memory.alloc(0);
+        this.shift=to-base;
+        this.heapRoots();
+        let scan=to;
+        while(scan<Memory.alloc(0)){
+            this.scan(scan+8,Memory.load(scan));
+            scan=scan+8+Memory.load(scan+4);
+        }
+        let live=scan-to;
+        Memory.copy(base,to,live);
+        this.heapReset(base+live,scan);
+        this.threshold=live+8388608;
+    }
+}
+export {FrameHeap}

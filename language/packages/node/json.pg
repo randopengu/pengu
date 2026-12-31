@@ -1,6 +1,14 @@
 // JSON values belong to this program. 0 denotes a missing field or invalid document.
 component Json {
     wasm function read(text:string):int;
+    wasm function jsParse(text:string):int;
+    wasm function jsNumber(value:decimal):int;
+    wasm function jsText(value:int):string;
+    wasm function has(value:int,key:string):bool;
+    wasm function jsSet(value:int,key:string,entry:int):void;
+    wasm function jsTruth(value:int):bool;
+    wasm function jsType(value:int):string;
+    wasm function jsSame(a:int,b:int):bool;
     wasm function same(a:int,b:int):bool;
     wasm function dump(value:int):string;
     wasm function pretty(value:int):string;
@@ -45,4 +53,59 @@ component Json {
         return result;
     }
 }
-export {Json}
+// A JSON reference is not a Pengu number. Aliases share the same host tree.
+struct JsonValue {ref:int}
+component NodeJson {
+    function wrap(id:int):JsonValue {return {ref:id};}
+    function parse(text:string):JsonValue {return this.wrap(Json.jsParse(text));}
+    function object():JsonValue {return this.wrap(Json.object());}
+    function array():JsonValue {return this.wrap(Json.array());}
+    function stringVal(s:string):JsonValue {return this.wrap(Json.literal(s));}
+    function numVal(n:decimal):JsonValue {return this.wrap(Json.jsNumber(n));}
+    function boolVal(b:bool):JsonValue {return this.wrap(Json.flag(b));}
+    function nullVal():JsonValue {return this.wrap(Json.read("null"));}
+    function get(obj:JsonValue,key:string):JsonValue {return this.wrap(Json.get(obj.ref,key));}
+    function has(obj:JsonValue,key:string):bool {return Json.has(obj.ref,key);}
+    function keys(obj:JsonValue):string[] {return Json.keys(obj.ref);}
+    function record(pairs:JsonValue[]):JsonValue {
+        const obj=Json.object();
+        for(let i=0;i<pairs.length;i=i+2){Json.put(obj,Json.text(pairs[i].ref),pairs[i+1].ref);}
+        return this.wrap(obj);
+    }
+    function listOf(items:JsonValue[]):JsonValue {
+        const arr=Json.array();
+        for(const item of items){Json.push(arr,item.ref);}
+        return this.wrap(arr);
+    }
+    function set(obj:JsonValue,key:string,v:JsonValue):void {Json.jsSet(obj.ref,key,v.ref);}
+    function remove(obj:JsonValue,key:string):bool {Json.erase(obj.ref,key);return true;}
+    function text(v:JsonValue):string {return Json.jsText(v.ref);}
+    function numberVal(v:JsonValue):decimal {return Json.numeric(v.ref);}
+    function truth(v:JsonValue):bool {return Json.truth(v.ref);}
+    function missing():JsonValue {return this.wrap(0);}
+    function equal(a:JsonValue,b:JsonValue):bool {return Json.jsSame(a.ref,b.ref);}
+    function typeOf(v:JsonValue):string {return Json.jsType(v.ref);}
+    function test(v:JsonValue):bool {return Json.jsTruth(v.ref);}
+    function optNumber(obj:JsonValue,key:string):decimal | null {
+        const v=this.present(this.get(obj,key));
+        if(v==null){return null;}
+        return this.numberVal(v as JsonValue);
+    }
+    function optText(obj:JsonValue,key:string):string | null {
+        const v=this.present(this.get(obj,key));
+        if(v==null){return null;}
+        return this.text(v as JsonValue);
+    }
+    function optBool(obj:JsonValue,key:string):bool | null {
+        const v=this.present(this.get(obj,key));
+        if(v==null){return null;}
+        return this.truth(v as JsonValue);
+    }
+    function present(v:JsonValue):JsonValue | null {
+        if(v.ref==0 || Json.kind(v.ref)=="null"){return null;}
+        return v;
+    }
+    function kind(v:JsonValue):string {return Json.kind(v.ref);}
+    function dump(v:JsonValue):string {return Json.dump(v.ref);}
+}
+export {Json,JsonValue,NodeJson}

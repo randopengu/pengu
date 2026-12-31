@@ -1,0 +1,22 @@
+// A word belongs to the application and its children. Operations use
+// sequential consistency. The signed long transports all 64 bits.
+component AtomicPort {
+    host(611) function request(frame:int[]):int;
+}
+
+component SharedWord {
+    private function request(op:int,index:int,a:long,b:long):long {
+        if(index<0 || index>=1024){throw "Shared word index outside 0..1023";}
+        let frame=[op,index,bridgeNarrow(a>>32),bridgeNarrow(a),bridgeNarrow(b>>32),bridgeNarrow(b)];
+        if(AtomicPort.request(frame)!=0){throw "Invalid shared word request";}
+        return bridgeI64Bits(frame[2],frame[3]);
+    }
+    function load(index:int):long {return this.request(1,index,0,0);}
+    function store(index:int,n:long):void {this.request(2,index,n,0);}
+    function fetchAdd(index:int,n:long):long {return this.request(3,index,n,0);}
+    function fetchSub(index:int,n:long):long {return this.request(4,index,n,0);}
+    function compareExchange(index:int,expected:long,value:long):long {
+        return this.request(5,index,expected,value);
+    }
+}
+export {SharedWord}

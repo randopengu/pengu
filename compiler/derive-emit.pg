@@ -1,0 +1,162 @@
+import {C, Context, Method} from "./context.pg";
+import {DeriveSpec, DerivePlan, ModelTable} from "./model.pg";
+import {Names} from "./names.pg";
+import {Locals} from "./locals.pg";
+import {Ast, AstPool, AstEmit} from "./ast.pg";
+
+// Builds a temporary per-method AstPool for each @derive(Codec|Serialize|Deserialize)
+// method and emits typed PGI opcodes directly through AstEmit.
+component DeriveEmit {
+    private function putOp(ty:int,w:int[]):int {
+        if(ty==1){return w[5];}if(ty==5){return w[6];}if(ty==8){return w[7];}
+        if(ty==6){return w[8];}if(ty==2){return w[9];}if(ty==4){return w[10];}
+        return this.putArrOp(ty,w);
+    }
+    private function putArrOp(ty:int,w:int[]):int {
+        if(ty==1001){return w[11];}if(ty==1005){return w[12];}if(ty==1004){return w[13];}
+        return -1;
+    }
+    private function itemWriteOp(el:int,w:int[]):int {
+        if(el==2){return w[14];}if(el==8){return w[15];}if(el==6){return w[16];}
+        return -1;
+    }
+    private function appendArrayWrite(c:C,p:AstPool,stmts:int[],plan:DerivePlan,wSlot:int,arrId:int,ty:int,pos:int,fname:string,nestId:int):void {
+        let w=plan.wOps;let el=ty-1000;
+        let wRef=Ast.local(p,pos,wSlot,plan.writerTy);
+        stmts.push(Ast.callVoid(p,pos,w[2],[wRef,Ast.str(p,pos,fname)]));
+        stmts.push(Ast.callVoid(p,pos,w[3],[wRef]));
+        let arrSlot=Locals.alloc(c,ty);let idxSlot=Locals.alloc(c,1);
+        stmts.push(Ast.store(p,pos,arrSlot,arrId));
+        let aRef=Ast.local(p,pos,arrSlot,ty);
+        let elem=Ast.arrGet(p,pos,aRef,Ast.local(p,pos,idxSlot,1),ty);
+        let body=0;
+        if(nestId>=0){
+            let bStmts:int[]=[
+                Ast.callVoid(p,pos,w[0],[wRef]),
+                Ast.callVoid(p,pos,nestId,[wRef,elem]),
+                Ast.callVoid(p,pos,w[1],[wRef])
+            ];
+            body=Ast.seq(p,pos,bStmts);
+        }else{
+            body=Ast.callVoid(p,pos,this.itemWriteOp(el,w),[wRef,elem]);
+        }
+        stmts.push(Ast.forRange(p,pos,idxSlot,Ast.arrLen(p,pos,aRef,ty),body));
+        stmts.push(Ast.callVoid(p,pos,w[4],[wRef]));
+    }
+    private function emitEncodeInto(c:C,plan:DerivePlan,spec:DeriveSpec):void {
+        let p=Ast.pool();let stmts:int[]=[];let w=plan.wOps;
+        let shape=c.shapes[spec.shapeIdx];let shapeTy=100+spec.shapeIdx;
+        let wRef=Ast.local(p,spec.pos,0,plan.writerTy);
+        let vRef=Ast.local(p,spec.pos,1,shapeTy);
+        for(let i=0;i<shape.fields.length;i++){
+            let f=shape.fields[i];let fn=Names.text(c,f.name);let fPos=i<spec.fieldPos.length?spec.fieldPos[i]:spec.pos;
+            let fVal=Ast.field(p,fPos,vRef,shapeTy,i,f.ty);
+            let direct=this.putOp(f.ty,w);
+            if(direct>=0){stmts.push(Ast.callVoid(p,fPos,direct,[wRef,Ast.str(p,fPos,fn),fVal]));}
+            else if(ModelTable.vector(f.ty)){
+                this.appendArrayWrite(c,p,stmts,plan,0,fVal,f.ty,fPos,fn,w[17+i]);
+            }else{
+                stmts.push(Ast.callVoid(p,fPos,w[2],[wRef,Ast.str(p,fPos,fn)]));
+                stmts.push(Ast.callVoid(p,fPos,w[0],[wRef]));
+                stmts.push(Ast.callVoid(p,fPos,w[17+i],[wRef,fVal]));
+                stmts.push(Ast.callVoid(p,fPos,w[1],[wRef]));
+            }
+        }
+        AstEmit.stmt(c,p,Ast.seq(p,spec.pos,stmts));
+    }
+    private function readScalarOp(ty:int,r:int[]):int {
+        if(ty==1){return r[4];}if(ty==5){return r[5];}if(ty==8){return r[6];}
+        if(ty==6){return r[7];}if(ty==2){return r[8];}if(ty==4){return r[9];}
+        return -1;
+    }
+    private function readSimpleArrOp(ty:int,r:int[]):int {
+        if(ty==1001){return r[10];}if(ty==1005){return r[11];}if(ty==1004){return r[12];}
+        return -1;
+    }
+    private function readItemOp(el:int,r:int[]):int {
+        if(el==2){return r[13];}if(el==8){return r[14];}if(el==6){return r[15];}
+        return -1;
+    }
+    private function buildArrayRead(c:C,p:AstPool,stmts:int[],plan:DerivePlan,rRef:int,ty:int,pos:int,fname:string,nestId:int):int {
+        let r=plan.rOps;let el=ty-1000;
+        let cv=Locals.alloc(c,plan.cursorTy);
+        let out=Locals.alloc(c,ty);let idx=Locals.alloc(c,1);
+        let fld=Ast.call(p,pos,r[1],plan.cursorTy,[rRef,Ast.str(p,pos,fname)]);
+        stmts.push(Ast.store(p,pos,cv,fld));
+        stmts.push(Ast.store(p,pos,out,Ast.arrLit(p,pos,ty,[])));
+        let cvRef=Ast.local(p,pos,cv,plan.cursorTy);
+        let outRef=Ast.local(p,pos,out,ty);
+        let elemCur=Ast.call(p,pos,r[3],plan.cursorTy,[cvRef,Ast.local(p,pos,idx,1)]);
+        let item=nestId>=0?Ast.call(p,pos,nestId,el,[elemCur]):Ast.call(p,pos,this.readItemOp(el,r),el,[elemCur]);
+        let body=Ast.arrPush(p,pos,outRef,item,ty);
+        let len=Ast.call(p,pos,r[2],1,[cvRef]);
+        stmts.push(Ast.forRange(p,pos,idx,len,body));
+        return outRef;
+    }
+    private function emitDecodeAt(c:C,plan:DerivePlan,spec:DeriveSpec):void {
+        let p=Ast.pool();let stmts:int[]=[];let r=plan.rOps;
+        let shape=c.shapes[spec.shapeIdx];let shapeTy=100+spec.shapeIdx;
+        let rRef=Ast.local(p,spec.pos,0,plan.cursorTy);
+        let keyNodes:int[]=[];let vals:int[]=[];
+        for(let i=0;i<shape.fields.length;i++){keyNodes.push(Ast.str(p,spec.pos,Names.text(c,shape.fields[i].name)));}
+        stmts.push(Ast.callVoid(p,spec.pos,r[0],[rRef,Ast.arrLit(p,spec.pos,1004,keyNodes)]));
+        for(let i=0;i<shape.fields.length;i++){
+            let f=shape.fields[i];let fn=Names.text(c,f.name);let fPos=i<spec.fieldPos.length?spec.fieldPos[i]:spec.pos;
+            let sOp=this.readScalarOp(f.ty,r);let aOp=this.readSimpleArrOp(f.ty,r);
+            if(sOp>=0){vals.push(Ast.call(p,fPos,sOp,f.ty,[rRef,Ast.str(p,fPos,fn)]));}
+            else if(aOp>=0){
+                let fld=Ast.call(p,fPos,r[1],plan.cursorTy,[rRef,Ast.str(p,fPos,fn)]);
+                vals.push(Ast.call(p,fPos,aOp,f.ty,[fld]));
+            }else if(ModelTable.vector(f.ty)){
+                vals.push(this.buildArrayRead(c,p,stmts,plan,rRef,f.ty,fPos,fn,r[16+i]));
+            }else{
+                let fld=Ast.call(p,fPos,r[1],plan.cursorTy,[rRef,Ast.str(p,fPos,fn)]);
+                vals.push(Ast.call(p,fPos,r[16+i],f.ty,[fld]));
+            }
+        }
+        stmts.push(Ast.ret(p,spec.pos,Ast.newRec(p,spec.pos,shapeTy,vals)));
+        AstEmit.stmt(c,p,Ast.seq(p,spec.pos,stmts));
+    }
+    private function emitEncode(c:C,plan:DerivePlan,spec:DeriveSpec):void {
+        let p=Ast.pool();let o=plan.ownOps;let pos=spec.pos;
+        let wSlot=Locals.alloc(c,plan.writerTy);
+        let wRef=Ast.local(p,pos,wSlot,plan.writerTy);
+        let vRef=Ast.local(p,pos,0,100+spec.shapeIdx);
+        let stmts:int[]=[
+            Ast.store(p,pos,wSlot,Ast.call(p,pos,o[0],plan.writerTy,[])),
+            Ast.callVoid(p,pos,o[1],[wRef]),
+            Ast.callVoid(p,pos,o[4],[wRef,vRef]),
+            Ast.callVoid(p,pos,o[2],[wRef]),
+            Ast.ret(p,pos,Ast.call(p,pos,o[3],plan.docTy,[wRef]))
+        ];
+        AstEmit.stmt(c,p,Ast.seq(p,pos,stmts));
+    }
+    private function emitWrap(c:C,plan:DerivePlan,spec:DeriveSpec,argTy:int,midTy:int,resTy:int):void {
+        let p=Ast.pool();let o=plan.ownOps;let pos=spec.pos;
+        let arg=Ast.local(p,pos,0,argTy);
+        let inner=Ast.call(p,pos,o[1],midTy,[arg]);
+        AstEmit.stmt(c,p,Ast.ret(p,pos,Ast.call(p,pos,o[0],resTy,[inner])));
+    }
+    private function emitDecodeWrap(c:C,plan:DerivePlan,spec:DeriveSpec,argTy:int,midTy:int,resTy:int):void {
+        let p=Ast.pool();let o=plan.ownOps;let pos=spec.pos;
+        let arg=Ast.local(p,pos,0,argTy);
+        let inner=Ast.call(p,pos,o[0],midTy,[arg]);
+        AstEmit.stmt(c,p,Ast.ret(p,pos,Ast.call(p,pos,o[1],resTy,[inner])));
+    }
+    function emit(c:C,f:Method):void {
+        let plan=c.ext.derivePlans[f.aux];
+        let spec=c.ext.derives[plan.specIdx];
+        let shapeTy=100+spec.shapeIdx;
+        if(plan.role==0){this.emitEncodeInto(c,plan,spec);return;}
+        if(plan.role==1){this.emitEncode(c,plan,spec);return;}
+        if(plan.role==2){this.emitWrap(c,plan,spec,shapeTy,plan.docTy,4);return;}
+        if(plan.role==3){this.emitWrap(c,plan,spec,shapeTy,plan.docTy,1001);return;}
+        if(plan.role==4){this.emitDecodeAt(c,plan,spec);return;}
+        if(plan.role==5){this.emitDecodeWrap(c,plan,spec,plan.docTy,plan.cursorTy,shapeTy);return;}
+        if(plan.role==6){this.emitDecodeWrap(c,plan,spec,4,plan.docTy,shapeTy);return;}
+        if(plan.role==7){this.emitDecodeWrap(c,plan,spec,1001,plan.docTy,shapeTy);return;}
+        Context.fail(c,126);
+    }
+}
+
+export {DeriveEmit}

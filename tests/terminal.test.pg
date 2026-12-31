@@ -1,0 +1,22 @@
+import {Terminal,TermNode} from "packages/pgx/terminal.pg";
+import {TestRunner,Assert} from "packages/test";
+component TerminalTests {
+    function main():void {
+        let tests=TestRunner.suite("Terminal");
+        TestRunner.test(tests,"one tree supports both plain output and styling",()=>{
+            const node:TermNode=Terminal.group([Terminal.text("Ная"),Terminal.text("🐧")],false,1,"1;36");
+            Assert.equal(Terminal.render(node,false),"Ная 🐧");
+            const ansi=Terminal.render(node,true);
+            Assert.equal(ansi[0],27);
+            Assert.equal(ansi.slice(1,7),"[1;36m");
+            Assert.equal(Terminal.render(node,false),"Ная 🐧");
+        });
+        TestRunner.test(tests,"frames clip at row boundaries",()=>{
+            const body=Terminal.group([Terminal.text("a"),Terminal.text("b")],true,0,"");
+            Assert.equal(Terminal.render(Terminal.frame(body,1,1,true),false),"\na");
+            Assert.equal(Terminal.render(Terminal.frame(body,0,3,false),false),"a\nb\n");
+        });
+        TestRunner.finish(tests);
+    }
+}
+export {TerminalTests}

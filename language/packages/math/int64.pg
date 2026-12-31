@@ -1,0 +1,125 @@
+// Two consecutive int slots hold a Wasm integer, low word first.
+// Each operation reads its operands before writing a possibly overlapping result.
+function i64Write(s:int[], d:int, lo:int, hi:int):void {
+    s[d]=lo;
+    s[d+1]=hi;
+}
+function i64Cmp(al:int, ah:int, bl:int, bh:int):int {
+    if(ah!=bh){if(bridgeU32Lt(ah,bh)){return -1;}return 1;}
+    if(al==bl){return 0;}
+    if(bridgeU32Lt(al,bl)){return -1;}
+    return 1;
+}
+function i64Add(s:int[], d:int, al:int, ah:int, bl:int, bh:int):void {
+    let lo:int=al+bl;
+    let hi:int=ah+bh;
+    if(bridgeU32Lt(lo,al)){hi=hi+1;}
+    i64Write(s,d,lo,hi);
+}
+function i64Sub(s:int[], d:int, al:int, ah:int, bl:int, bh:int):void {
+    let hi:int=ah-bh;
+    if(bridgeU32Lt(al,bl)){hi=hi-1;}
+    i64Write(s,d,al-bl,hi);
+}
+function i64Mul(s:int[], d:int, al:int, ah:int, bl:int, bh:int):void {
+    let a0:int=al&65535;
+    let a1:int=bridgeU32Shr(al,16);
+    let b0:int=bl&65535;
+    let b1:int=bridgeU32Shr(bl,16);
+    let p:int=a1*b0+bridgeU32Shr(a0*b0,16);
+    let q:int=a0*b1+(p&65535);
+    let hi:int=a1*b1+bridgeU32Shr(p,16)+bridgeU32Shr(q,16)+al*bh+ah*bl;
+    i64Write(s,d,al*bl,hi);
+}
+function i64Shl(s:int[], d:int, lo:int, hi:int, count:int):void {
+    let n:int=count&63;
+    if(n==0){i64Write(s,d,lo,hi);return;}
+    if(n>=32){i64Write(s,d,0,lo<<(n-32));return;}
+    i64Write(s,d,lo<<n,(hi<<n)|bridgeU32Shr(lo,32-n));
+}
+function i64Shr(s:int[], d:int, lo:int, hi:int, count:int, signed:bool):void {
+    let n:int=count&63;
+    if(n==0){i64Write(s,d,lo,hi);return;}
+    if(n>=32){
+        if(signed){i64Write(s,d,hi>>(n-32),hi>>31);return;}
+        i64Write(s,d,bridgeU32Shr(hi,n-32),0);return;
+    }
+    let low:int=bridgeU32Shr(lo,n)|(hi<<(32-n));
+    if(signed){i64Write(s,d,low,hi>>n);return;}
+    i64Write(s,d,low,bridgeU32Shr(hi,n));
+}
+function i64Rotl(s:int[], d:int, lo:int, hi:int, count:int):void {
+    let n:int=count&63;
+    let l:int=lo;
+    let h:int=hi;
+    if(n>=32){l=hi;h=lo;n=n-32;}
+    if(n==0){i64Write(s,d,l,h);return;}
+    i64Write(s,d,(l<<n)|bridgeU32Shr(h,32-n),(h<<n)|bridgeU32Shr(l,32-n));
+}
+function i64Clz32(x:int):int {
+    let n:int=0;
+    let v:int=x;
+    if(v==0){return 32;}
+    while(v>=0){n=n+1;v=v<<1;}
+    return n;
+}
+function i64Ctz32(x:int):int {
+    let n:int=0;
+    let v:int=x;
+    if(v==0){return 32;}
+    while((v&1)==0){n=n+1;v=bridgeU32Shr(v,1);}
+    return n;
+}
+function i64Clz(lo:int, hi:int):int {
+    if(hi==0){return 32+i64Clz32(lo);}
+    return i64Clz32(hi);
+}
+function i64Ctz(lo:int, hi:int):int {
+    if(lo==0){return 32+i64Ctz32(hi);}
+    return i64Ctz32(lo);
+}
+function i64Pop(lo:int,hi:int):int {
+    let x:int=lo;
+    let y:int=hi;
+    let count:int=0;
+    while(x!=0){x=x&(x-1);count=count+1;}
+    while(y!=0){y=y&(y-1);count=count+1;}
+    return count;
+}
+function i64DivU(s:int[],d:int,al:int,ah:int,bl:int,bh:int,remainder:bool):void {
+    if((bl|bh)==0){throw "Wasm integer divide by zero";}
+    let ql:int=al;
+    let qh:int=ah;
+    let rl:int=0;
+    let rh:int=0;
+    let n:int=64;
+    while(n>0){
+        rh=(rh<<1)|bridgeU32Shr(rl,31);
+        rl=(rl<<1)|bridgeU32Shr(qh,31);
+        qh=(qh<<1)|bridgeU32Shr(ql,31);
+        ql=ql<<1;
+        if(i64Cmp(rl,rh,bl,bh)>=0){
+            if(bridgeU32Lt(rl,bl)){rh=rh-1;}
+            rh=rh-bh;
+            rl=rl-bl;
+            ql=ql|1;
+        }
+        n=n-1;
+    }
+    if(remainder){i64Write(s,d,rl,rh);return;}
+    i64Write(s,d,ql,qh);
+}
+function i64DivS(s:int[],d:int,al:int,ah:int,bl:int,bh:int,remainder:bool):void {
+    if(!remainder && ah==(-2147483647-1) && al==0 && bh==(-1) && bl==(-1)){throw "Wasm integer overflow";}
+    let xl:int=al;
+    let xh:int=ah;
+    let yl:int=bl;
+    let yh:int=bh;
+    if(ah<0){i64Sub(s,d,0,0,xl,xh);xl=s[d];xh=s[d+1];}
+    if(bh<0){i64Sub(s,d,0,0,yl,yh);yl=s[d];yh=s[d+1];}
+    i64DivU(s,d,xl,xh,yl,yh,remainder);
+    let negate:bool=(ah<0)!=(bh<0);
+    if(remainder){negate=ah<0;}
+    if(negate){i64Sub(s,d,0,0,s[d],s[d+1]);}
+}
+export {i64Write,i64Cmp,i64Add,i64Sub,i64Mul,i64Shl,i64Shr,i64Rotl,i64Clz32,i64Clz,i64Ctz,i64Pop,i64DivU,i64DivS};

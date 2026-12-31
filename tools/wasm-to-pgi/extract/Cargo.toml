@@ -1,0 +1,9 @@
+[package]
+name = "pengu-wasm-extract"
+edition = "2021"
+version = "0.1.0"
+publish = false
+
+[dependencies]
+wasmparser = "=0.245.1"
+wasm-encoder = { version = "=0.245.1", features = ["wasmparser"] }

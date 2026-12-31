@@ -37,7 +37,26 @@ component ExitTests {
             Arena.release(m);
         }
     }
+    // Each closure arm defines a different register. The use after the
+    // join must read an actual result on either path, including at 64.
+    function dispatch(count:int):void {
+        let body="component P{function run(flag:bool,z:int):int{"+
+            "let plus=(x:int)=>x+2;let minus=(x:int)=>x-3;let selected=flag?plus:minus;let v=z;";
+        let helpers="";
+        for(i in 0..count-3){
+            body+="v=this.s"+i+"(v);";
+            helpers+="function s"+i+"(v:int):int{return v+1;}";
+        }
+        let p=Source.compile(body+"return selected(v);}"+helpers+"}");
+        let s=Runtime.open(p,2,1,0,2);
+        try{
+            Check.value(s,"run",count==64?"70":"69","[true, 7]");
+            Check.value(s,"run",count==64?"65":"64","[false, 7]");
+            Check.number(s.counters.functions,count,"closure dispatch graph");
+        }finally{Runtime.close(s);}
+    }
     function exercise(count:int):void {
+        this.dispatch(count);
         let p=this.program(count);
         let a=Runtime.open(p,2,0,0,2);let b=Runtime.open(p,2,1,0,2);
         try{

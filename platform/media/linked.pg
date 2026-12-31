@@ -1,0 +1,14 @@
+import {WindowRunner,Linked} from "./runner.pg";
+component Guest {
+    host function pengu_enter_code():long;
+    host function pengu_enter_image():long;
+    host function pengu_pump_code():long;
+    host function pengu_pump_image():long;
+}
+component Export {
+    function main(argc:int,argv:long):int {
+        let a:Linked={enter:Guest.pengu_enter_code(),pump:Guest.pengu_pump_code(),
+            first:Guest.pengu_enter_image(),second:Guest.pengu_pump_image()};
+        return WindowRunner.main(argc,argv,a);
+    }
+}

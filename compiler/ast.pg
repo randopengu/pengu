@@ -1,0 +1,133 @@
+import {C, Context} from "./context.pg";
+import {Write} from "./write.pg";
+import {Locals} from "./locals.pg";
+
+// Flat arena-indexed per-function AST (zero recursive struct layouts, zero PGI
+// changes). Every expression/statement keeps an explicit role and source pos.
+// Kinds:
+//  1=INT 2=STR 3=LOCAL 4=FIELD 5=CALL 6=ARR_LIT 7=ARR_LEN 8=ARR_GET
+//  9=ARR_PUSH 10=NEW_REC 11=STORE 12=RETURN 13=SEQ 14=FOR_RANGE
+//  15=CALL_VOID 16=TERNARY 17=VAR_REF 18=ENUM_CTOR 19=MATCH_EXPR 20=MATCH_STMT
+struct AstNode {
+    kind:int, ty:int, pos:int, a:int, b:int, c:int, declId:int, text:string
+}
+struct AstPool {
+    nodes:AstNode[], kids:int[]
+}
+
+component Ast {
+    function pool():AstPool { return {nodes:[],kids:[]}; }
+    function add(p:AstPool,kind:int,ty:int,pos:int,a:int,b:int,c:int,declId:int,text:string=""):int {
+        p.nodes.push({kind:kind,ty:ty,pos:pos,a:a,b:b,c:c,declId:declId,text:text});
+        return p.nodes.length-1;
+    }
+    function kids(p:AstPool,list:int[]):int {
+        let start=p.kids.length;
+        for(id of list){p.kids.push(id);}
+        return start;
+    }
+    function num(p:AstPool,pos:int,v:int):int {return this.add(p,1,1,pos,v,0,0,-1);}
+    function str(p:AstPool,pos:int,s:string):int {return this.add(p,2,4,pos,0,0,0,-1,s);}
+    function local(p:AstPool,pos:int,slot:int,ty:int):int {return this.add(p,3,ty,pos,0,0,0,slot);}
+    function field(p:AstPool,pos:int,recId:int,shapeTy:int,fieldIdx:int,fieldTy:int):int {
+        return this.add(p,4,fieldTy,pos,recId,shapeTy,fieldIdx,-1);
+    }
+    function call(p:AstPool,pos:int,methodId:int,resTy:int,args:int[]):int {
+        return this.add(p,5,resTy,pos,this.kids(p,args),args.length,0,methodId);
+    }
+    function callVoid(p:AstPool,pos:int,methodId:int,args:int[]):int {
+        return this.add(p,15,3,pos,this.kids(p,args),args.length,0,methodId);
+    }
+    function arrLit(p:AstPool,pos:int,arrTy:int,items:int[]):int {
+        return this.add(p,6,arrTy,pos,this.kids(p,items),items.length,0,-1);
+    }
+    function arrLen(p:AstPool,pos:int,arrId:int,arrTy:int):int {
+        return this.add(p,7,1,pos,arrId,arrTy,0,-1);
+    }
+    function arrGet(p:AstPool,pos:int,arrId:int,idxId:int,arrTy:int):int {
+        return this.add(p,8,arrTy-1000,pos,arrId,idxId,arrTy,-1);
+    }
+    function arrPush(p:AstPool,pos:int,arrId:int,itemId:int,arrTy:int):int {
+        return this.add(p,9,3,pos,arrId,itemId,arrTy,-1);
+    }
+    function newRec(p:AstPool,pos:int,shapeTy:int,fieldVals:int[]):int {
+        return this.add(p,10,shapeTy,pos,this.kids(p,fieldVals),fieldVals.length,0,shapeTy);
+    }
+    function store(p:AstPool,pos:int,slot:int,exprId:int):int {
+        return this.add(p,11,3,pos,exprId,0,0,slot);
+    }
+    function ret(p:AstPool,pos:int,exprId:int):int {
+        return this.add(p,12,3,pos,exprId,0,0,-1);
+    }
+    function seq(p:AstPool,pos:int,stmts:int[]):int {
+        return this.add(p,13,3,pos,this.kids(p,stmts),stmts.length,0,-1);
+    }
+    function forRange(p:AstPool,pos:int,idxSlot:int,lenId:int,bodyId:int):int {
+        return this.add(p,14,3,pos,lenId,bodyId,0,idxSlot);
+    }
+}
+
+component AstEmit {
+    private function emitKids(c:C,p:AstPool,start:int,count:int):void {
+        for(let i=0;i<count;i++){this.expr(c,p,p.kids[start+i]);}
+    }
+    private function emitRec(c:C,p:AstPool,n:AstNode):void {
+        let slots:int[]=[];
+        for(let i=0;i<n.b;i++){
+            let eid=p.kids[n.a+i];
+            this.expr(c,p,eid);
+            slots.push(Locals.save(c,p.nodes[eid].ty));
+        }
+        for(s of slots){Write.one(c,3,s);}
+        Write.one(c,12,n.ty);
+    }
+    private function exprTail(c:C,p:AstPool,n:AstNode):int {
+        if(n.kind==6){this.emitKids(c,p,n.a,n.b);Write.two(c,5,n.ty,n.b);return n.ty;}
+        if(n.kind==7){this.expr(c,p,n.a);Write.one(c,7,n.b);return 1;}
+        if(n.kind==8){this.expr(c,p,n.a);this.expr(c,p,n.b);Write.one(c,8,n.c);return n.ty;}
+        if(n.kind==10){this.emitRec(c,p,n);return n.ty;}
+        Context.fail(c,168);return 0;
+    }
+    function expr(c:C,p:AstPool,id:int):int {
+        let n=p.nodes[id];if(n.pos>=0){c.pos=n.pos;}
+        if(n.kind==1){Write.one(c,1,n.a);return 1;}
+        if(n.kind==2){Write.literal(c,n.text);return 4;}
+        if(n.kind==3){Write.one(c,3,n.declId);return n.ty;}
+        if(n.kind==4){this.expr(c,p,n.a);Write.two(c,13,n.b,n.c);return n.ty;}
+        if(n.kind==5){this.emitKids(c,p,n.a,n.b);Write.one(c,17,n.declId);return n.ty;}
+        return this.exprTail(c,p,n);
+    }
+    private function emitLoop(c:C,p:AstPool,n:AstNode):void {
+        this.expr(c,p,n.a);
+        let lenSlot=Locals.save(c,1);
+        Write.one(c,1,0);Write.one(c,4,n.declId);
+        let head=c.pc;
+        Write.loopStart(c);
+        Write.one(c,3,n.declId);Write.one(c,3,lenSlot);Write.two(c,15,60,1);
+        Write.mark(c,13,1);
+        let done=Write.branch(c,19);
+        Write.mark(c,2,2);
+        this.stmt(c,p,n.b);
+        Write.mark(c,11,0);
+        Write.one(c,3,n.declId);Write.one(c,1,1);Write.two(c,15,43,1);Write.one(c,4,n.declId);
+        Write.loopEnd(c);
+        Write.one(c,18,head);
+        Write.patch(c,done);
+    }
+    private function emitSeq(c:C,p:AstPool,n:AstNode):void {
+        for(let i=0;i<n.b;i++){this.stmt(c,p,p.kids[n.a+i]);}
+    }
+    function stmt(c:C,p:AstPool,id:int):void {
+        let n=p.nodes[id];
+        if(n.pos>=0){c.pos=n.pos;}
+        if(n.kind==13){this.emitSeq(c,p,n);return;}
+        if(n.kind==15){this.emitKids(c,p,n.a,n.b);Write.one(c,17,n.declId);return;}
+        if(n.kind==9){this.expr(c,p,n.a);this.expr(c,p,n.b);Write.two(c,6,n.c,1);return;}
+        if(n.kind==11){this.expr(c,p,n.a);Write.one(c,4,n.declId);return;}
+        if(n.kind==12){if(n.a>=0){this.expr(c,p,n.a);}Write.op(c,21);return;}
+        if(n.kind==14){this.emitLoop(c,p,n);return;}
+        Context.fail(c,168);
+    }
+}
+
+export {AstNode,AstPool,Ast,AstEmit}

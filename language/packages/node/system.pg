@@ -32,6 +32,7 @@ component Fs {
     wasm function copy(fromFile:string,toFile:string):void;
     wasm function createLines(path:string,lines:string[]):void;
     wasm function create(path:string,data:string):void;
+    wasm function createJson(path:string,value:int):void;
     wasm function writeUnits(path:string,data:int[]):void;
     wasm function write(path:string,data:string):void;
     wasm function truncate(path:string,n:int):void;

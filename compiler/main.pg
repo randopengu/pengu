@@ -6,8 +6,12 @@ import {Projects,SourceTree} from "./projects.pg";
 // still supply a complete graph directly to Compiler.compile or Compiler.web.
 component Link {
     function diagnostic(g:SourceTree,problem:int[],context:bool):string {
-        if(!context){return Problems.summary(problem,g.text);}
-        return Problems.format(problem,g.names,g.text,g.ends,true);
+        if(!context){
+            let unit=problem[2];
+            if(unit>=0 && unit<g.sources.length){return Problems.summary(problem,g.sources[unit]);}
+            let empty:int[]=[];return Problems.summary(problem,empty);
+        }
+        return Problems.formatUnits(problem,g.names,g.sources,true);
     }
     function finish(g:SourceTree):int[] {
         if(g.error.length>0){return g.error;}
@@ -15,10 +19,10 @@ component Link {
         if(g.wasm){
             let profile=g.view?4:g.owned?11:1;
             if(g.simd){profile=profile+4;}
-            return Compiler.web(g.text,g.ends,g.paths,g.links,g.user,profile);
+            return Compiler.webUnits(g.sources,g.paths,g.links,g.user,profile);
         }
-        if(g.owned){return Compiler.compileOwned(g.text,g.ends,g.paths,g.links);}
-        return Compiler.compile(g.text,g.ends,g.paths,g.links);
+        if(g.owned){return Compiler.compileOwnedUnits(g.sources,g.paths,g.links);}
+        return Compiler.compileUnits(g.sources,g.paths,g.links);
     }
 }
 export {Compiler,Projects,Link}

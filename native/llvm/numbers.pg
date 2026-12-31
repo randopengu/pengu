@@ -33,6 +33,8 @@ component Numbers {
         if(a==1 && b==5){return IR.expr(o,"sext i32 %v$ to i64",v);}
         if(a==1 && b==6){return this.pack(o,6,IR.expr(o,"sitofp i32 %v$ to double",v));}
         if(a==1 && b==8){return this.pack(o,8,IR.expr(o,"sitofp i32 %v$ to float",v));}
+        if(a==5 && b==6){return this.pack(o,6,IR.expr(o,"sitofp i64 %v$ to double",v));}
+        if(a==5 && b==8){return this.pack(o,8,IR.expr(o,"sitofp i64 %v$ to float",v));}
         if(a==6 && b==8){return this.pack(o,8,IR.expr(o,"fptrunc double %v$ to float",v));}
         return this.pack(o,6,IR.expr(o,"fpext float %v$ to double",v));
     }

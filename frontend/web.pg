@@ -10,12 +10,84 @@ component Web {
         if(target=="c-host"){return 3;}
         return 1;
     }
-    function loader(target:string,view:bool):string {
+    function loader(target:string,view:bool,workers:bool):string {
         let base=Tools.file("platform/web/");
         let text=Fs.utf8(base+"loader.mjs");
-        text+=Fs.utf8(base+(view?"dom.mjs":"workers.mjs"));
+        if(view){text+=Fs.utf8(base+"dom.mjs");}
+        else if(workers){text+=Fs.utf8(base+"workers.mjs");}
         if(target=="node"){text+=Fs.utf8(base+"node-workers.mjs");}
         return text;
+    }
+    function u32(bytes:int[],cur:int[]):int {
+        let value=0;let shift=0;
+        while(cur[0]<bytes.length && shift<35){
+            let b=bytes[cur[0]];cur[0]=cur[0]+1;
+            if(shift==28 && (b & 240)!=0){return -1;}
+            value=value | ((b & 127) << shift);
+            if((b & 128)==0){return value;}
+            shift=shift+7;
+        }
+        return -1;
+    }
+    function matchAscii(bytes:int[],pos:int,len:int,text:string):bool {
+        if(len!=text.length || pos+len>bytes.length){return false;}
+        for(i in 0..len){if(bytes[pos+i]!=text[i]){return false;}}
+        return true;
+    }
+    function skipLimits(bytes:int[],cur:int[]):bool {
+        if(cur[0]>=bytes.length){return false;}
+        let flags=bytes[cur[0]];cur[0]=cur[0]+1;
+        if(this.u32(bytes,cur)<0){return false;}
+        if((flags & 1)!=0 && this.u32(bytes,cur)<0){return false;}
+        return true;
+    }
+    function skipDesc(bytes:int[],cur:int[]):bool {
+        if(cur[0]>=bytes.length){return false;}
+        let kind=bytes[cur[0]];cur[0]=cur[0]+1;
+        if(kind==0){return this.u32(bytes,cur)>=0;}
+        if(kind==1){cur[0]=cur[0]+1;return this.skipLimits(bytes,cur);}
+        if(kind==2){return this.skipLimits(bytes,cur);}
+        if(kind==3){cur[0]=cur[0]+2;return cur[0]<=bytes.length;}
+        return false;
+    }
+    function skipName(bytes:int[],cur:int[],end:int,target:string):int {
+        let len=this.u32(bytes,cur);
+        if(len<0 || cur[0]+len>end){return -1;}
+        let hit=this.matchAscii(bytes,cur[0],len,target);
+        cur[0]=cur[0]+len;
+        return hit?1:0;
+    }
+    function checkImport(bytes:int[],cur:int[],end:int):int {
+        let env=this.skipName(bytes,cur,end,"env");
+        if(env<0){return -1;}
+        let name=this.skipName(bytes,cur,end,"__pengu_dispatch");
+        if(name<0 || cur[0]>=end){return -1;}
+        let hit=env==1 && name==1 && bytes[cur[0]]==0;
+        if(!this.skipDesc(bytes,cur) || cur[0]>end){return -1;}
+        return hit?1:0;
+    }
+    function importsDispatch(bytes:int[],pos:int,end:int):bool {
+        let cur:int[]=[pos];
+        let count=this.u32(bytes,cur);
+        if(count<0){return false;}
+        for(i in 0..count){
+            let status=this.checkImport(bytes,cur,end);
+            if(status!=0){return status>0;}
+        }
+        return false;
+    }
+    function hasDispatch(bytes:int[]):bool {
+        let cur:int[]=[8];
+        while(cur[0]<bytes.length){
+            let id=bytes[cur[0]];cur[0]=cur[0]+1;
+            let size=this.u32(bytes,cur);
+            if(size<0 || cur[0]+size>bytes.length){return false;}
+            let end=cur[0]+size;
+            if(id==2){return this.importsDispatch(bytes,cur[0],end);}
+            if(id>2){return false;}
+            cur[0]=end;
+        }
+        return false;
     }
     function save(output:string,target:string,view:bool,bytes:int[],header:int[]):string[] {
         let paths:string[]=[];
@@ -30,7 +102,8 @@ component Web {
         }
         if(target=="node" || target=="browser"){
             let script=stem+(target=="node"?".mjs":".js");paths.push(script);
-            Fs.create(dir+"/"+Path.name(script),this.loader(target,view));
+            let workers=!view && this.hasDispatch(bytes);
+            Fs.create(dir+"/"+Path.name(script),this.loader(target,view,workers));
         }
         Publish.files(dir,paths);
         return paths;
@@ -47,6 +120,7 @@ component Web {
     }
     function build(command:string,target:string,source:string,args:string[]):void {
         let root=Args.take(args,"--root");
+        let lint=Args.flag(args,"--lint");
         let owned=Args.flag(args,"--ownership");
         let output="";
         if(command=="build"){
@@ -57,7 +131,7 @@ component Web {
         let view=Path.extension(source)==".pgx";
         System.require(!view || target=="browser","PGX requires the browser target");
         let g=Graph.load(Tools.compiler(),source,root);
-        let bytes=Graph.web(g,this.profile(target,view)+(owned?10:0));
+        let bytes=Graph.web(g,this.profile(target,view)+(owned?10:0)+(lint?20:0));
         let header:int[]=[];
         if(target=="c-host"){
             let at=this.headerPosition(bytes);

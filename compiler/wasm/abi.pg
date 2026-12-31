@@ -4,6 +4,8 @@ import {W, Bytes} from "./bytes.pg";
 import {NamesWasm} from "./symbols.pg";
 
 import {Services} from "./services.pg";
+import {PromiseWasm} from "./promises.pg";
+import {ModelTable} from "../model.pg";
 component ABI {
     function entry(w:W):int {
         let first= -1;
@@ -28,13 +30,53 @@ component ABI {
         if(f.owner!=0){NamesWasm.ident(w,f.owner);w.out.push(95);}
         NamesWasm.ident(w,f.name);
     }
+    // A host callback gets an entry for its signature, keyed by the imported
+    // method and parameter index. Closures remain opaque to JavaScript.
+    function callbacks(w:W,emit:bool):int {
+        if(w.c.profile!=1){return 0;}
+        let total=0;
+        let i=0;
+        while(i<w.c.methods.length){
+            let f=w.c.methods[i];
+            if(f.host== -1){total=total+this.parameters(w,i,emit);}
+            i=i+1;
+        }
+        return total;
+    }
+    function parameters(w:W,id:int,emit:bool):int {
+        let n=0;
+        let p=0;
+        let args=w.c.methods[id].types;
+        while(p<args.length){
+            if(ModelTable.callable(args[p])){
+                if(emit){this.callback(w,id,p,args[p]);}
+                n=n+1;
+            }
+            p=p+1;
+        }
+        return n;
+    }
+    function callback(w:W,id:int,p:int,ty:int):void {
+        let at=Bytes.begin(w);
+        Bytes.ascii(w,"__pengu_callback:");
+        this.methodName(w,id);w.out.push(58);this.digits(w,p);
+        Bytes.close(w,at);
+        Bytes.arg(w,0,w.dispatch+ty-40000);
+    }
     // String, bool and int results share an i32 ABI. Annotate the two cases
     // that clients need to convert. Keep the raw WebAssembly exports intact.
+    function selected(w:W,i:int,ty:int):bool {
+        let f=w.c.methods[i];
+        if(ty== -1){return f.flavor==9 && f.host== -1;}
+        if(ty== -2){return f.flavor==9 && Types.visible(w.c,i)==1;}
+        if(ty== -3){return f.flavor==9 && f.host== -1 && f.res==5;}
+        return f.res==ty && Types.visible(w.c,i)==1;
+    }
     function results(w:W,ty:int,name:string):void {
         let section= -1;
         let i=0;
         while(i<w.c.methods.length){
-            if(w.c.methods[i].res==ty && Types.visible(w.c,i)==1){
+            if(this.selected(w,i,ty)){
                 if(section<0){
                     section=Bytes.section(w,0);
                     Bytes.name(w,name);
@@ -100,7 +142,8 @@ component ABI {
     }
     function imported(w:W,i:int):void {
         let f=w.c.methods[i];
-        if(f.host== -2){Services.imported(w,f.aux);}
+        if(f.host== -4 || f.host== -5){PromiseWasm.imported(w,f);}
+        else if(f.host== -2){Services.imported(w,f.aux);}
         else if(w.c.profile==2 && NamesWasm.same(w.c,f.owner,"NativeMath")){
             Bytes.name(w,"pengu.math.v1");
             NamesWasm.full(w,0,f.name,"");

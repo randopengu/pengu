@@ -1,0 +1,189 @@
+import {CodecValue,CodecDoc} from "./value.pg";
+import {CodecNumbers} from "./numbers.pg";
+
+struct CodecCursor {
+    doc:CodecDoc,
+    id:int,
+    path:string,
+    present:bool
+}
+
+struct EnumTag {
+    tag:string,
+    hasPayload:bool,
+    payload:CodecCursor
+}
+
+// Strict typed deserializer inspired by serde::de, System.Text.Json and Jackson.
+// Every failure reports the exact JSON-pointer-style path to the offending field.
+component CodecReader {
+    function open(doc:CodecDoc):CodecCursor {
+        if(doc.root<0 || doc.root>=doc.nodes.length){throw "$: empty document";}
+        return {doc:doc,id:doc.root,path:"$",present:true};
+    }
+    private function node(c:CodecCursor):CodecValue {
+        if(!c.present){throw c.path+": missing required field";}
+        return c.doc.nodes[c.id];
+    }
+    private function fail(c:CodecCursor,msg:string):string {return c.path+": "+msg;}
+    function isNull(c:CodecCursor):bool {return c.present && c.doc.nodes[c.id].kind=="null";}
+    function readNull(c:CodecCursor):void {
+        let n=this.node(c);
+        if(n.kind!="null"){throw this.fail(c,"expected null, got "+n.kind);}
+    }
+    function readBool(c:CodecCursor):bool {
+        let n=this.node(c);
+        if(n.kind!="bool"){throw this.fail(c,"expected bool, got "+n.kind);}
+        return n.integer!=0;
+    }
+    function readLong(c:CodecCursor):long {
+        let n=this.node(c);
+        if(n.kind=="int"){return n.integer;}
+        throw this.fail(c,"expected int, got "+n.kind);
+    }
+    function readInt(c:CodecCursor):int {
+        let v=this.readLong(c);
+        if(v<-2147483648 || v>2147483647){throw this.fail(c,"i32 out of range");}
+        return bridgeNarrow(v);
+    }
+    function readUint64(c:CodecCursor):long {
+        let n=this.node(c);
+        if(n.kind=="uint64"){return n.integer;}
+        if(n.kind=="int" && n.integer>=0){return n.integer;}
+        throw this.fail(c,"expected u64, got "+n.kind);
+    }
+    function readDecimal(c:CodecCursor):decimal {
+        let n=this.node(c);
+        if(n.kind=="float64" || n.kind=="float32"){return n.real;}
+        if(n.kind=="int"){return CodecNumbers.parseDecimal(""+n.integer);}
+        if(n.kind=="uint64"){return CodecNumbers.parseDecimal(CodecNumbers.formatUint64(n.integer));}
+        throw this.fail(c,"expected number, got "+n.kind);
+    }
+    function readF32(c:CodecCursor):f32 {return this.readDecimal(c) as f32;}
+    function readString(c:CodecCursor):string {
+        let n=this.node(c);
+        if(n.kind!="string"){throw this.fail(c,"expected string, got "+n.kind);}
+        return n.text;
+    }
+    function readBytes(c:CodecCursor):int[] {
+        let n=this.node(c);
+        if(n.kind=="bytes"){return n.bytes.slice();}
+        if(n.kind=="array"){
+            let out:int[]=[];
+            for(i in 0..n.children.length){
+                let v=this.readInt(this.index(c,i));
+                if(v<0 || v>255){throw this.fail(c,"["+i+"]: byte outside 0..255");}
+                out.push(v);
+            }
+            return out;
+        }
+        throw this.fail(c,"expected bytes, got "+n.kind);
+    }
+    private function findKey(c:CodecCursor,key:string):int {
+        let n=this.node(c);
+        if(n.kind!="object"){throw this.fail(c,"expected object, got "+n.kind);}
+        for(let i=n.keys.length-1;i>=0;i--){
+            if(n.keys[i]==key){return n.children[i];}
+        }
+        return -1;
+    }
+    function has(c:CodecCursor,key:string):bool {return this.findKey(c,key)>=0;}
+    function objectKeys(c:CodecCursor):string[] {
+        let n=this.node(c);
+        if(n.kind!="object"){throw this.fail(c,"expected object, got "+n.kind);}
+        return n.keys.slice();
+    }
+    function denyUnknown(c:CodecCursor,allowed:string[]):void {
+        for(k of this.objectKeys(c)){
+            if(!allowed.includes(k)){throw this.fail(c,"unknown field \""+k+"\"");}
+        }
+    }
+    function optField(c:CodecCursor,key:string):CodecCursor {
+        let cid=this.findKey(c,key);
+        let p=c.path+"."+key;
+        if(cid<0){return {doc:c.doc,id:-1,path:p,present:false};}
+        return {doc:c.doc,id:cid,path:p,present:true};
+    }
+    function field(c:CodecCursor,key:string):CodecCursor {
+        let f=this.optField(c,key);
+        if(!f.present){throw this.fail(f,"missing required field");}
+        return f;
+    }
+    function fieldAlias(c:CodecCursor,primary:string,alias:string):CodecCursor {
+        let f=this.optField(c,primary);
+        if(f.present){return f;}
+        let a=this.optField(c,alias);
+        if(!a.present){throw this.fail(f,"missing required field");}
+        return a;
+    }
+    function intField(c:CodecCursor,key:string):int {return this.readInt(this.field(c,key));}
+    function intFieldOr(c:CodecCursor,key:string,fallback:int):int {
+        let f=this.optField(c,key);return f.present && !this.isNull(f)?this.readInt(f):fallback;
+    }
+    function longField(c:CodecCursor,key:string):long {return this.readLong(this.field(c,key));}
+    function longFieldOr(c:CodecCursor,key:string,fallback:long):long {
+        let f=this.optField(c,key);return f.present && !this.isNull(f)?this.readLong(f):fallback;
+    }
+    function boolField(c:CodecCursor,key:string):bool {return this.readBool(this.field(c,key));}
+    function boolFieldOr(c:CodecCursor,key:string,fallback:bool):bool {
+        let f=this.optField(c,key);return f.present && !this.isNull(f)?this.readBool(f):fallback;
+    }
+    function f32Field(c:CodecCursor,key:string):f32 {return this.readF32(this.field(c,key));}
+    function f32FieldOr(c:CodecCursor,key:string,fallback:f32):f32 {
+        let f=this.optField(c,key);return f.present && !this.isNull(f)?this.readF32(f):fallback;
+    }
+    function decimalField(c:CodecCursor,key:string):decimal {return this.readDecimal(this.field(c,key));}
+    function decimalFieldOr(c:CodecCursor,key:string,fallback:decimal):decimal {
+        let f=this.optField(c,key);return f.present && !this.isNull(f)?this.readDecimal(f):fallback;
+    }
+    function strField(c:CodecCursor,key:string):string {return this.readString(this.field(c,key));}
+    function strFieldOr(c:CodecCursor,key:string,fallback:string):string {
+        let f=this.optField(c,key);return f.present && !this.isNull(f)?this.readString(f):fallback;
+    }
+    function bytesField(c:CodecCursor,key:string):int[] {return this.readBytes(this.field(c,key));}
+    function arrayLen(c:CodecCursor):int {
+        let n=this.node(c);
+        if(n.kind!="array"){throw this.fail(c,"expected array, got "+n.kind);}
+        return n.children.length;
+    }
+    function index(c:CodecCursor,i:int):CodecCursor {
+        let n=this.node(c);
+        if(n.kind!="array"){throw this.fail(c,"expected array, got "+n.kind);}
+        if(i<0 || i>=n.children.length){throw this.fail(c,"index "+i+" out of range");}
+        return {doc:c.doc,id:n.children[i],path:c.path+"["+i+"]",present:true};
+    }
+    function readInts(c:CodecCursor):int[] {
+        let out:int[]=[];
+        for(i in 0..this.arrayLen(c)){out.push(this.readInt(this.index(c,i)));}
+        return out;
+    }
+    function readLongs(c:CodecCursor):long[] {
+        let out:long[]=[];
+        for(i in 0..this.arrayLen(c)){out.push(this.readLong(this.index(c,i)));}
+        return out;
+    }
+    function readStrings(c:CodecCursor):string[] {
+        let out:string[]=[];
+        for(i in 0..this.arrayLen(c)){out.push(this.readString(this.index(c,i)));}
+        return out;
+    }
+    // Serde externally tagged enum: "Variant" or {"Variant": payload}.
+    function readUnitOrTag(c:CodecCursor):EnumTag {
+        let n=this.node(c);
+        if(n.kind=="string"){
+            return {tag:n.text,hasPayload:false,payload:{doc:c.doc,id:-1,path:c.path,present:false}};
+        }
+        if(n.kind=="object" && n.keys.length==1){
+            let tag=n.keys[0];
+            return {tag:tag,hasPayload:true,payload:{doc:c.doc,id:n.children[0],path:c.path+"."+tag,present:true}};
+        }
+        throw this.fail(c,"expected enum variant string or single-key object");
+    }
+    // Serde internally tagged enum: {"type": "Variant", ...fields}.
+    function readInternalTag(c:CodecCursor,tagKey:string):EnumTag {
+        let tag=this.strField(c,tagKey);
+        return {tag:tag,hasPayload:true,payload:c};
+    }
+}
+
+export {CodecCursor,EnumTag,CodecReader}

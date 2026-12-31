@@ -26,6 +26,19 @@ component Texture {
     function dimensions(w:int,h:int):bool {
         return bridgeU32Lt(w-1,8192) && bridgeU32Lt(h-1,8192);
     }
+    function floats(r:Assets,p:int[]):int {
+        let w=p[1];let h=p[2];
+        if(!this.dimensions(w,h) || p[3]%4!=0){throw "invalid RGBA32F texture";}
+        let pixels=Resources.slice(r,p[3],bridgeSignExtend(w)*h*16);
+        let id=this.create(p[0],3553);
+        try{
+            GL.glTexParameteri(3553,10241,9728);
+            GL.glTexParameteri(3553,10240,9728);
+            GL.glTexImage2D(3553,0,34836,w,h,0,6408,5126,pixels);
+            GL.check("float texture upload");
+            return id;
+        }catch(e){GL.glDeleteTextures(1,GL.slot(id));throw e;}
+    }
     function upload(r:Assets,p:int[]):int {
         let unit=p[0];let w=p[1];let h=p[2];let layers=p[3];
         if(!this.dimensions(w,h) || !bridgeU32Lt(layers,257)){throw "invalid texture dimensions";}

@@ -1,0 +1,6 @@
+component ProcessTest {
+    function status(value:int):int {return value;}
+    function noop():void {}
+    function message():string {return "text";}
+}
+export {ProcessTest}

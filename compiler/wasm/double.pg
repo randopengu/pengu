@@ -1,0 +1,135 @@
+// Exact decimal-to-binary64 conversion for Wasm float literals (digits[.digits]).
+// Represents D * 10^exp10 = (num / den) * 2^exp2 with little-endian base-10^4
+// integers (exact for every finite IEEE-754 double, including 2^63 and subnormals).
+struct ParsedDec { neg:bool, digits:int[], exp10:int }
+struct Rational { num:int[], den:int[], exp2:int }
+
+component Double {
+    private function trim(a:int[]):void {
+        while(a.length>0 && a[a.length-1]==0){a.pop();}
+    }
+    private function mulSmall(a:int[],m:int):void {
+        let carry=0;
+        for(let i=0;i<a.length;i++){
+            let v=a[i]*m+carry;
+            a[i]=v%10000;
+            carry=v/10000;
+        }
+        while(carry>0){a.push(carry%10000);carry=carry/10000;}
+    }
+    private function mulPow5(a:int[],k:int):void {
+        let rem=k;
+        while(rem>=4){this.mulSmall(a,625);rem=rem-4;}
+        while(rem>0){this.mulSmall(a,5);rem=rem-1;}
+    }
+    private function cmp(a:int[],b:int[]):int {
+        this.trim(a);this.trim(b);
+        if(a.length!=b.length){return a.length<b.length?-1:1;}
+        let i=a.length;
+        while(i>0){
+            i=i-1;
+            if(a[i]!=b[i]){return a[i]<b[i]?-1:1;}
+        }
+        return 0;
+    }
+    private function subInPlace(a:int[],b:int[]):void {
+        let borrow=0;
+        for(let i=0;i<a.length;i++){
+            let bv=i<b.length?b[i]:0;
+            let v=a[i]-bv-borrow;
+            if(v<0){v=v+10000;borrow=1;}
+            else{borrow=0;}
+            a[i]=v;
+        }
+        this.trim(a);
+    }
+    private function parse(s:int[],p:int,n:int):ParsedDec {
+        let i=p;let end=p+n;let neg=false;
+        if(i<end && s[i]==45){neg=true;i=i+1;}
+        let digits:int[]=[];let dot=false;let exp10=0;
+        while(i<end){
+            let ch=s[i];i=i+1;
+            if(ch==46){dot=true;continue;}
+            digits.push(ch-48);
+            if(dot){exp10=exp10-1;}
+        }
+        while(digits.length>0 && digits[digits.length-1]==0){digits.pop();exp10=exp10+1;}
+        let lo=0;
+        while(lo<digits.length && digits[lo]==0){lo=lo+1;}
+        return {neg:neg,digits:digits.slice(lo,digits.length),exp10:exp10};
+    }
+    private function fromDigits(digits:int[]):int[] {
+        let a:int[]=[];
+        for(d of digits){this.mulSmall(a,10);if(a.length==0){a.push(d);}else{a[0]=a[0]+d;}}
+        this.trim(a);
+        return a;
+    }
+    private function toRational(pd:ParsedDec):Rational {
+        let num=this.fromDigits(pd.digits);
+        let den:int[]=[1];
+        if(pd.exp10>0){this.mulPow5(num,pd.exp10);}
+        else if(pd.exp10<0){this.mulPow5(den,-pd.exp10);}
+        return {num:num,den:den,exp2:pd.exp10};
+    }
+    private function normalize(r:Rational):void {
+        while(this.cmp(r.num,r.den)<0){
+            if(r.exp2<= -1075){return;}
+            this.mulSmall(r.num,2);r.exp2=r.exp2-1;
+        }
+        while(true){
+            let twoDen=r.den.slice();
+            this.mulSmall(twoDen,2);
+            if(this.cmp(r.num,twoDen)<0){return;}
+            r.den=twoDen;r.exp2=r.exp2+1;
+            if(r.exp2>1023){return;}
+        }
+    }
+    private function extractBits(r:Rational,count:int):long {
+        let sig:long=0;
+        for(i in 0..count){
+            sig=sig<<1;
+            if(this.cmp(r.num,r.den)>=0){
+                this.subInPlace(r.num,r.den);
+                sig=sig|1;
+            }
+            this.mulSmall(r.num,2);
+        }
+        let c=this.cmp(r.num,r.den);
+        if(c>0 || (c==0 && (sig&1)!=0)){sig=sig+1;}
+        return sig;
+    }
+    private function pack(neg:bool,r:Rational):decimal {
+        let sbit:int=neg?-2147483648:0;
+        if(r.exp2>1023){return bridgeF64Bits(sbit|2146435072,0);}
+        if(r.exp2< -1075){return bridgeF64Bits(sbit,0);}
+        let biased=r.exp2+1023;
+        let bits=53;
+        if(biased<=0){
+            let shift=1-biased;
+            bits=53-shift;
+            biased=0;
+            if(bits<0){return bridgeF64Bits(sbit,0);}
+        }
+        let sig=this.extractBits(r,bits);
+        let limit:long=bridgeI64Bits(2097152,0);
+        if(biased==0 && sig>=(bridgeI64Bits(1048576,0))){
+            return bridgeF64Bits(sbit|1048576,0);
+        }
+        if(sig>=limit){
+            sig=sig>>1;biased=biased+1;
+            if(biased>=2047){return bridgeF64Bits(sbit|2146435072,0);}
+        }
+        let frac=sig&bridgeI64Bits(1048575,-1);
+        return bridgeF64Bits(sbit|(biased<<20)|bridgeNarrow(frac>>32),bridgeNarrow(frac));
+    }
+    function real(s:int[],p:int,n:int):decimal {
+        let pd=this.parse(s,p,n);
+        if(pd.digits.length==0){return bridgeF64Bits(pd.neg?-2147483648:0,0);}
+        if(pd.exp10<-350){return bridgeF64Bits(pd.neg?-2147483648:0,0);}
+        if(pd.exp10>320){return bridgeF64Bits((pd.neg?-2147483648:0)|2146435072,0);}
+        let r=this.toRational(pd);
+        this.normalize(r);
+        return this.pack(pd.neg,r);
+    }
+}
+export {Double}

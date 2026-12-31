@@ -3,6 +3,7 @@ import {Views} from "./views.pg";
 import {Context} from "../context.pg";
 import {W, Bytes} from "./bytes.pg";
 import {Numbers} from "./numbers.pg";
+import {PromiseWasm} from "./promises.pg";
 
 component Flow {
     function depth(w:W,role:int):int {
@@ -54,6 +55,8 @@ component Flow {
     }
     function invoke(w:W,id:int,caught:bool):void {
         Bytes.call(w,id);
+        let f=w.c.methods[id];
+        if(f.host== -5){PromiseWasm.resume(w,f.res);}
         this.check(w,caught);
     }
     function check(w:W,caught:bool):void {

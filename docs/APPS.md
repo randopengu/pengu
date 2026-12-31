@@ -76,6 +76,49 @@ status, standard output and standard error.
 Use trusted local code. The Node runner can access the local filesystem
 and launch programs. Path checks on build outputs provide no isolation. Browser pages do not expose Node services.
 
+### Async programs and process state
+
+See [awaiting I/O](CONCURRENCY.md#awaiting-io-on-node) for an executable
+example. Import only the Node packages you need.
+
+* `packages/node/runtime.pg` exposes `NodeProcess`. Its `argv()` includes
+  the Node executable and guest path before the arguments after `--`.
+  `Process.args()` keeps returning only the arguments after `--`.
+  `env(key)` distinguishes a missing key (null) from an empty string.
+  Writes affect the host process, including the final exit code.
+* `packages/node/input.pg` exposes UTF-8 input, terminal mode and
+  synchronous zero-argument readable handlers. They run while the host
+  owns the program. Closing the instance removes its subscriptions and
+  restores any raw-mode change. `timing.pg` exposes the process timeline
+  and memory samples. `intl.pg` and `text.pg` expose segmentation and
+  Node UTF-16 operations, including isolated surrogate code units.
+* `packages/node/events.pg` supplies `NodeEvents.on`, `once`, `off`,
+  `listeners`, `removeAllListeners`, `emit` and `emitWarning`. Use these for
+  process events with one Error argument. `listeners` returns a snapshot of
+  type `((Error)=>void)[]`. Function identity works for named methods and
+  closures. An event handler is synchronous and can run during an await.
+* `packages/node/errors.pg` supplies `Error`, `Unknown` and `NodeError`.
+  Read `name`, `message`, optional `stack` and opaque `cause`. Use
+  `NodeError.kind` and `NodeError.isError` to narrow a cause before reading it.
+  The CLI drains scheduled warnings and removes its subscriptions on exit.
+  When embedding, call `await app.drain()` before `app.close()`. A custom
+  `emitter` option on `nodeProgram` isolates synchronous event delivery.
+* `packages/node/modules.pg` supports lazy loading of other generated
+  Pengu modules. `NodeModules.open(name,digest,initializer)` reads
+  `pengu_modules/<sha256>.pg` beside the entry file, verifies the actual
+  source bytes and compiles them with this SDK. Initialization runs once
+  per module name and application. An empty digest is an unresolved
+  dependency and fails on load. Deploy the accompanying `pengu_modules`
+  directory beside the entry even when running a prebuilt Wasm file.
+
+The typed import ABI for generated callers uses `NodeLink.sync_<signature>`
+and `NodeLink.async_<signature>`. The first letter specifies the result,
+followed by the argument types, using `v` for void, `s` for string, `n` for
+decimal and `b` for bool. The first two parameters are the module handle
+and exported entry name. Each instance has a separate memory. Strings are
+copied across the boundary. Async calls use `async wasm function`.
+The loader accepts Pengu modules only and never evaluates TypeScript.
+
 ## A media application
 
 [The Frostline template](../demos/frostline/index.pgx) uses the same

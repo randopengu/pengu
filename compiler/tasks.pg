@@ -7,6 +7,8 @@ import {Operators} from "./operators.pg";
 import {Unions} from "./unions.pg";
 import {Write} from "./write.pg";
 import {Locals} from "./locals.pg";
+import {Promises} from "./promises.pg";
+import {ModelTable} from "./model.pg";
 
 component Tasks {
     function signature(c:C,f:Method):void {
@@ -21,7 +23,22 @@ component Tasks {
         list.push(id);
         return list.length-1;
     }
+    // Keep int kernels and their linear futures on the existing worker ABI.
+    // Wasm routines with ordinary value signatures suspend the caller's stack.
+    function suspending(c:C,f:Method):bool {
+        if(!c.web || c.profile!=1){return false;}
+        if(f.host== -1 || f.res!=1 || f.types.length>1){return true;}
+        return f.types.length==1 && f.types[0]!=1;
+    }
     function declare(c:C,f:Method):void {
+        if(ModelTable.promise(f.res)){Context.fail(c,404);}
+        if(this.suspending(c,f)){
+            if(f.receiver!=0 || f.vars.length!=0){Context.fail(c,389);}
+            f.flavor=9;
+            f.tasks=f.host==0;
+            if(f.host== -1){c.throwing=true;}
+            return;
+        }
         this.signature(c,f);
         f.tasks=true;
         let end=Copies.close(c,f.start,123,125);
@@ -63,7 +80,9 @@ component Tasks {
         names.resize(id-60000,0);
         names.push(key);
     }
-    function direct(c:C):bool {return Context.peek(c)==214 || c.tok[c.pos+1]==40;}
+    function worker(c:C):bool {
+        return Unions.member(c.ext.futures,Context.peek(c))>=0;
+    }
     function join(c:C):int {
         return this.wait(c,60000+Unions.member(c.ext.futures,Context.name(c)));
     }
@@ -80,14 +99,31 @@ component Tasks {
         c.ext.pending=0;
         Write.one(c,43,0);
     }
-    function invoke(c:C,id:int,args:int[],n:int):int {
+    function suspend(c:C,id:int,waiting:bool):int {
+        // Even an immediately completed async function resumes its caller
+        // on a later turn. Starting it still runs its synchronous prefix now.
+        let token=Promises.begin(c,id);
+        if(waiting){return Promises.resolve(c,token);}
+        return token;
+    }
+    function suspendsCall(c:C,f:Method):bool {
+        if(f.flavor==9){return true;}
+        return c.web && c.profile==1 && f.tasks && f.flavor==0;
+    }
+    function invoke(c:C,id:int,args:int[],n:int,waiting:bool=false):int {
         Generics.defaults(c,id,args,n);
         let target=Generics.realize(c,id,args);
         let f=c.methods[target];
         if(n!=f.types.length){Storage.supply(c,target,n);}
-        if(f.flavor==8){return this.spawn(c,f.aux);}
+        if(this.suspendsCall(c,f)){return this.suspend(c,target,waiting);}
+        if(f.flavor==8){
+            let token=this.spawn(c,f.aux);
+            if(waiting){return this.wait(c,token);}
+            return token;
+        }
         if(f.tasks){Context.fail(c,381);}
         Operators.call(c,target);
+        if(waiting){return Promises.resolve(c,f.res);}
         return f.res;
     }
 }

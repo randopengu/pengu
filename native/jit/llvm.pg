@@ -1,3 +1,4 @@
+import {JitOutput} from "./output.pg";
 import {IO} from "../sys/io.pg";
 import {Memory,Arena,Allocator} from "../sys/memory.pg";
 import {Utf} from "../sys/utf8.pg";
@@ -136,15 +137,13 @@ component EngineAPI {
     function parse(e:Engine,o:Sink):void {
         e.ctx=LLVM.LLVMContextCreate();
         if(e.ctx==0){throw "LLVM context failed";}
-        let data=Arena.alloc(o.n+1);
-        for(i in 0..o.n){Memory.put8(data+i,o.units[i]);}
-        Memory.put8(data+o.n,0);
-        let buf=LLVM.LLVMCreateMemoryBufferWithMemoryRangeCopy(data,o.n,Utf.cstr("pengu"));
+        let data=JitOutput.finish(o);
+        let buf=LLVM.LLVMCreateMemoryBufferWithMemoryRangeCopy(data,o.committed,Utf.cstr("pengu"));
         if(buf==0){throw "LLVM memory buffer failed";}
         let module=this.slot();let err=this.slot();
         // Parsing consumes the memory buffer, including on failure.
         let status=LLVM.LLVMParseIRInContext(e.ctx,buf,module,err);
-        e.module=Memory.get64(module);e.bytes=o.n;
+        e.module=Memory.get64(module);e.bytes=o.committed;
         this.check(status,err,"LLVM IR parse");
         this.verify(e.module);
     }

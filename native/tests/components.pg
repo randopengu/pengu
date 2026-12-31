@@ -155,10 +155,11 @@ component ComponentTests {
             "component Tag<T>{@instance state{}} component P{function bad<U>():int{let x=Tag<U>();return 0;}function run():int{return 0;}}",
             "component Tag<T>{@instance state{}} component P{function run(x:__pg_type_0000000000000000):int{return 0;}}"];
         for(text of bad){Source.reject(text);}
-        Source.invalid(this.template()+"struct Node{next:Node[]} component P{function run():int{let x:Node={next:[]};let b=Box<Node>(x);"+
-            "return 0;}}");
-        Source.invalid("component Chain<T>{@instance state{next:Chain<T>[]=[];}}struct Item{value:int} component P{"+
-            "function run():int{let x=Chain<Item>();return 0;}}");
+        Source.run(this.template()+"struct Node{next:Node[]} component P{function main():int{let x:Node={next:[]};let b=Box<Node>(x);"+
+            "return 0;}}","0");
+        Source.invalid("struct Direct{next:Direct} component P{function run():int{return 0;}}");
+        Source.run("component Chain<T>{@instance state{next:Chain<T>[]=[];}}struct Item{value:int} component P{"+
+            "function main():int{let x=Chain<Item>();return 0;}}","0");
         Source.invalid("component Tag<T>{@instance state{}}struct Item{value:int}component P{function run():int{"+
             "let x=Tag<(Item[][])[][][]>();return 0;}}");
         Source.invalid("component Tag<T>{@instance state{}}struct Item0{value:int}struct Item1{value:int}struct Item2{"+

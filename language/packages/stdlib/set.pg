@@ -26,6 +26,7 @@ component Set<T> {
         }
         return -1;
     }
+    function itemAt(i:int):T {return this.items[i];}
     function toArray():T[] {
         let result:T[]=[];
         let i=0;
